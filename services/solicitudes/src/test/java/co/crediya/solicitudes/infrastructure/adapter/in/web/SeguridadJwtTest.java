@@ -125,6 +125,22 @@ class SeguridadJwtTest {
     }
 
     @Test
+    @DisplayName("401: un clienteId de 21 caracteres supera la columna cliente_id VARCHAR(20) (antes terminaba en 500)")
+    void clienteIdDemasiadoLargo() throws Exception {
+        String token = TokensDePrueba.cliente(propiedades.secret(), "C".repeat(21));
+
+        esperarNoAutenticado(pedirMisSolicitudes(token));
+    }
+
+    @Test
+    @DisplayName("200: un clienteId de exactamente 20 caracteres es válido")
+    void clienteIdEnElLimite() throws Exception {
+        String token = TokensDePrueba.cliente(propiedades.secret(), "C".repeat(20));
+
+        pedirMisSolicitudes(token).andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("403: token válido sin el claim roles")
     void sinRoles() throws Exception {
         String token = TokensDePrueba.emitir(propiedades.secret(), "cliente1", null, "CLI-001",

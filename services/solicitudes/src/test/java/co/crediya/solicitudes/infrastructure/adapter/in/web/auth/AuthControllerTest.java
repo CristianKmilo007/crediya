@@ -123,6 +123,17 @@ class AuthControllerTest {
     }
 
     @Test
+    @DisplayName("401, no 500: usuario inexistente con una clave de 72 caracteres y más de 72 bytes se compara contra el hash de relleno")
+    void usuarioInexistenteConClaveLargaEnBytes() throws Exception {
+        // 72 "ñ" = 72 caracteres (pasa @Size) pero 144 bytes en UTF-8 (más que el límite de BCrypt).
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"usuario\": \"fantasma\", \"clave\": \"" + "ñ".repeat(72) + "\"}")
+                        .characterEncoding("UTF-8"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("CREDENCIALES_INVALIDAS"));
+    }
+
+    @Test
     @DisplayName("405 METODO_NO_PERMITIDO: GET sobre el login (ruta pública, método incorrecto)")
     void loginSoloAceptaPost() throws Exception {
         mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/auth/login"))

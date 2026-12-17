@@ -111,8 +111,8 @@ Cuerpo: `{"codigo": "...", "mensaje": "...", "detalles": ["..."]}`.
 | HTTP | Código | Cuándo |
 |---|---|---|
 | 400 | `DATOS_INVALIDOS` | JSON mal formado, campo faltante, no numérico, no positivo o con más de 2 decimales; en el login, usuario de más de 50 o clave de más de 72 caracteres |
-| 401 | `NO_AUTENTICADO` | falta el token o no es válido: vencido, mal firmado, sin `exp`, o de un CLIENTE sin `clienteId`. También cualquier ruta que ninguna regla de seguridad permite (ver abajo) |
-| 401 | `CREDENCIALES_INVALIDAS` | usuario o clave incorrectos en el login |
+| 401 | `NO_AUTENTICADO` | falta el token o no es válido: vencido, mal firmado, sin `exp`, o de un CLIENTE sin `clienteId` o con un `clienteId` de más de 20 caracteres (el largo de la columna `cliente_id`). También cualquier ruta que ninguna regla de seguridad permite (ver abajo) |
+| 401 | `CREDENCIALES_INVALIDAS` | usuario o clave incorrectos en el login, incluida una clave de hasta 72 caracteres que supera los 72 bytes de BCrypt (por ejemplo 72 "ñ") |
 | 403 | `ACCESO_DENEGADO` | token válido pero sin el rol requerido (o sin el claim `roles`). También cualquier ruta que ninguna regla de seguridad permite (ver abajo) |
 | 404 | `SOLICITUD_NO_ENCONTRADA` | la solicitud no existe |
 | 404 | `RECURSO_NO_ENCONTRADO` | ruta que seguridad admite pero que ningún controlador atiende. Hoy ninguna ruta de este servicio la produce, porque seguridad rechaza antes las rutas desconocidas (ver abajo) |
