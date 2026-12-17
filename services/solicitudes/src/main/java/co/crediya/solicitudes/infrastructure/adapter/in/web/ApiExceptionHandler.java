@@ -6,21 +6,24 @@ import co.crediya.solicitudes.domain.ReglaDeNegocioException;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.BindException;
 import org.springframework.validation.FieldError;
-import org.springframework.web.HttpMediaTypeNotSupportedException;
-import org.springframework.web.HttpRequestMethodNotSupportedException;
+import org.springframework.web.bind.MissingRequestHeaderException;
 import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
-import org.springframework.web.servlet.resource.NoResourceFoundException;
+import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
  * Traduce cada excepción a una respuesta HTTP con el formato {@link ErrorRespuesta}.
@@ -29,13 +32,20 @@ import org.springframework.web.servlet.resource.NoResourceFoundException;
  * ({@code @Catch()} + {@code ExceptionFilter}): los controladores y los casos de uso solo lanzan
  * excepciones y este es el único lugar que decide el código HTTP.
  *
- * <p>Mapa de estados (igual en todos los servicios): 400 formato inválido, 404 no existe, 409 conflicto
- * de estado o de concurrencia, 422 regla de negocio violada, 500 error inesperado. Los errores 401 y 403
- * los producen los manejadores de Spring Security (ver {@code ManejadoresSeguridad}) porque ocurren antes
- * de llegar a un controlador.
+ * <p>Extiende {@link ResponseEntityExceptionHandler}, la clase base de Spring que ya conoce todas las excepciones
+ * "con estado HTTP propio" ({@code ErrorResponse}): método no permitido (405), tipo de respuesta no aceptable (406),
+ * tipo de contenido no soportado (415), encabezado o parámetro faltante, cuerpo ilegible, validación fallida (400),
+ * ruta inexistente (404). Cada una conserva SU estado; aquí solo se reemplaza el cuerpo por el formato de CrediYa.
+ * Sin esta base, un {@code @ExceptionHandler(Exception.class)} las convertiría a todas en 500.
+ *
+ * <p>Mapa de estados (igual en todos los servicios): 400 formato inválido, 404 no existe, 405 método no permitido,
+ * 406 tipo de respuesta no soportado, 409 conflicto de estado o de concurrencia, 415 tipo de contenido no soportado,
+ * 422 regla de negocio violada, 500 error inesperado (SOLO para lo que nadie previó). Los errores 401 y 403 los
+ * producen los manejadores de Spring Security (ver {@code ManejadoresSeguridad}) porque ocurren antes de llegar a un
+ * controlador.
  */
 @RestControllerAdvice
-public class ApiExceptionHandler {
+public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(ApiExceptionHandler.class);
 
@@ -43,7 +53,7 @@ public class ApiExceptionHandler {
 
     @ExceptionHandler(ReglaDeNegocioException.class)
     ResponseEntity<ErrorRespuesta> reglaDeNegocio(ReglaDeNegocioException e) {
-        return responder(HttpStatus.UNPROCESSABLE_ENTITY, e.codigo().name(), e.getMessage());
+        return responder(HttpStatus.UNPROCESSABLE_CONTENT, e.codigo().name(), e.getMessage());
     }
 
     @ExceptionHandler(ConflictoDeEstadoException.class)
@@ -61,61 +71,6 @@ public class ApiExceptionHandler {
     ResponseEntity<ErrorRespuesta> conflictoDeConcurrencia(OptimisticLockingFailureException e) {
         return responder(HttpStatus.CONFLICT, "CONFLICTO_CONCURRENCIA",
                 "La solicitud fue modificada por otra operación al mismo tiempo. Vuelva a consultarla e intente de nuevo.");
-    }
-
-    // ---- Errores de formato de la petición: 400 DATOS_INVALIDOS ----
-
-    /** Falla la validación de Bean Validation (@Valid) en un cuerpo JSON o en parámetros de consulta. */
-    @ExceptionHandler(BindException.class)
-    ResponseEntity<ErrorRespuesta> datosInvalidos(BindException e) {
-        List<String> detalles = e.getBindingResult().getAllErrors().stream()
-                .map(error -> error instanceof FieldError campo
-                        ? campo.getField() + ": " + campo.getDefaultMessage()
-                        : error.getDefaultMessage())
-                .toList();
-        return responder(HttpStatus.BAD_REQUEST, "DATOS_INVALIDOS", "Los datos enviados no son válidos", detalles);
-    }
-
-    @ExceptionHandler(HandlerMethodValidationException.class)
-    ResponseEntity<ErrorRespuesta> validacionDeParametros(HandlerMethodValidationException e) {
-        List<String> detalles = e.getAllErrors().stream().map(error -> error.getDefaultMessage()).toList();
-        return responder(HttpStatus.BAD_REQUEST, "DATOS_INVALIDOS", "Los datos enviados no son válidos", detalles);
-    }
-
-    @ExceptionHandler(HttpMessageNotReadableException.class)
-    ResponseEntity<ErrorRespuesta> cuerpoIlegible(HttpMessageNotReadableException e) {
-        return responder(HttpStatus.BAD_REQUEST, "DATOS_INVALIDOS", "El cuerpo de la petición no es un JSON válido",
-                List.of("Revise la sintaxis y los tipos de los campos"));
-    }
-
-    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
-    ResponseEntity<ErrorRespuesta> tipoIncorrecto(MethodArgumentTypeMismatchException e) {
-        return responder(HttpStatus.BAD_REQUEST, "DATOS_INVALIDOS", "Los datos enviados no son válidos",
-                List.of(e.getName() + ": valor no válido"));
-    }
-
-    @ExceptionHandler(MissingServletRequestParameterException.class)
-    ResponseEntity<ErrorRespuesta> parametroFaltante(MissingServletRequestParameterException e) {
-        return responder(HttpStatus.BAD_REQUEST, "DATOS_INVALIDOS", "Los datos enviados no son válidos",
-                List.of(e.getParameterName() + ": es obligatorio"));
-    }
-
-    // ---- Otros errores HTTP del propio Spring ----
-
-    @ExceptionHandler(NoResourceFoundException.class)
-    ResponseEntity<ErrorRespuesta> rutaInexistente(NoResourceFoundException e) {
-        return responder(HttpStatus.NOT_FOUND, "RECURSO_NO_ENCONTRADO", "La ruta solicitada no existe");
-    }
-
-    @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
-    ResponseEntity<ErrorRespuesta> metodoNoPermitido(HttpRequestMethodNotSupportedException e) {
-        return responder(HttpStatus.METHOD_NOT_ALLOWED, "METODO_NO_PERMITIDO", "El método HTTP no está permitido en esta ruta");
-    }
-
-    @ExceptionHandler(HttpMediaTypeNotSupportedException.class)
-    ResponseEntity<ErrorRespuesta> tipoDeContenido(HttpMediaTypeNotSupportedException e) {
-        return responder(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "TIPO_DE_CONTENIDO_NO_SOPORTADO",
-                "El tipo de contenido no está soportado; use application/json");
     }
 
     /**
@@ -136,12 +91,61 @@ public class ApiExceptionHandler {
         return responder(HttpStatus.INTERNAL_SERVER_ERROR, "ERROR_INTERNO", "Ocurrió un error inesperado");
     }
 
-    private static ResponseEntity<ErrorRespuesta> responder(HttpStatus estado, String codigo, String mensaje) {
-        return ResponseEntity.status(estado).body(ErrorRespuesta.de(codigo, mensaje));
+    // ---- Excepciones con estado HTTP propio de Spring: se conserva el estado, se cambia el cuerpo ----
+
+    /**
+     * Punto único por el que pasan todas las excepciones que {@link ResponseEntityExceptionHandler} maneja.
+     * Recibe el estado que Spring eligió (405, 406, 415, 400, 404...) y aquí se le pone el cuerpo de CrediYa.
+     */
+    @Override
+    protected ResponseEntity<Object> handleExceptionInternal(Exception ex, Object body, HttpHeaders headers,
+                                                             HttpStatusCode statusCode, WebRequest request) {
+        HttpStatus estado = HttpStatus.valueOf(statusCode.value());
+        if (estado.is5xxServerError()) {
+            LOG.error("Error de infraestructura web", ex);
+        }
+        ErrorRespuesta cuerpo = switch (estado) {
+            case NOT_FOUND -> ErrorRespuesta.de("RECURSO_NO_ENCONTRADO", "La ruta solicitada no existe");
+            case METHOD_NOT_ALLOWED -> ErrorRespuesta.de("METODO_NO_PERMITIDO",
+                    "El método HTTP no está permitido en esta ruta");
+            case NOT_ACCEPTABLE -> ErrorRespuesta.de("TIPO_DE_RESPUESTA_NO_SOPORTADO",
+                    "El tipo de respuesta solicitado no está soportado; la API responde application/json");
+            case UNSUPPORTED_MEDIA_TYPE -> ErrorRespuesta.de("TIPO_DE_CONTENIDO_NO_SOPORTADO",
+                    "El tipo de contenido no está soportado; use application/json");
+            default -> estado.is5xxServerError()
+                    ? ErrorRespuesta.de("ERROR_INTERNO", "Ocurrió un error inesperado")
+                    : ErrorRespuesta.de("DATOS_INVALIDOS", "Los datos enviados no son válidos", detallesDe(ex));
+        };
+        // El tipo de contenido se fija de forma explícita: si el cliente pidió "Accept: text/xml" (caso 406), Spring
+        // no encontraría cómo escribir el cuerpo de error en XML y fallaría otra vez.
+        HttpHeaders respuesta = new HttpHeaders();
+        if (headers != null) {
+            respuesta.putAll(headers);
+        }
+        respuesta.setContentType(MediaType.APPLICATION_JSON);
+        return ResponseEntity.status(statusCode).headers(respuesta).body(cuerpo);
     }
 
-    private static ResponseEntity<ErrorRespuesta> responder(HttpStatus estado, String codigo, String mensaje,
-                                                            List<String> detalles) {
-        return ResponseEntity.status(estado).body(ErrorRespuesta.de(codigo, mensaje, detalles));
+    /** Lista de problemas concretos para los errores 400: qué campo o parámetro falló y por qué. */
+    private static List<String> detallesDe(Exception ex) {
+        return switch (ex) {
+            case HandlerMethodValidationException e -> e.getAllErrors().stream()
+                    .map(error -> error.getDefaultMessage()).toList();
+            case BindException e -> e.getBindingResult().getAllErrors().stream()
+                    .map(error -> error instanceof FieldError campo
+                            ? campo.getField() + ": " + campo.getDefaultMessage()
+                            : error.getDefaultMessage())
+                    .toList();
+            case MissingRequestHeaderException e -> List.of(e.getHeaderName() + ": es obligatorio");
+            case MissingServletRequestParameterException e -> List.of(e.getParameterName() + ": es obligatorio");
+            case MethodArgumentTypeMismatchException e -> List.of(e.getName() + ": valor no válido");
+            case TypeMismatchException e -> List.of(e.getPropertyName() + ": valor no válido");
+            default -> List.of("Revise la sintaxis y los tipos de los campos");
+        };
+    }
+
+    private static ResponseEntity<ErrorRespuesta> responder(HttpStatus estado, String codigo, String mensaje) {
+        return ResponseEntity.status(estado).contentType(MediaType.APPLICATION_JSON)
+                .body(ErrorRespuesta.de(codigo, mensaje));
     }
 }

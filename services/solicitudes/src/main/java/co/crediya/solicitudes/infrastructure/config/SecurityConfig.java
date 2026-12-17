@@ -27,11 +27,18 @@ import org.springframework.security.web.SecurityFilterChain;
  *       desarrollo de Angular o nginx), así que el navegador nunca hace peticiones entre orígenes.</li>
  *   <li><b>Roles:</b> el claim {@code roles} del token se convierte en autoridades {@code ROLE_CLIENTE} /
  *       {@code ROLE_ANALISTA}.</li>
+ *   <li><b>Lista cerrada:</b> la última regla es {@code denyAll()}: toda ruta que no esté listada arriba se
+ *       rechaza (401 sin token, 403 con token) sin llegar al controlador.</li>
  * </ul>
  */
 @Configuration
 class SecurityConfig {
 
+    /**
+     * Define la cadena de filtros de Spring Security: qué rutas son públicas, qué rol necesita cada una, cómo se
+     * valida el token JWT y cómo se responden los errores 401 y 403. Es el equivalente a registrar los guards globales
+     * de NestJS en {@code main.ts}. Las reglas se evalúan en orden y gana la primera que coincide.
+     */
     @Bean
     SecurityFilterChain cadenaDeFiltros(HttpSecurity http, JwtDecoder decodificador,
                                         ManejadoresSeguridad manejadores) throws Exception {
@@ -40,19 +47,27 @@ class SecurityConfig {
                 .cors(AbstractHttpConfigurer::disable)
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(reglas -> reglas
-                        // Públicos: login, simulación y sondas de salud de Kubernetes.
-                        .requestMatchers(HttpMethod.POST, "/api/auth/login").permitAll()
-                        .requestMatchers(HttpMethod.GET, "/api/simulaciones").permitAll()
+                        // Públicos: login, simulación y sondas de salud de Kubernetes. Se listan solo por ruta (sin
+                        // método) para que, por ejemplo, un GET a /api/auth/login llegue a Spring MVC y responda
+                        // 405 METODO_NO_PERMITIDO en lugar de ser rechazado por seguridad.
+                        .requestMatchers("/api/auth/login", "/api/simulaciones").permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
-                        // Cliente: radicar y ver sus solicitudes.
+                        // Dos acciones distintas comparten la ruta /api/solicitudes, así que aquí sí se distingue
+                        // el método: el cliente radica (POST) y el analista consulta la bandeja (GET).
                         .requestMatchers(HttpMethod.POST, "/api/solicitudes").hasRole("CLIENTE")
-                        .requestMatchers(HttpMethod.GET, "/api/solicitudes/mias").hasRole("CLIENTE")
-                        // Analista: bandeja, aprobación y rechazo.
                         .requestMatchers(HttpMethod.GET, "/api/solicitudes").hasRole("ANALISTA")
-                        .requestMatchers(HttpMethod.POST, "/api/solicitudes/*/aprobacion").hasRole("ANALISTA")
-                        .requestMatchers(HttpMethod.POST, "/api/solicitudes/*/rechazo").hasRole("ANALISTA")
-                        // Todo lo demás exige al menos un token válido.
-                        .anyRequest().authenticated())
+                        // Cliente: ver sus solicitudes.
+                        .requestMatchers("/api/solicitudes/mias").hasRole("CLIENTE")
+                        // Analista: aprobación y rechazo.
+                        .requestMatchers("/api/solicitudes/*/aprobacion", "/api/solicitudes/*/rechazo")
+                                .hasRole("ANALISTA")
+                        // Cualquier otra ruta bajo /api/solicitudes exige un token de CLIENTE o ANALISTA y llega a
+                        // Spring MVC, que responde 404 (ruta inexistente) o 405 (método no permitido). Un endpoint
+                        // nuevo debe tener su propia regla ARRIBA de esta línea, con su rol.
+                        .requestMatchers("/api/solicitudes/**").hasAnyRole("CLIENTE", "ANALISTA")
+                        // Lista cerrada: todo lo que no esté permitido arriba se deniega (401 sin token, 403 con
+                        // token), de modo que un endpoint nuevo nunca queda abierto por olvido.
+                        .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth -> oauth
                         .jwt(jwt -> jwt.decoder(decodificador).jwtAuthenticationConverter(convertidorDeRoles()))
                         .authenticationEntryPoint(manejadores)

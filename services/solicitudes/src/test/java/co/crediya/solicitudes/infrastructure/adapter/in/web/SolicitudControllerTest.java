@@ -1,14 +1,17 @@
 package co.crediya.solicitudes.infrastructure.adapter.in.web;
 
+import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -109,6 +112,24 @@ class SolicitudControllerTest {
 
         verify(radicar).radicar(eq(new ClienteId("CLI-001")), eq(Dinero.pesos(10_000_000)), eq(new PlazoMeses(12)),
                 eq(Dinero.pesos(4_000_000)));
+    }
+
+    @Test
+    @DisplayName("los montos de una solicitud salen con 2 decimales exactos en el JSON crudo, sin notación científica")
+    void montosConDosDecimalesEnElTextoJson() throws Exception {
+        // Valores con ceros y decimales al final: 291234.50 no debe salir como 291234.5 ni como 2.912345E+5.
+        Solicitud solicitud = Solicitud.reconstituir(SolicitudId.nuevo(), new ClienteId("CLI-001"),
+                Dinero.pesos(10_000_000), new PlazoMeses(12), Dinero.pesos(5_000_000), TasaInteres.deTexto("24.50"),
+                new Dinero(new java.math.BigDecimal("291234.50")), CREADA, EstadoSolicitud.PENDIENTE, null, null);
+        when(listarMias.listar(new ClienteId("CLI-001"))).thenReturn(List.of(solicitud));
+
+        mvc.perform(get("/api/solicitudes/mias").with(cliente()))
+                .andExpect(status().isOk())
+                .andExpect(content().string(containsString("\"monto\":10000000.00")))
+                .andExpect(content().string(containsString("\"ingresosMensuales\":5000000.00")))
+                .andExpect(content().string(containsString("\"tasaEfectivaAnual\":24.50")))
+                .andExpect(content().string(containsString("\"cuotaMensual\":291234.50")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("E+"))));
     }
 
     @Test
@@ -289,11 +310,73 @@ class SolicitudControllerTest {
     }
 
     @Test
-    @DisplayName("404 RECURSO_NO_ENCONTRADO: ruta inexistente (con token)")
-    void rutaInexistente() throws Exception {
-        mvc.perform(get("/api/no-existe").with(cliente()))
+    @DisplayName("404 RECURSO_NO_ENCONTRADO: ruta inexistente bajo /api/solicitudes (con token de cliente o analista)")
+    void rutaInexistenteBajoSolicitudes() throws Exception {
+        mvc.perform(get("/api/solicitudes/no/existe").with(cliente()))
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.codigo").value("RECURSO_NO_ENCONTRADO"));
+        mvc.perform(get("/api/solicitudes/no/existe").with(analista()))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.codigo").value("RECURSO_NO_ENCONTRADO"));
+    }
+
+    @Test
+    @DisplayName("401 y 403, no 404: una ruta fuera de las reglas de seguridad (denyAll) nunca llega al controlador")
+    void rutaFueraDeLasReglasSeDeniega() throws Exception {
+        mvc.perform(get("/api/no-existe"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("NO_AUTENTICADO"));
+        mvc.perform(get("/api/no-existe").with(cliente()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("ACCESO_DENEGADO"));
+        // Un rol conocido tampoco abre la puerta: denyAll no distingue roles.
+        mvc.perform(get("/api/otra-cosa").with(analista()))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    @DisplayName("401 sin token y 404 con token para una ruta inexistente bajo /api/solicitudes")
+    void rutaInexistenteSinTokenEs401() throws Exception {
+        mvc.perform(get("/api/solicitudes/no/existe"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("NO_AUTENTICADO"));
+    }
+
+    @Test
+    @DisplayName("405 METODO_NO_PERMITIDO: método no soportado en una ruta existente, con el encabezado Allow")
+    void metodoNoPermitido() throws Exception {
+        mvc.perform(delete("/api/solicitudes/mias").with(cliente()))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(header().string("Allow", containsString("GET")))
+                .andExpect(jsonPath("$.codigo").value("METODO_NO_PERMITIDO"))
+                .andExpect(jsonPath("$.mensaje").isNotEmpty());
+        mvc.perform(get("/api/solicitudes/{id}/aprobacion", UUID.randomUUID()).with(analista()))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.codigo").value("METODO_NO_PERMITIDO"));
+        mvc.perform(delete("/api/solicitudes").with(analista()))
+                .andExpect(status().isMethodNotAllowed());
+    }
+
+    @Test
+    @DisplayName("406 TIPO_DE_RESPUESTA_NO_SOPORTADO: el cliente solo acepta XML y la API responde JSON")
+    void tipoDeRespuestaNoAceptable() throws Exception {
+        when(listarMias.listar(any())).thenReturn(List.of());
+
+        mvc.perform(get("/api/solicitudes/mias").accept(MediaType.APPLICATION_XML).with(cliente()))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON))
+                .andExpect(jsonPath("$.codigo").value("TIPO_DE_RESPUESTA_NO_SOPORTADO"))
+                .andExpect(jsonPath("$.mensaje").isNotEmpty());
+    }
+
+    @Test
+    @DisplayName("415 TIPO_DE_CONTENIDO_NO_SOPORTADO: el cuerpo no es application/json")
+    void tipoDeContenidoNoSoportado() throws Exception {
+        mvc.perform(post("/api/solicitudes").with(cliente()).contentType(MediaType.TEXT_PLAIN).content("hola"))
+                .andExpect(status().isUnsupportedMediaType())
+                .andExpect(jsonPath("$.codigo").value("TIPO_DE_CONTENIDO_NO_SOPORTADO"))
+                .andExpect(jsonPath("$.mensaje").isNotEmpty());
+        verifyNoInteractions(radicar);
     }
 
     @Test

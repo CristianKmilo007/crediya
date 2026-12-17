@@ -75,6 +75,44 @@ class SimulacionControllerTest {
     }
 
     @Test
+    @DisplayName("los montos de la simulación salen con 2 decimales exactos en el JSON crudo, sin notación científica")
+    void montosConDosDecimalesEnElTextoJson() throws Exception {
+        // Cuota de 291234.50: un número con un solo decimal ("291234.5") o en notación científica ("2.912345E+5")
+        // también es JSON válido, pero rompería el contrato de formato de la API.
+        when(simularCredito.simular(any(), any())).thenReturn(new Simulacion(Dinero.pesos(10_000_000),
+                new PlazoMeses(12), TasaInteres.deTexto("24.50"), new Dinero(new java.math.BigDecimal("291234.50")),
+                new Dinero(new java.math.BigDecimal("3494814.00"))));
+
+        mvc.perform(get("/api/simulaciones").param("monto", "10000000").param("plazo", "12"))
+                .andExpect(status().isOk())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"cuotaMensual\":291234.50")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"totalAPagar\":3494814.00")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"monto\":10000000.00")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("E+"))));
+    }
+
+    @Test
+    @DisplayName("406 TIPO_DE_RESPUESTA_NO_SOPORTADO: Accept: application/xml en una ruta pública")
+    void tipoDeRespuestaNoAceptable() throws Exception {
+        when(simularCredito.simular(any(), any())).thenReturn(
+                Simulacion.calcular(Dinero.pesos(10_000_000), new PlazoMeses(12), TasaInteres.deTexto("24.50")));
+
+        mvc.perform(get("/api/simulaciones").param("monto", "10000000").param("plazo", "12")
+                        .accept(org.springframework.http.MediaType.APPLICATION_XML))
+                .andExpect(status().isNotAcceptable())
+                .andExpect(content().contentTypeCompatibleWith("application/json"))
+                .andExpect(jsonPath("$.codigo").value("TIPO_DE_RESPUESTA_NO_SOPORTADO"));
+    }
+
+    @Test
+    @DisplayName("405 METODO_NO_PERMITIDO: POST sobre la simulación (ruta pública, método incorrecto)")
+    void simulacionSoloAceptaGet() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post("/api/simulaciones"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.codigo").value("METODO_NO_PERMITIDO"));
+    }
+
+    @Test
     @DisplayName("400 DATOS_INVALIDOS: falta un parámetro")
     void faltaParametro() throws Exception {
         mvc.perform(get("/api/simulaciones").param("monto", "10000000"))
