@@ -97,10 +97,11 @@ info:
 # Configuración propia de CrediYa (clases @ConfigurationProperties).
 crediya:
   jwt:
-    # Secreto compartido para firmar y validar los tokens JWT (HS256). SIN valor por defecto:
-    # si falta o tiene menos de 32 caracteres, el servicio no arranca. Se define en .env
-    # (local) o en un Secret (Kubernetes). Ver .env.example.
-    secret: ${JWT_SECRET}
+    # Secreto compartido para firmar y validar los tokens JWT (HS256). SIN valor por defecto
+    # util: el ":" vacio hace que, si falta la variable, JwtProperties falle con un mensaje claro
+    # (el servicio no arranca si el secreto falta o tiene menos de 32 caracteres). Se define en
+    # .env (local) o en un Secret (Kubernetes). Ver .env.example.
+    secret: ${JWT_SECRET:}
     expiracion: 2h
   simulacion:
     # Peticiones por minuto y por IP permitidas en GET /api/simulaciones. 0 desactiva el límite
