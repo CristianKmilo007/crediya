@@ -53,6 +53,32 @@ spring:
       timeout: 500ms
       connect-timeout: 500ms
 
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:crediya}
+    password: ${RABBITMQ_PASSWORD:crediya}
+    # Publisher confirms: RabbitMQ avisa con un "ack" cuando recibió y guardó el mensaje.
+    publisher-confirm-type: correlated
+    # Publisher returns: RabbitMQ devuelve los mensajes que no llegaron a ninguna cola.
+    publisher-returns: true
+    template:
+      # "mandatory": sin esta bandera, un mensaje sin cola de destino se descartaría en silencio.
+      mandatory: true
+    listener:
+      simple:
+        # Un mensaje rechazado NO vuelve a la cola: RabbitMQ lo envía al exchange de mensajes muertos
+        # (x-dead-letter-exchange de la cola), donde queda en la DLQ para revisarlo.
+        default-requeue-rejected: false
+        retry:
+          # Reintentos del oyente: 3 intentos en total (el primero + 2 reintentos) con espera exponencial
+          # (1 s, 2 s...). Al agotarlos, el mensaje se rechaza sin reencolar y va a la DLQ.
+          enabled: true
+          max-retries: 2
+          initial-interval: ${RABBITMQ_REINTENTO_INICIAL:1s}
+          multiplier: 2
+          max-interval: 10s
+
 server:
   port: ${SERVER_PORT:8082}
   # Cierre ordenado: termina las peticiones en curso antes de apagar (útil en Kubernetes).
@@ -76,3 +102,20 @@ info:
   app:
     nombre: CrediYa - servicio de cartera
     descripcion: Créditos desembolsados, calendario de cuotas, pagos y movimientos
+
+# Configuración propia de CrediYa (clases @ConfigurationProperties).
+crediya:
+  jwt:
+    # Secreto compartido para validar la firma de los tokens JWT (HS256), el mismo con el que los emite el servicio
+    # de solicitudes. SIN valor por defecto util: el ":" vacio hace que, si falta la variable, JwtProperties falle con
+    # un mensaje claro (el servicio no arranca si el secreto falta o tiene menos de 32 caracteres). Se define en
+    # .env (local) o en un Secret (Kubernetes). Ver .env.example.
+    secret: ${JWT_SECRET:}
+  outbox:
+    # Relay que publica en RabbitMQ los eventos guardados en la bandeja de salida.
+    habilitado: true
+    intervalo-ms: 1000
+    lote: 50
+    espera-confirmacion: 5s
+    # Los eventos ya publicados se borran pasados 7 dias.
+    retencion: 7d
