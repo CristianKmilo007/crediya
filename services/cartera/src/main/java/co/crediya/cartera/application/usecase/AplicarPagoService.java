@@ -35,6 +35,18 @@ public class AplicarPagoService {
         this.reloj = reloj;
     }
 
+    /**
+     * Aplica el pago de una cuota en una sola transacción: carga el crédito del cliente, ejecuta
+     * {@link Credito#aplicarPago} (que valida las reglas), guarda el resultado y deja {@code pago.aplicado} en la
+     * bandeja de salida. Si cualquier paso falla, la transacción se deshace completa (crédito, movimiento y evento).
+     *
+     * @param id           crédito a pagar
+     * @param clienteId    cliente autenticado; un crédito de otro cliente responde como inexistente
+     * @param numeroCuota  número de la cuota, que debe ser la siguiente pendiente
+     * @return el resultado del pago, con el saldo y el estado del crédito después de pagar
+     * @throws RecursoNoEncontradoException si el crédito no existe, es de otro cliente o la cuota no existe
+     * @throws org.springframework.dao.OptimisticLockingFailureException si otro pago modificó el crédito al mismo tiempo
+     */
     @Transactional
     public PagoRealizado aplicar(CreditoId id, ClienteId clienteId, int numeroCuota) {
         Credito credito = repositorio.buscarPorId(id)

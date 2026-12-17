@@ -12,7 +12,7 @@
 	<artifactId>cartera</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
 	<name>cartera</name>
-	<description>Servicio de cartera de CrediYa: creditos desembolsados, cuotas, pagos y movimientos</description>
+	<description>Servicio de cartera de CrediYa: créditos desembolsados, cuotas, pagos y movimientos</description>
 	<properties>
 		<java.version>21</java.version>
 		<archunit.version>1.5.1</archunit.version>
@@ -138,7 +138,7 @@
 			<version>${archunit.version}</version>
 			<scope>test</scope>
 		</dependency>
-		<!-- Espera activa en pruebas asincronas (equivalente a waitFor de Testing Library). -->
+		<!-- Espera activa en pruebas asíncronas (equivalente a waitFor de Testing Library). -->
 		<dependency>
 			<groupId>org.awaitility</groupId>
 			<artifactId>awaitility</artifactId>

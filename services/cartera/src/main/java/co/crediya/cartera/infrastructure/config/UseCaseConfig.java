@@ -40,6 +40,7 @@ class UseCaseConfig {
         return Clock.systemUTC();
     }
 
+    /** Caso de uso de desembolso: crea el crédito cuando llega {@code solicitud.aprobada} (lo invoca el oyente de RabbitMQ). */
     @Bean
     DesembolsarCreditoUseCase desembolsarCreditoUseCase(CreditoRepositoryPort repositorio,
                                                         EventosProcesadosPort eventosProcesados,
@@ -47,16 +48,19 @@ class UseCaseConfig {
         return new DesembolsarCreditoService(repositorio, eventosProcesados, publicador, reloj);
     }
 
+    /** Caso de uso de consulta: los créditos del cliente autenticado, el más reciente primero. */
     @Bean
     ListarMisCreditosUseCase listarMisCreditosUseCase(CreditoRepositoryPort repositorio) {
         return new ListarMisCreditosService(repositorio);
     }
 
+    /** Caso de uso de consulta: un crédito propio con su calendario (otro cliente recibe 404). */
     @Bean
     ObtenerCreditoUseCase obtenerCreditoUseCase(CreditoRepositoryPort repositorio) {
         return new ObtenerCreditoService(repositorio);
     }
 
+    /** Caso de uso de consulta: historial de movimientos de un crédito propio, paginado por cursor (keyset). */
     @Bean
     ListarMovimientosUseCase listarMovimientosUseCase(CreditoRepositoryPort repositorio,
                                                       MovimientoQueryPort movimientos) {
@@ -70,6 +74,10 @@ class UseCaseConfig {
         return new AplicarPagoService(repositorio, publicador, reloj);
     }
 
+    /**
+     * Caso de uso de pago: reserva la llave de idempotencia del cliente en Redis y delega la parte transaccional en
+     * {@link AplicarPagoService}. Recibe el bean {@code AplicarPagoService} (el proxy transaccional), no una instancia propia.
+     */
     @Bean
     PagarCuotaUseCase pagarCuotaUseCase(IdempotenciaPagoPort idempotencia, AplicarPagoService aplicador) {
         return new PagarCuotaService(idempotencia, aplicador);
