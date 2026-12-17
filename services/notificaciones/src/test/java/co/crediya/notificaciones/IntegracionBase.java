@@ -2,6 +2,11 @@ package co.crediya.notificaciones;
 
 import static org.awaitility.Awaitility.await;
 
+import co.crediya.notificaciones.infrastructure.config.JwtProperties;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
@@ -14,8 +19,11 @@ import org.springframework.amqp.core.MessageProperties;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Base común de las pruebas de integración (*IT): aplicación completa en un puerto aleatorio con PostgreSQL y
@@ -40,6 +48,18 @@ public abstract class IntegracionBase {
     protected JdbcTemplate jdbc;
     @Autowired
     protected RabbitTemplate rabbit;
+    @Autowired
+    protected JsonMapper json;
+    @Autowired
+    protected JwtProperties jwt;
+    @LocalServerPort
+    protected int puerto;
+
+    private final HttpClient http = HttpClient.newHttpClient();
+
+    /** Respuesta HTTP ya interpretada: estado, tipo de contenido, texto crudo y JSON (nulo si no hay cuerpo). */
+    protected record Respuesta(int estado, String tipoDeContenido, String texto, JsonNode json) {
+    }
 
     @AfterEach
     void limpiarGanchos() {
@@ -75,6 +95,28 @@ public abstract class IntegracionBase {
             return false;
         });
         return recibido.get();
+    }
+
+    // ---- HTTP (servidor real en un puerto aleatorio) ----
+
+    protected String tokenCliente(String clienteId) {
+        return new TokensDePrueba(jwt.secret()).cliente(clienteId);
+    }
+
+    /**
+     * Hace una petición HTTP real. La ruta viaja EXACTAMENTE como se escribe: {@code URI.create} no la normaliza (a
+     * diferencia de MockMvc, que construye la petición por dentro), así que sirve para probar rutas como
+     * {@code /api/notificaciones;x=1} que el cortafuegos de Spring Security rechaza.
+     */
+    protected Respuesta enviar(String metodo, String ruta, String token) throws Exception {
+        HttpRequest.Builder peticion = HttpRequest.newBuilder(URI.create("http://localhost:" + puerto + ruta));
+        if (token != null) {
+            peticion.header("Authorization", "Bearer " + token);
+        }
+        peticion.method(metodo, HttpRequest.BodyPublishers.noBody());
+        HttpResponse<String> r = http.send(peticion.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        JsonNode cuerpo = r.body() == null || r.body().isBlank() ? null : json.readTree(r.body());
+        return new Respuesta(r.statusCode(), r.headers().firstValue("Content-Type").orElse(""), r.body(), cuerpo);
     }
 
     // ---- Base de datos ----
