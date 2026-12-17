@@ -120,38 +120,49 @@ public final class Solicitud {
         }
     }
 
+    // Los getters solo exponen datos: el estado cambia únicamente a través de aprobar() y rechazar().
+
+    /** Identificador único de la solicitud. */
     public SolicitudId id() {
         return id;
     }
 
+    /** Cliente que radicó la solicitud (solo él puede verla en "mis solicitudes"). */
     public ClienteId clienteId() {
         return clienteId;
     }
 
+    /** Monto solicitado, en pesos. */
     public Dinero monto() {
         return monto;
     }
 
+    /** Plazo solicitado, en meses. */
     public PlazoMeses plazo() {
         return plazo;
     }
 
+    /** Ingresos mensuales declarados por el cliente; con ellos se valida la capacidad de pago al aprobar. */
     public Dinero ingresosMensuales() {
         return ingresosMensuales;
     }
 
+    /** Tasa vigente cuando se radicó; queda congelada aunque la tasa cambie después. */
     public TasaInteres tasa() {
         return tasa;
     }
 
+    /** Cuota mensual calculada al radicar con la tasa congelada. */
     public Dinero cuotaMensual() {
         return cuotaMensual;
     }
 
+    /** Instante (UTC) en que se radicó la solicitud. */
     public Instant creadaEn() {
         return creadaEn;
     }
 
+    /** Estado actual: PENDIENTE, APROBADA o RECHAZADA. */
     public EstadoSolicitud estado() {
         return estado;
     }

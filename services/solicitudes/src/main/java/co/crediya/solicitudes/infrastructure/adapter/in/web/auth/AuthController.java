@@ -25,6 +25,11 @@ class AuthController {
         this.emisor = emisor;
     }
 
+    /**
+     * Autentica al usuario y devuelve su token. Un usuario inexistente y una clave incorrecta responden lo mismo
+     * (401 CREDENCIALES_INVALIDAS) para no revelar qué usuarios existen; un cuerpo inválido o demasiado largo
+     * responde 400 antes de llegar aquí (por {@code @Valid}).
+     */
     @PostMapping("/login")
     ResponseEntity<?> login(@Valid @RequestBody LoginRequest request) {
         return directorio.autenticar(request.usuario(), request.clave())

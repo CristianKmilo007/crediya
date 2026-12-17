@@ -94,6 +94,43 @@ class AuthControllerTest {
     }
 
     @Test
+    @DisplayName("400 DATOS_INVALIDOS: una clave de más de 72 caracteres no llega a BCrypt")
+    void claveDemasiadoLarga() throws Exception {
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"usuario\": \"cliente1\", \"clave\": \"" + "a".repeat(73) + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value("DATOS_INVALIDOS"))
+                .andExpect(jsonPath("$.detalles[0]").value(org.hamcrest.Matchers.containsString("clave")));
+    }
+
+    @Test
+    @DisplayName("400 DATOS_INVALIDOS: un usuario de más de 50 caracteres")
+    void usuarioDemasiadoLargo() throws Exception {
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"usuario\": \"" + "u".repeat(51) + "\", \"clave\": \"cliente123\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.codigo").value("DATOS_INVALIDOS"))
+                .andExpect(jsonPath("$.detalles[0]").value(org.hamcrest.Matchers.containsString("usuario")));
+    }
+
+    @Test
+    @DisplayName("401, no 500: una clave de 72 caracteres con tildes (más de 72 bytes) se rechaza como credencial inválida")
+    void claveLargaEnBytesNoProvocaError500() throws Exception {
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"usuario\": \"cliente1\", \"clave\": \"" + "ñ".repeat(72) + "\"}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("CREDENCIALES_INVALIDAS"));
+    }
+
+    @Test
+    @DisplayName("405 METODO_NO_PERMITIDO: GET sobre el login (ruta pública, método incorrecto)")
+    void loginSoloAceptaPost() throws Exception {
+        mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/auth/login"))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.codigo").value("METODO_NO_PERMITIDO"));
+    }
+
+    @Test
     @DisplayName("400 DATOS_INVALIDOS: faltan usuario y clave")
     void cuerpoVacio() throws Exception {
         mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON).content("{}"))

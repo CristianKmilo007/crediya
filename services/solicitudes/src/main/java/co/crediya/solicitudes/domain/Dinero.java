@@ -56,14 +56,20 @@ public record Dinero(BigDecimal valor) implements Comparable<Dinero> {
         return new Dinero(valor.multiply(BigDecimal.valueOf(factor)));
     }
 
+    /**
+     * Indica si este valor es estrictamente mayor que {@code otro}. Compara con {@code compareTo} y no con
+     * {@code equals}, porque {@link BigDecimal#equals} también compara la escala (2.0 no sería igual a 2.00).
+     */
     public boolean esMayorQue(Dinero otro) {
         return valor.compareTo(otro.valor) > 0;
     }
 
+    /** Indica si este valor es estrictamente menor que {@code otro} (compara el valor, no la escala). */
     public boolean esMenorQue(Dinero otro) {
         return valor.compareTo(otro.valor) < 0;
     }
 
+    /** Indica si el valor es exactamente cero pesos; las reglas lo usan para rechazar montos o ingresos nulos. */
     public boolean esCero() {
         return valor.signum() == 0;
     }

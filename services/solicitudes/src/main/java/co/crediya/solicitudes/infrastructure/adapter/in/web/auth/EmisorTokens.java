@@ -35,6 +35,10 @@ class EmisorTokens {
         this.reloj = reloj;
     }
 
+    /**
+     * Firma un token nuevo para el usuario ya autenticado. Siempre lleva {@code exp} (los demás servicios lo exigen)
+     * y solo incluye {@code clienteId} si el usuario es un cliente: el token de un analista no lo tiene.
+     */
     String emitir(UsuarioDemo usuario) {
         Instant ahora = reloj.instant();
         JwtClaimsSet.Builder claims = JwtClaimsSet.builder()
