@@ -24,13 +24,9 @@ import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.Queue;
 import org.springframework.amqp.core.TopicExchange;
-import org.springframework.amqp.rabbit.core.RabbitAdmin;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Integración con PostgreSQL y RabbitMQ reales (Testcontainers): migraciones de Flyway, adaptador
@@ -40,8 +36,7 @@ class PersistenciaYOutboxIT extends IntegracionBase {
 
     private static final ClienteId CLIENTE = new ClienteId("CLI-IT");
 
-    @Autowired
-    JdbcTemplate jdbc;
+    // jdbc, admin, rabbit y json vienen de IntegracionBase.
     @Autowired
     TasaVigentePort tasaVigente;
     @Autowired
@@ -52,12 +47,6 @@ class PersistenciaYOutboxIT extends IntegracionBase {
     AprobarSolicitudUseCase aprobar;
     @Autowired
     RechazarSolicitudUseCase rechazar;
-    @Autowired
-    RabbitAdmin admin;
-    @Autowired
-    RabbitTemplate rabbit;
-    @Autowired
-    JsonMapper json;
     @Autowired
     TransactionTemplate transaccion;
 

@@ -36,6 +36,17 @@ class OutboxEventoEntity {
     @Column(name = "publicado_en")
     Instant publicadoEn;
 
+    /** Cuántas veces falló la publicación (sin cola de destino o rechazo del broker). */
+    @Column(nullable = false)
+    int intentos;
+
+    /**
+     * No se reintenta antes de este instante (espera exponencial entre intentos). JPA siempre envía la columna en el
+     * INSERT, así que el valor por defecto de la base de datos no se aplica: el adaptador lo fija al crear la fila.
+     */
+    @Column(name = "proximo_intento", nullable = false)
+    Instant proximoIntento;
+
     protected OutboxEventoEntity() {
         // Constructor requerido por JPA.
     }

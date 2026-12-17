@@ -98,7 +98,7 @@ info:
 crediya:
   jwt:
     # Secreto compartido para firmar y validar los tokens JWT (HS256). SIN valor por defecto
-    # util: el ":" vacio hace que, si falta la variable, JwtProperties falle con un mensaje claro
+    # útil: el ":" vacío hace que, si falta la variable, JwtProperties falle con un mensaje claro
     # (el servicio no arranca si el secreto falta o tiene menos de 32 caracteres). Se define en
     # .env (local) o en un Secret (Kubernetes). Ver .env.example.
     secret: ${JWT_SECRET:}
@@ -113,3 +113,5 @@ crediya:
     intervalo-ms: 1000
     lote: 50
     espera-confirmacion: 5s
+    # Los eventos ya publicados se borran pasados 7 días (limpieza cada hora).
+    retencion: 7d

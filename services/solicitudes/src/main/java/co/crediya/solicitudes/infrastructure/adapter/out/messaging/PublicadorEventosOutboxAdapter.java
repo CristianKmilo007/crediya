@@ -4,6 +4,7 @@ import co.crediya.solicitudes.application.port.out.PublicadorEventosPort;
 import co.crediya.solicitudes.domain.EventoSolicitud;
 import co.crediya.solicitudes.domain.SolicitudAprobada;
 import co.crediya.solicitudes.domain.SolicitudRechazada;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,6 +46,8 @@ class PublicadorEventosOutboxAdapter implements PublicadorEventosPort {
             OutboxEventoEntity fila = new OutboxEventoEntity();
             fila.id = UUID.randomUUID();
             fila.ocurridoEn = evento.ocurridoEn();
+            // Disponible para el relay desde ya: un evento nuevo no espera (EPOCH evita depender de relojes distintos).
+            fila.proximoIntento = Instant.EPOCH;
             // El "switch" sobre una interfaz sellada es exhaustivo: si se agrega un evento nuevo y
             // no se maneja aquí, el código no compila.
             switch (evento) {

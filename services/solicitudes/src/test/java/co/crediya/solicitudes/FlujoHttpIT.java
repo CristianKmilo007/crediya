@@ -11,19 +11,12 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.amqp.core.BindingBuilder;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.Queue;
-import org.springframework.amqp.core.TopicExchange;
-import org.springframework.amqp.rabbit.core.RabbitAdmin;
-import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Flujo completo por HTTP real contra la aplicación y los contenedores:
@@ -33,26 +26,9 @@ class FlujoHttpIT extends IntegracionBase {
 
     private final HttpClient http = HttpClient.newHttpClient();
 
-    @LocalServerPort
-    int puerto;
-    @Autowired
-    JsonMapper json;
-    @Autowired
-    RabbitAdmin admin;
-    @Autowired
-    RabbitTemplate rabbit;
+    // puerto, json, rabbit y colaEnlazada (colas de prueba que se borran solas) vienen de IntegracionBase.
     @Autowired
     StringRedisTemplate redis;
-
-    private String colaCreada;
-
-    @AfterEach
-    void limpiar() {
-        if (colaCreada != null) {
-            admin.deleteQueue(colaCreada);
-            colaCreada = null;
-        }
-    }
 
     // ---- utilidades HTTP ----
 
@@ -72,17 +48,6 @@ class FlujoHttpIT extends IntegracionBase {
                 "{\"usuario\":\"" + usuario + "\",\"clave\":\"" + clave + "\"}");
         assertThat(respuesta.statusCode()).isEqualTo(200);
         return json.readTree(respuesta.body()).get("token").asString();
-    }
-
-    private Queue colaEnlazada(String nombre, String patron) {
-        TopicExchange exchange = new TopicExchange("crediya.eventos", true, false);
-        admin.declareExchange(exchange);
-        // RabbitMQ 4 no admite colas no durables y no exclusivas: se crea durable y se borra al terminar.
-        Queue cola = new Queue(nombre, true, false, false);
-        admin.declareQueue(cola);
-        admin.declareBinding(BindingBuilder.bind(cola).to(exchange).with(patron));
-        colaCreada = nombre;
-        return cola;
     }
 
     // ---- pruebas ----

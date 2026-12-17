@@ -30,14 +30,17 @@ import org.springframework.transaction.support.TransactionTemplate;
  * <b>idempotentes</b> (guardan el {@code eventoId} que ya procesaron y ignoran repeticiones). El
  * {@code eventoId} viaja como {@code message_id} AMQP y dentro del sobre justamente para eso.
  *
- * <h3>Mensajes no enrutables</h3>
+ * <h3>Mensajes no enrutables y espera exponencial</h3>
  * Se publica con {@code mandatory}: si ninguna cola está enlazada al exchange (por ejemplo, porque los
  * consumidores aún no han declarado sus colas), RabbitMQ devuelve el mensaje. Ese caso se trata como "no
- * publicado": la fila queda pendiente y se reintenta en el siguiente ciclo. Así no se pierden eventos
- * si los consumidores arrancan después.
+ * publicado": la fila queda pendiente, pero con una espera creciente ({@code min(2^intentos, 60)} segundos)
+ * antes del siguiente intento. Sin esa espera, un puñado de eventos sin destino ocuparía todo el lote en cada ciclo
+ * y los eventos más nuevos no se publicarían nunca ("inanición"). El rechazo explícito del broker (nack) y la falta
+ * de confirmación a tiempo reciben el mismo trato. El aviso en el registro sale en el primer fallo y luego cada 10
+ * intentos, no una vez por segundo.
  *
- * <p>Un evento no enrutable no bloquea a los demás del lote; un error del broker (caído, sin confirmación)
- * sí detiene el ciclo y se reintenta en el siguiente.
+ * <p>Un evento fallido no bloquea a los demás del lote. Un error de comunicación con el broker (caído, sin
+ * confirmación a tiempo) sí detiene el ciclo en curso, y el siguiente ciclo lo reintenta.
  *
  * <p>Es el equivalente a un {@code @Cron}/{@code @Interval} de NestJS ({@code @nestjs/schedule}).
  * {@code fixedDelay} espera a que termine un ciclo antes de contar el siguiente, así que dos ciclos
@@ -48,6 +51,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class OutboxRelay {
 
     private static final Logger LOG = LoggerFactory.getLogger(OutboxRelay.class);
+    private static final long ESPERA_MAXIMA_SEGUNDOS = 60;
 
     private final OutboxEventoJpaRepository repositorio;
     private final RabbitTemplate rabbit;
@@ -64,6 +68,7 @@ class OutboxRelay {
         this.reloj = reloj;
     }
 
+    /** Un ciclo del relay: publica el siguiente lote de eventos pendientes. Lo invoca el planificador de Spring. */
     @Scheduled(fixedDelayString = "${crediya.outbox.intervalo-ms:1000}")
     void reenviarPendientes() {
         try {
@@ -81,8 +86,14 @@ class OutboxRelay {
         for (OutboxEventoEntity fila : pendientes) {
             switch (publicar(fila)) {
                 case PUBLICADO -> fila.publicadoEn = reloj.instant();
-                // Sin cola de destino: esta fila espera, pero las demás (otras claves) pueden seguir.
-                case NO_ENRUTABLE -> { }
+                // Sin cola de destino o rechazado: esta fila espera más, pero las demás pueden seguir.
+                case FALLIDO -> registrarFallo(fila);
+                // Sin confirmación a tiempo: la fila también espera más y el resto del lote se deja para el
+                // siguiente ciclo, porque lo más probable es que el broker esté lento o caído.
+                case SIN_CONFIRMACION -> {
+                    registrarFallo(fila);
+                    return;
+                }
                 // El broker no responde: no tiene sentido insistir con el resto del lote.
                 case ERROR -> {
                     return;
@@ -91,7 +102,18 @@ class OutboxRelay {
         }
     }
 
-    private enum Resultado { PUBLICADO, NO_ENRUTABLE, ERROR }
+    /** Suma un intento fallido y fija cuándo se vuelve a intentar: 2, 4, 8... hasta 60 segundos. */
+    private void registrarFallo(OutboxEventoEntity fila) {
+        fila.intentos++;
+        long espera = Math.min(1L << Math.min(fila.intentos, 6), ESPERA_MAXIMA_SEGUNDOS);
+        fila.proximoIntento = reloj.instant().plusSeconds(espera);
+        if (fila.intentos == 1 || fila.intentos % 10 == 0) {
+            LOG.warn("Evento {} ({}) sin publicar tras {} intento(s): ninguna cola lo recibió, el broker lo rechazó "
+                    + "o no confirmó a tiempo. Próximo intento en {} s.", fila.id, fila.tipo, fila.intentos, espera);
+        }
+    }
+
+    private enum Resultado { PUBLICADO, FALLIDO, SIN_CONFIRMACION, ERROR }
 
     /** Publica una fila y espera la confirmación del broker. */
     private Resultado publicar(OutboxEventoEntity fila) {
@@ -107,20 +129,16 @@ class OutboxRelay {
             rabbit.send(RabbitConfig.EXCHANGE_EVENTOS, fila.tipo, mensaje, correlacion);
             CorrelationData.Confirm confirmacion = correlacion.getFuture()
                     .get(propiedades.esperaConfirmacion().toMillis(), TimeUnit.MILLISECONDS);
-            if (correlacion.getReturned() != null) {
-                LOG.warn("Evento {} ({}) devuelto por RabbitMQ: ninguna cola enlazada. Se reintentará.",
-                        eventoId, fila.tipo);
-                return Resultado.NO_ENRUTABLE;
-            }
-            if (!confirmacion.ack()) {
-                LOG.warn("Evento {} ({}) rechazado por RabbitMQ: {}", eventoId, fila.tipo, confirmacion.reason());
-                return Resultado.ERROR;
+            if (correlacion.getReturned() != null || !confirmacion.ack()) {
+                return Resultado.FALLIDO;
             }
             return Resultado.PUBLICADO;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return Resultado.ERROR;
-        } catch (ExecutionException | TimeoutException | RuntimeException e) {
+        } catch (TimeoutException e) {
+            return Resultado.SIN_CONFIRMACION;
+        } catch (ExecutionException | RuntimeException e) {
             LOG.warn("No se pudo publicar el evento {} ({}): {}", eventoId, fila.tipo, e.toString());
             return Resultado.ERROR;
         }
