@@ -36,7 +36,11 @@ class OutboxEventoEntity {
     @Column(name = "publicado_en")
     Instant publicadoEn;
 
-    /** Cuántas veces falló la publicación (sin cola de destino o rechazo del broker). */
+    /**
+     * Cuántas veces falló la publicación por culpa del evento: sin cola de destino (mensaje devuelto), rechazo
+     * explícito del broker (nack) o confirmación que no llegó a tiempo (timeout de la confirmación). No cuenta los
+     * fallos de conexión con el broker caído: ahí la culpa no es de la fila, que no se reprograma.
+     */
     @Column(nullable = false)
     int intentos;
 

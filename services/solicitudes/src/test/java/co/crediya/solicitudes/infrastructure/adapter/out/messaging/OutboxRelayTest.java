@@ -5,9 +5,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -17,6 +21,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import org.springframework.amqp.AmqpConnectException;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
@@ -111,6 +117,84 @@ class OutboxRelayTest {
             assertThat(fila.proximoIntento).isEqualTo(AHORA.plusSeconds(esperada));
         }
         assertThat(fila.intentos).isEqualTo(esperadas.length);
+    }
+
+    /** Reloj que avanza solo cuando la prueba lo pide. */
+    private static final class RelojManual extends Clock {
+        private Instant ahora = AHORA;
+
+        void avanzar(Duration tiempo) {
+            ahora = ahora.plus(tiempo);
+        }
+
+        @Override
+        public ZoneOffset getZone() {
+            return ZoneOffset.UTC;
+        }
+
+        @Override
+        public Clock withZone(java.time.ZoneId zona) {
+            return this;
+        }
+
+        @Override
+        public Instant instant() {
+            return ahora;
+        }
+    }
+
+    private long avisosDeBrokerCaido(ListAppender<ILoggingEvent> registro) {
+        return registro.list.stream()
+                .filter(e -> e.getFormattedMessage().startsWith("No se pudo publicar el evento")).count();
+    }
+
+    @Test
+    @DisplayName("con el broker caído el aviso sale en el primer fallo y luego una vez por minuto, y se reinicia cuando el broker responde")
+    void avisoDeBrokerCaidoLimitado() {
+        RelojManual reloj = new RelojManual();
+        OutboxProperties propiedades = new OutboxProperties(true, 1000, 50, Duration.ofMillis(50), Duration.ofDays(7),
+                3_600_000);
+        PlatformTransactionManager gestor = mock(PlatformTransactionManager.class);
+        when(gestor.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        OutboxRelay relayConRelojManual = new OutboxRelay(repositorio, rabbit, new TransactionTemplate(gestor), propiedades,
+                reloj);
+        OutboxEventoEntity fila = filaPendiente();
+        when(repositorio.bloquearPendientes(anyInt())).thenReturn(List.of(fila));
+        doThrow(new AmqpConnectException(new java.io.IOException("broker caído")))
+                .when(rabbit).send(eq("crediya.eventos"), any(String.class), any(Message.class),
+                        any(CorrelationData.class));
+        Logger logger = (Logger) LoggerFactory.getLogger(OutboxRelay.class);
+        ListAppender<ILoggingEvent> registro = new ListAppender<>();
+        registro.start();
+        logger.addAppender(registro);
+        try {
+            // Un minuto de ciclos cada segundo: un solo aviso.
+            for (int segundo = 0; segundo < 60; segundo++) {
+                relayConRelojManual.reenviarPendientes();
+                reloj.avanzar(Duration.ofSeconds(1));
+            }
+            assertThat(avisosDeBrokerCaido(registro)).isEqualTo(1);
+            // El broker no es culpable de la fila: no se reprograma ni se cuenta un intento.
+            assertThat(fila.intentos).isZero();
+            assertThat(fila.proximoIntento).isEqualTo(Instant.EPOCH);
+
+            // Pasado el minuto vuelve a avisar, una sola vez más.
+            relayConRelojManual.reenviarPendientes();
+            relayConRelojManual.reenviarPendientes();
+            assertThat(avisosDeBrokerCaido(registro)).isEqualTo(2);
+
+            // El broker vuelve a responder: el siguiente fallo avisa de inmediato, sin esperar otro minuto.
+            brokerResponde(true, null);
+            relayConRelojManual.reenviarPendientes();
+            doThrow(new AmqpConnectException(new java.io.IOException("otra vez caído")))
+                    .when(rabbit).send(eq("crediya.eventos"), any(String.class), any(Message.class),
+                            any(CorrelationData.class));
+            fila.publicadoEn = null;
+            relayConRelojManual.reenviarPendientes();
+            assertThat(avisosDeBrokerCaido(registro)).isEqualTo(3);
+        } finally {
+            logger.detachAppender(registro);
+        }
     }
 
     @Test

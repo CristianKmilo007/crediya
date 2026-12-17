@@ -2,6 +2,8 @@ package co.crediya.solicitudes.infrastructure.adapter.out.messaging;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
@@ -40,7 +42,9 @@ import org.springframework.transaction.support.TransactionTemplate;
  * intentos, no una vez por segundo.
  *
  * <p>Un evento fallido no bloquea a los demás del lote. Un error de comunicación con el broker (caído, sin
- * confirmación a tiempo) sí detiene el ciclo en curso, y el siguiente ciclo lo reintenta.
+ * confirmación a tiempo) sí detiene el ciclo en curso, y el siguiente ciclo lo reintenta. Si el broker está caído, la
+ * fila no se reprograma (el culpable es el broker, no el evento) y el aviso se registra en el primer fallo y luego a
+ * lo sumo una vez por minuto, no cada segundo.
  *
  * <p>Es el equivalente a un {@code @Cron}/{@code @Interval} de NestJS ({@code @nestjs/schedule}).
  * {@code fixedDelay} espera a que termine un ciclo antes de contar el siguiente, así que dos ciclos
@@ -52,12 +56,16 @@ class OutboxRelay {
 
     private static final Logger LOG = LoggerFactory.getLogger(OutboxRelay.class);
     private static final long ESPERA_MAXIMA_SEGUNDOS = 60;
+    /** Cada cuánto, como máximo, se repite el aviso de "broker no disponible". */
+    private static final Duration INTERVALO_AVISO_BROKER = Duration.ofMinutes(1);
 
     private final OutboxEventoJpaRepository repositorio;
     private final RabbitTemplate rabbit;
     private final TransactionTemplate transaccion;
     private final OutboxProperties propiedades;
     private final Clock reloj;
+    /** Cuándo se registró el último aviso de broker caído; nulo si el broker respondió desde entonces. */
+    private Instant ultimoAvisoBrokerCaido;
 
     OutboxRelay(OutboxEventoJpaRepository repositorio, RabbitTemplate rabbit, TransactionTemplate transaccion,
                 OutboxProperties propiedades, Clock reloj) {
@@ -129,6 +137,7 @@ class OutboxRelay {
             rabbit.send(RabbitConfig.EXCHANGE_EVENTOS, fila.tipo, mensaje, correlacion);
             CorrelationData.Confirm confirmacion = correlacion.getFuture()
                     .get(propiedades.esperaConfirmacion().toMillis(), TimeUnit.MILLISECONDS);
+            brokerRespondio();
             if (correlacion.getReturned() != null || !confirmacion.ack()) {
                 return Resultado.FALLIDO;
             }
@@ -139,9 +148,35 @@ class OutboxRelay {
         } catch (TimeoutException e) {
             return Resultado.SIN_CONFIRMACION;
         } catch (ExecutionException | RuntimeException e) {
-            LOG.warn("No se pudo publicar el evento {} ({}): {}", eventoId, fila.tipo, e.toString());
+            avisarBrokerNoDisponible(eventoId, fila.tipo, e);
             return Resultado.ERROR;
         }
+    }
+
+    /**
+     * Registra que el broker no está disponible, pero no más de una vez por minuto mientras siga caído.
+     *
+     * <p>Este fallo no reprograma la fila (la culpa es del broker, no del evento), así que el siguiente ciclo, un
+     * segundo después, falla igual. Sin este control el registro se llenaría de 60 advertencias por minuto idénticas
+     * y taparía los demás mensajes. Se avisa en el primer fallo y luego a lo sumo cada
+     * {@link #INTERVALO_AVISO_BROKER}, hasta que el broker vuelva a responder ({@link #brokerRespondio()}); si cae
+     * otra vez, se avisa de nuevo de inmediato. Solo lo usa el hilo del planificador, un ciclo a la vez, así que el
+     * campo no necesita sincronización.
+     */
+    private void avisarBrokerNoDisponible(String eventoId, String tipo, Exception e) {
+        Instant ahora = reloj.instant();
+        if (ultimoAvisoBrokerCaido != null
+                && Duration.between(ultimoAvisoBrokerCaido, ahora).compareTo(INTERVALO_AVISO_BROKER) < 0) {
+            return;
+        }
+        ultimoAvisoBrokerCaido = ahora;
+        LOG.warn("No se pudo publicar el evento {} ({}): {}. Mientras el broker siga caído este aviso se repite como "
+                + "máximo una vez por minuto.", eventoId, tipo, e.toString());
+    }
+
+    /** El broker contestó (confirmó, rechazó o devolvió el mensaje): el siguiente fallo de conexión se avisa de nuevo. */
+    private void brokerRespondio() {
+        ultimoAvisoBrokerCaido = null;
     }
 
     /**
