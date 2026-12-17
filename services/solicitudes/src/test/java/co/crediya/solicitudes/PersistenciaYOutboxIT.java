@@ -27,8 +27,6 @@ import org.springframework.amqp.core.TopicExchange;
 import org.springframework.amqp.rabbit.core.RabbitAdmin;
 import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.JsonNode;
@@ -38,9 +36,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Integración con PostgreSQL y RabbitMQ reales (Testcontainers): migraciones de Flyway, adaptador
  * JPA, bandeja de salida y relay. Se ejecuta con {@code ./mvnw verify} (los *IT los corre Failsafe).
  */
-@SpringBootTest
-@Import(TestcontainersConfiguration.class)
-class PersistenciaYOutboxIT {
+class PersistenciaYOutboxIT extends IntegracionBase {
 
     private static final ClienteId CLIENTE = new ClienteId("CLI-IT");
 
