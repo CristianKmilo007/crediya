@@ -110,7 +110,7 @@ Cuerpo: `{"codigo": "...", "mensaje": "...", "detalles": ["..."]}`.
 
 | HTTP | Código | Cuándo |
 |---|---|---|
-| 400 | `DATOS_INVALIDOS` | JSON mal formado, campo faltante, no numérico, no positivo o con más de 2 decimales; en el login, usuario de más de 50 o clave de más de 72 caracteres |
+| 400 | `DATOS_INVALIDOS` | Dirección rechazada por el cortafuegos (`;`, `..` codificado); JSON mal formado, campo faltante, no numérico, no positivo o con más de 2 decimales; en el login, usuario de más de 50 o clave de más de 72 caracteres |
 | 401 | `NO_AUTENTICADO` | falta el token o no es válido: vencido, mal firmado, sin `exp`, o de un CLIENTE sin `clienteId` o con un `clienteId` de más de 20 caracteres (el largo de la columna `cliente_id`). También cualquier ruta que ninguna regla de seguridad permite (ver abajo) |
 | 401 | `CREDENCIALES_INVALIDAS` | usuario o clave incorrectos en el login, incluida una clave de hasta 72 caracteres que supera los 72 bytes de BCrypt (por ejemplo 72 "ñ") |
 | 403 | `ACCESO_DENEGADO` | token válido pero sin el rol requerido (o sin el claim `roles`). También cualquier ruta que ninguna regla de seguridad permite (ver abajo) |
@@ -145,10 +145,19 @@ roles. Por eso el resultado depende de la ruta y del rol, y casi nunca es 404:
 | Método incorrecto en una ruta pública (`/api/auth/login`, `/api/simulaciones`) | 405 `METODO_NO_PERMITIDO` |
 | Método incorrecto en `/api/solicitudes/mias` con token de CLIENTE, o en `/api/solicitudes/{id}/aprobacion` o `/rechazo` con token de ANALISTA | 405 `METODO_NO_PERMITIDO` |
 | Cualquier método en `/api/solicitudes/mias`, `/aprobacion` o `/rechazo` con el otro rol | 403 `ACCESO_DENEGADO` |
+| Dirección que rechaza el cortafuegos de Spring Security (por ejemplo `/api/solicitudes;x=1`), con o sin token | 400 `DATOS_INVALIDOS` |
 
 El 405 exige que el rol de la petición esté permitido en esa ruta: seguridad decide primero y solo deja llegar a Spring
 MVC a quien puede usarla. Un endpoint nuevo necesita su propia regla en `SecurityConfig`, con su rol y, si comparte ruta
 con otro endpoint, su método.
+
+**Direcciones rechazadas por el cortafuegos.** `StrictHttpFirewall` rechaza direcciones con `;`, con `..` codificado y
+similares. El manejador por defecto llama a `sendError(400)`, y el contenedor abre entonces un segundo despacho interno hacia
+`/error` que el filtro del token se salta: la petición llegaría anónima a `denyAll()` y respondería 401 incluso con un
+token válido. Por eso `ManejadoresSeguridad` también implementa `RequestRejectedHandler` y escribe el 400 con el cuerpo de
+CrediYa directamente, sin `sendError`. La prueba `DireccionRechazadaHttpIT` lo comprueba con el servidor real (MockMvc no
+hace ese segundo despacho y no puede reproducirlo). Limitación conocida: una dirección con `%2F` la rechaza el conector de
+Tomcat con un 400 en HTML antes de que Spring intervenga.
 
 ## Eventos publicados
 

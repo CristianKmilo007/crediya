@@ -338,8 +338,8 @@ class SolicitudControllerTest {
     }
 
     @Test
-    @DisplayName("403 ACCESO_DENEGADO: un método que ninguna regla admite sobre /api/solicitudes (PUT, DELETE, PATCH)")
-    void metodoSinReglaSobreLaColeccionEs403() throws Exception {
+    @DisplayName("403 ACCESO_DENEGADO con token y 401 NO_AUTENTICADO sin él: un método que ninguna regla admite sobre /api/solicitudes (PUT, DELETE, PATCH)")
+    void metodoSinReglaSobreLaColeccionEs403ConTokenY401SinToken() throws Exception {
         for (RequestPostProcessor quien : List.of(cliente(), analista())) {
             mvc.perform(put("/api/solicitudes").with(quien).contentType(MediaType.APPLICATION_JSON).content("{}"))
                     .andExpect(status().isForbidden())
@@ -357,8 +357,8 @@ class SolicitudControllerTest {
     }
 
     @Test
-    @DisplayName("403 ACCESO_DENEGADO: HEAD sobre /api/solicitudes tampoco lo abre el analista (solo hay regla para GET y POST)")
-    void headSobreLaColeccionEsDenegadoParaTodos() throws Exception {
+    @DisplayName("403 ACCESO_DENEGADO con token y 401 sin él: HEAD sobre /api/solicitudes tampoco lo abre el analista (solo hay regla para GET y POST)")
+    void headSobreLaColeccionEs403ConTokenY401SinToken() throws Exception {
         mvc.perform(head("/api/solicitudes").with(analista())).andExpect(status().isForbidden());
         mvc.perform(head("/api/solicitudes")).andExpect(status().isUnauthorized());
     }
