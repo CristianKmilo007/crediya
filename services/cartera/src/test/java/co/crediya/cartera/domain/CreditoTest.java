@@ -125,6 +125,38 @@ class CreditoTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    // ---- Límites defensivos del desembolso ----
+
+    @Test
+    @DisplayName("el plazo debe estar entre 1 y 360 meses: fuera de rango se rechaza sin construir el calendario")
+    void plazoFueraDeLimites() {
+        for (int plazo : new int[] {0, -1, Credito.PLAZO_MAXIMO_MESES + 1, 100_000, Integer.MAX_VALUE}) {
+            assertThatThrownBy(() -> credito(MONTO, plazo, CUOTA))
+                    .as("plazo " + plazo)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("entre 1 y 360");
+        }
+    }
+
+    @Test
+    @DisplayName("los límites del plazo (1 y 360 meses) se aceptan")
+    void plazoEnLosExtremos() {
+        Dinero cuotaA360 = CuotaDePrueba.cuotaFrancesa(MONTO, TASA, Credito.PLAZO_MAXIMO_MESES);
+        // Con 1 mes la única cuota paga todo el saldo más el interés: la cuota fija no interviene.
+        Credito unMes = credito(MONTO, Credito.PLAZO_MINIMO_MESES, CUOTA);
+        Credito treintaAnios = credito(MONTO, Credito.PLAZO_MAXIMO_MESES, cuotaA360);
+
+        assertThat(unMes.cuotas()).hasSize(1);
+        assertThat(treintaAnios.cuotas()).hasSize(360);
+    }
+
+    @Test
+    @DisplayName("el monto y la cuota mensual en cero se rechazan")
+    void montoOCuotaEnCero() {
+        assertThatThrownBy(() -> credito(Dinero.CERO, 12, CUOTA)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> credito(MONTO, 12, Dinero.CERO)).isInstanceOf(IllegalArgumentException.class);
+    }
+
     // ---- Desembolso ----
 
     @Test

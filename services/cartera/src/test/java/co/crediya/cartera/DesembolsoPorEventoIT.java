@@ -133,6 +133,35 @@ class DesembolsoPorEventoIT extends IntegracionBase {
         assertThat(contar("eventos_procesados", "evento_id", eventoId)).isZero();
     }
 
+    @Test
+    @DisplayName("un mensaje que siempre falla se entrega exactamente 3 veces al caso de uso antes de llegar a la DLQ")
+    void exactamenteTresIntentos() throws Exception {
+        UUID eventoId = UUID.randomUUID();
+        UUID solicitudId = UUID.randomUUID();
+
+        publicarAprobada(eventoId, sobreAprobada(eventoId, solicitudId, "CLI-IT-6", "5000000.00", 0, "896000.00"));
+
+        esperarMensaje("cartera.solicitud-aprobada.dlq", solicitudId.toString());
+        // El mensaje ya está en la DLQ: los intentos terminaron. Se espera un poco más por si hubiera un cuarto.
+        Thread.sleep(1500);
+        assertThat(GanchosDePrueba.entregas(eventoId)).isEqualTo(3);
+    }
+
+    @Test
+    @DisplayName("un evento corrupto con plazoMeses 100000 va a la DLQ y no crea crédito (defensa del dominio)")
+    void plazoGiganteVaALaDlq() {
+        UUID eventoId = UUID.randomUUID();
+        UUID solicitudId = UUID.randomUUID();
+
+        publicarAprobada(eventoId, sobreAprobada(eventoId, solicitudId, "CLI-IT-5", "5000000.00", 100000, "896000.00"));
+
+        Message muerto = esperarMensaje("cartera.solicitud-aprobada.dlq", solicitudId.toString());
+        assertThat(String.valueOf(muerto.getMessageProperties().getXDeathHeader().get(0).get("reason")))
+                .isEqualTo("rejected");
+        assertThat(contar("creditos", "solicitud_id", solicitudId)).isZero();
+        assertThat(contar("eventos_procesados", "evento_id", eventoId)).isZero();
+    }
+
     private int contar(String tabla, String columna, UUID valor) {
         return jdbc.queryForObject("SELECT count(*) FROM " + tabla + " WHERE " + columna + " = ?", Integer.class, valor);
     }

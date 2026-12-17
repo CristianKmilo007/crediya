@@ -47,7 +47,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = "spring.rabbitmq.listener.simple.retry.initial-interval=100ms")
-@Import(TestcontainersConfiguration.class)
+@Import({TestcontainersConfiguration.class, GanchosDePrueba.Configuracion.class})
 public abstract class IntegracionBase {
 
     /** Respuesta HTTP ya interpretada: estado, texto crudo y JSON. */
@@ -74,6 +74,7 @@ public abstract class IntegracionBase {
     void limpiarColasDePrueba() {
         colasCreadas.forEach(admin::deleteQueue);
         colasCreadas.clear();
+        GanchosDePrueba.limpiar();
     }
 
     // ---- RabbitMQ ----

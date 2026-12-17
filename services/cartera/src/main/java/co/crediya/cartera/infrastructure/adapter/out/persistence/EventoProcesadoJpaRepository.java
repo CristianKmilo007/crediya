@@ -21,4 +21,9 @@ interface EventoProcesadoJpaRepository extends JpaRepository<EventoProcesadoEnti
             ON CONFLICT (evento_id) DO NOTHING
             """, nativeQuery = true)
     int insertarSiNoExiste(@Param("eventoId") UUID eventoId, @Param("procesadoEn") Instant procesadoEn);
+
+    /** Borra los registros procesados antes de {@code limite}; devuelve cuántos. */
+    @Modifying
+    @Query("DELETE FROM EventoProcesadoEntity e WHERE e.procesadoEn < :limite")
+    int borrarProcesadosAntesDe(@Param("limite") Instant limite);
 }

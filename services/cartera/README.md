@@ -126,6 +126,13 @@ Datos: `solicitudId, clienteId, monto, plazoMeses, tasaEfectivaAnual, cuotaMensu
 `x-dead-letter-exchange=crediya.eventos.dlx` y la cola de mensajes muertos `cartera.solicitud-aprobada.dlq`
 (enlazada con la clave `cartera.solicitud-aprobada.dlq`). Se hacen 3 intentos con espera exponencial; luego el mensaje se rechaza
 sin reencolar y queda en la DLQ. La idempotencia usa la tabla `eventos_procesados` en la misma transacción que el crédito.
+Los registros de más de 30 días se borran cada hora (`crediya.eventos-procesados.retencion`); aun así, una aprobación tardía
+repetida de la misma solicitud no crea otro crédito, porque `creditos.solicitud_id` es único.
+
+Cartera valida los datos del evento como defensa propia: el plazo debe estar entre 1 y 360 meses (`Credito.PLAZO_MAXIMO_MESES`),
+y el monto y la cuota mensual deben ser mayores que cero. El límite es más amplio que la regla del producto (6 a 60 meses)
+a propósito: esa política es de solicitudes y puede cambiar; cartera solo garantiza que un calendario sea finito y razonable.
+Un evento fuera de esos límites no crea crédito y termina en la DLQ tras los 3 intentos.
 
 **Publica** (bandeja de salida `outbox_eventos`):
 

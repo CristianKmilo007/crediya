@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
 
@@ -35,6 +36,21 @@ public final class Credito {
      * exponen siempre en UTC; esta zona solo decide qué día del calendario es "hoy".
      */
     public static final ZoneId ZONA_NEGOCIO = ZoneId.of("America/Bogota");
+
+    /** Plazo mínimo que cartera acepta al desembolsar. */
+    public static final int PLAZO_MINIMO_MESES = 1;
+
+    /**
+     * Plazo máximo que cartera acepta al desembolsar: 360 meses (30 años).
+     *
+     * <p>Es una defensa del propio dominio de cartera, no la regla del producto. La política comercial (hoy, de 6 a 60
+     * meses) le pertenece al servicio de solicitudes, que es quien la valida y puede cambiarla. Por eso este límite es
+     * deliberadamente más amplio: cartera solo protege su invariante de que un calendario es finito y razonable.
+     * El calendario crea una cuota por mes, así que un evento corrupto con un plazo gigante (por ejemplo 100000)
+     * agotaría la memoria antes de poder enviarse a la cola de mensajes muertos. Y si el producto cambia (digamos, a
+     * 84 meses), cartera sigue aceptando los créditos sin necesidad de desplegarse de nuevo.
+     */
+    public static final int PLAZO_MAXIMO_MESES = 360;
 
     private final CreditoId id;
     private final SolicitudId solicitudId;
@@ -70,11 +86,16 @@ public final class Credito {
      *
      * <p>Construye el calendario con la {@code cuotaMensual} recibida (el valor que el cliente aceptó, no uno
      * recalculado), registra el movimiento DESEMBOLSO y el evento {@link CreditoDesembolsado}.
+     *
+     * @throws IllegalArgumentException si el plazo no está entre {@link #PLAZO_MINIMO_MESES} y
+     *         {@link #PLAZO_MAXIMO_MESES}, o si el monto o la cuota son cero. Es el tipo de excepción que el oyente
+     *         deja salir para que el mensaje se reintente y termine en la cola de mensajes muertos.
      */
     public static Credito desembolsar(CreditoId id, SolicitudId solicitudId, ClienteId clienteId, Dinero monto,
                                       int plazoMeses, TasaInteres tasa, Dinero cuotaMensual, Instant ahora) {
-        if (plazoMeses < 1) {
-            throw new IllegalArgumentException("El plazo debe ser de al menos 1 mes: " + plazoMeses);
+        if (plazoMeses < PLAZO_MINIMO_MESES || plazoMeses > PLAZO_MAXIMO_MESES) {
+            throw new IllegalArgumentException("El plazo debe estar entre " + PLAZO_MINIMO_MESES + " y "
+                    + PLAZO_MAXIMO_MESES + " meses: " + plazoMeses);
         }
         if (monto.esCero() || cuotaMensual.esCero()) {
             throw new IllegalArgumentException("El monto y la cuota mensual deben ser mayores que cero");
@@ -96,7 +117,7 @@ public final class Credito {
                                        int plazoMeses, TasaInteres tasa, Dinero cuotaMensual, Instant desembolsadoEn,
                                        EstadoCredito estado, List<Cuota> cuotas) {
         List<Cuota> ordenadas = new ArrayList<>(cuotas);
-        ordenadas.sort(java.util.Comparator.comparingInt(Cuota::numero));
+        ordenadas.sort(Comparator.comparingInt(Cuota::numero));
         return new Credito(id, solicitudId, clienteId, monto, plazoMeses, tasa, cuotaMensual, desembolsadoEn,
                 estado, ordenadas);
     }
