@@ -159,10 +159,19 @@ y no siempre es 404:
 | Cualquier otra ruta que ninguna regla permite (por ejemplo `/api/otra-cosa`), sin token | 401 `NO_AUTENTICADO` |
 | Cualquier otra ruta que ninguna regla permite, con cualquier token válido | 403 `ACCESO_DENEGADO` |
 | Método incorrecto en una ruta existente bajo `/api/creditos`, con token de CLIENTE | 405 `METODO_NO_PERMITIDO` |
+| Dirección que rechaza el cortafuegos de Spring Security (por ejemplo `/api/creditos;x=1`), con o sin token | 400 `DATOS_INVALIDOS` |
 
 Las reglas de `/api/creditos` no dependen del método HTTP (ninguna es solo para `GET`), así que un método distinto
 (incluido `HEAD`) recibe la misma regla de acceso y no cae en otra más amplia. Un endpoint nuevo fuera de `/api/creditos`
 necesita su propia regla en `SecurityConfig`, por encima de `denyAll()`.
+
+**Direcciones rechazadas por el cortafuegos.** `StrictHttpFirewall` rechaza direcciones con `;`, con `..` codificado y
+similares. El manejador por defecto llama a `sendError(400)`, y el contenedor abre entonces un segundo despacho interno hacia
+`/error` que el filtro del token se salta: la petición llegaría anónima a `denyAll()` y respondería 401 incluso con un
+token válido. Por eso `ManejadoresSeguridad` también implementa `RequestRejectedHandler` y escribe el 400 con el cuerpo de
+CrediYa directamente, sin `sendError`. La prueba `DireccionRechazadaHttpIT` lo comprueba con el servidor real (MockMvc no
+hace ese segundo despacho y no puede reproducirlo). Limitación conocida: una dirección con `%2F` la rechaza el conector de
+Tomcat con un 400 en HTML antes de que Spring intervenga.
 
 ## Códigos de error
 
@@ -170,7 +179,7 @@ Cuerpo: `{"codigo", "mensaje", "detalles"}`.
 
 | Estado | Código | Cuándo |
 |---|---|---|
-| 400 | `DATOS_INVALIDOS` | `Idempotency-Key` ausente, en blanco o de más de 100 caracteres; `limite` fuera de 1..100; parámetros mal formados |
+| 400 | `DATOS_INVALIDOS` | Dirección rechazada por el cortafuegos (`;`, `..` codificado); `Idempotency-Key` ausente, en blanco o de más de 100 caracteres; `limite` fuera de 1..100; parámetros mal formados |
 | 401 | `NO_AUTENTICADO` | Sin token, vencido, sin `exp`, firma inválida, `alg=none`, o rol CLIENTE sin `clienteId` o con un `clienteId` de más de 20 caracteres (el largo de la columna `cliente_id`) |
 | 403 | `ACCESO_DENEGADO` | Token válido sin el rol CLIENTE (o sin `roles`) |
 | 404 | `CREDITO_NO_ENCONTRADO` | El crédito no existe o es de otro cliente |
