@@ -37,6 +37,26 @@ class SimulacionControllerTest {
     @MockitoBean
     SimularCreditoUseCase simularCredito;
 
+    @Autowired
+    org.springframework.data.redis.core.StringRedisTemplate redis;
+
+    @Test
+    @DisplayName("429 LIMITE_EXCEDIDO con Retry-After cuando el contador de Redis supera el límite")
+    void limiteExcedido() throws Exception {
+        when(redis.opsForValue().increment(org.mockito.ArgumentMatchers.anyString())).thenReturn(31L);
+
+        try {
+            mvc.perform(get("/api/simulaciones").param("monto", "10000000").param("plazo", "12"))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(org.springframework.test.web.servlet.result.MockMvcResultMatchers.header().exists("Retry-After"))
+                    .andExpect(jsonPath("$.codigo").value("LIMITE_EXCEDIDO"))
+                    .andExpect(jsonPath("$.mensaje").isNotEmpty())
+                    .andExpect(jsonPath("$.detalles").isEmpty());
+        } finally {
+            when(redis.opsForValue().increment(org.mockito.ArgumentMatchers.anyString())).thenReturn(0L);
+        }
+    }
+
     @Test
     @DisplayName("200: devuelve la simulación sin necesidad de token")
     void simulaSinAutenticacion() throws Exception {

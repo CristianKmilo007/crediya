@@ -17,8 +17,22 @@ import org.springframework.context.annotation.Import;
  */
 @TestConfiguration
 @Import({SecurityConfig.class, JwtConfig.class, ManejadoresSeguridad.class, ApiExceptionHandler.class})
-@EnableConfigurationProperties(JwtProperties.class)
+@EnableConfigurationProperties({JwtProperties.class, SimulacionProperties.class})
 public class ConfiguracionWebDePrueba {
+
+    /**
+     * Redis falso para el límite de peticiones (WebConfig registra el interceptor en toda prueba web).
+     * Por defecto el contador devuelve 0, es decir, "ninguna petición previa": todo pasa. Las pruebas que
+     * quieran simular un exceso pueden reprogramar {@code increment}.
+     */
+    @org.springframework.context.annotation.Bean
+    @SuppressWarnings("unchecked")
+    org.springframework.data.redis.core.StringRedisTemplate redis() {
+        var plantilla = org.mockito.Mockito.mock(org.springframework.data.redis.core.StringRedisTemplate.class);
+        var operaciones = org.mockito.Mockito.mock(org.springframework.data.redis.core.ValueOperations.class);
+        org.mockito.Mockito.when(plantilla.opsForValue()).thenReturn(operaciones);
+        return plantilla;
+    }
 
     /** El reloj real vive en UseCaseConfig, que una prueba web no carga; el emisor de tokens lo necesita. */
     @org.springframework.context.annotation.Bean
