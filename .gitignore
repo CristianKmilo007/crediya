@@ -1,0 +1,38 @@
+# ---------------------------------------------------------------------
+# Archivos que Git debe ignorar en todo el monorepo de CrediYa.
+# ---------------------------------------------------------------------
+
+# Java y Maven: lo que genera la compilación se reconstruye, no se versiona.
+target/
+*.class
+*.log
+.mvn/wrapper/maven-wrapper.jar
+
+# Editores e IDEs
+.idea/
+*.iml
+.vscode/*
+!.vscode/extensions.json
+.classpath
+.project
+.settings/
+
+# Node y Angular
+node_modules/
+dist/
+.angular/
+coverage/
+
+# Secretos y configuración local: nunca se suben a Git.
+# Se versionan solo las plantillas *.env.example.
+.env
+*.env
+
+# Resultados de JMeter: se generan en cada prueba de carga.
+load-tests/results/
+load-tests/report/
+*.jtl
+
+# Sistema operativo
+.DS_Store
+Thumbs.db

@@ -1,0 +1,18 @@
+# ---------------------------------------------------------------------
+# Finales de línea: el repositorio guarda LF y cada sistema convierte
+# según su configuración. Los scripts de shell y el wrapper de Maven
+# deben quedar siempre en LF, porque se ejecutan dentro de Linux
+# (contenedores Docker, Kubernetes y la instancia EC2).
+# ---------------------------------------------------------------------
+* text=auto
+*.sh text eol=lf
+mvnw text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.ps1 text eol=crlf
+
+# Archivos binarios: Git no debe intentar convertirlos.
+*.jar binary
+*.png binary
+*.jpg binary
+*.ico binary

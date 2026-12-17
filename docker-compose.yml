@@ -1,0 +1,82 @@
+# =====================================================================
+# CrediYa: entorno local con Docker Compose
+# ---------------------------------------------------------------------
+# Este archivo levanta la infraestructura que necesitan los servicios:
+#
+#   - PostgreSQL: guarda lo que no se puede perder (solicitudes,
+#     créditos, pagos). Es una sola instancia con una base de datos por
+#     servicio: ahorra memoria y respeta la regla de DDD de que cada
+#     contexto es dueño de sus datos.
+#   - Redis: caché de la tasa del día, límite de intentos y claves de
+#     idempotencia. Son datos rápidos que pueden desaparecer.
+#   - RabbitMQ: lleva los eventos de un servicio a otro.
+#
+# Uso:
+#   docker compose up -d       levanta todo en segundo plano
+#   docker compose ps          muestra el estado y la salud
+#   docker compose down        apaga (los datos quedan en el volumen)
+#   docker compose down -v     apaga y borra los datos
+#
+# Las credenciales de este archivo son solo para desarrollo local.
+# En Kubernetes salen de un Secret (ver infra/k8s).
+# =====================================================================
+name: crediya
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: crediya
+      POSTGRES_PASSWORD: crediya
+      POSTGRES_DB: postgres
+    ports:
+      # "127.0.0.1:" publica el puerto solo para esta máquina: nadie más
+      # en la red puede conectarse a la base de datos.
+      # Se usa el puerto 5440 de la máquina porque del 5432 al 5435 ya los
+      # ocupan un PostgreSQL instalado en Windows y otros proyectos en
+      # Docker. Dentro de la red de Docker los servicios siguen usando
+      # postgres:5432.
+      - "127.0.0.1:5440:5432"
+    volumes:
+      # Datos persistentes: sobreviven a "docker compose down".
+      - postgres-data:/var/lib/postgresql/data
+      # Scripts que PostgreSQL ejecuta solo la primera vez (volumen vacío).
+      - ./infra/docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Compose marca el contenedor como "healthy" cuando esta prueba pasa.
+      test: ["CMD-SHELL", "pg_isready -U crediya -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    # Límite de memoria y política de expulsión: si la memoria se llena,
+    # Redis borra primero las claves con vencimiento menos usadas.
+    # Todas las claves de CrediYa tienen vencimiento (TTL).
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    # La variante "management" incluye la consola web en http://localhost:15672
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: crediya
+      RABBITMQ_DEFAULT_PASS: crediya
+    ports:
+      - "127.0.0.1:5672:5672"     # protocolo AMQP: el que usan los servicios
+      - "127.0.0.1:15672:15672"   # consola web de administración
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+volumes:
+  postgres-data:
