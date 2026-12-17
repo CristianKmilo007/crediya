@@ -36,3 +36,6 @@ load-tests/report/
 # Sistema operativo
 .DS_Store
 Thumbs.db
+
+# Archivos locales de herramientas de IA del desarrollador (no son parte de la demo)
+.atl/
