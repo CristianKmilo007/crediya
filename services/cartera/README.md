@@ -64,6 +64,7 @@ Propias de cada servicio (nunca van en el `.env` compartido; los contenedores la
 |---|---|---|
 | `DB_NAME` | `cartera_db` | Base de datos de cartera |
 | `SERVER_PORT` | `8082` | Puerto HTTP |
+| `CARTERA_REINTENTO_INICIAL` | `1s` | Espera antes del primer reintento del oyente de `solicitud.aprobada` (luego se duplica). Es de cartera: no empieza con `RABBITMQ_` porque ese prefijo es de la infraestructura compartida del `.env` de la raíz, y esta variable nunca va allí |
 
 ## Endpoints (rol `CLIENTE`)
 
@@ -145,6 +146,24 @@ El relay lee las filas pendientes con `FOR UPDATE SKIP LOCKED`, publica con conf
 destino o rechazado suma un intento y espera `min(2^intentos, 60)` segundos, para no bloquear a los eventos nuevos. Las filas
 publicadas se borran pasados 7 días.
 
+### Qué responde una ruta que no existe
+
+`SecurityConfig` es una lista cerrada: la última regla es `denyAll()`. Por eso el resultado depende de dónde cae la ruta,
+y no siempre es 404:
+
+| Petición | Respuesta |
+|---|---|
+| Ruta inexistente bajo `/api/creditos`, con token de CLIENTE | 404 `RECURSO_NO_ENCONTRADO` |
+| Ruta inexistente bajo `/api/creditos`, sin token | 401 `NO_AUTENTICADO` |
+| Ruta inexistente bajo `/api/creditos`, con token que no es de CLIENTE (por ejemplo ANALISTA) | 403 `ACCESO_DENEGADO` |
+| Cualquier otra ruta que ninguna regla permite (por ejemplo `/api/otra-cosa`), sin token | 401 `NO_AUTENTICADO` |
+| Cualquier otra ruta que ninguna regla permite, con cualquier token válido | 403 `ACCESO_DENEGADO` |
+| Método incorrecto en una ruta existente bajo `/api/creditos`, con token de CLIENTE | 405 `METODO_NO_PERMITIDO` |
+
+Las reglas de `/api/creditos` no dependen del método HTTP (ninguna es solo para `GET`), así que un método distinto
+(incluido `HEAD`) recibe la misma regla de acceso y no cae en otra más amplia. Un endpoint nuevo fuera de `/api/creditos`
+necesita su propia regla en `SecurityConfig`, por encima de `denyAll()`.
+
 ## Códigos de error
 
 Cuerpo: `{"codigo", "mensaje", "detalles"}`.
@@ -152,11 +171,11 @@ Cuerpo: `{"codigo", "mensaje", "detalles"}`.
 | Estado | Código | Cuándo |
 |---|---|---|
 | 400 | `DATOS_INVALIDOS` | `Idempotency-Key` ausente, en blanco o de más de 100 caracteres; `limite` fuera de 1..100; parámetros mal formados |
-| 401 | `NO_AUTENTICADO` | Sin token, vencido, sin `exp`, firma inválida, `alg=none`, o rol CLIENTE sin `clienteId` |
+| 401 | `NO_AUTENTICADO` | Sin token, vencido, sin `exp`, firma inválida, `alg=none`, o rol CLIENTE sin `clienteId` o con un `clienteId` de más de 20 caracteres (el largo de la columna `cliente_id`) |
 | 403 | `ACCESO_DENEGADO` | Token válido sin el rol CLIENTE (o sin `roles`) |
 | 404 | `CREDITO_NO_ENCONTRADO` | El crédito no existe o es de otro cliente |
 | 404 | `CUOTA_NO_ENCONTRADA` | La cuota no existe en el crédito |
-| 404 | `RECURSO_NO_ENCONTRADO` | Ruta inexistente |
+| 404 | `RECURSO_NO_ENCONTRADO` | Ruta inexistente bajo `/api/creditos` con token de CLIENTE (ver la tabla anterior para las demás rutas) |
 | 405 | `METODO_NO_PERMITIDO` | Método HTTP no soportado |
 | 406 | `TIPO_DE_RESPUESTA_NO_SOPORTADO` | `Accept` no admite JSON |
 | 409 | `PAGO_DUPLICADO` | El mismo cliente ya usó esa `Idempotency-Key` en las últimas 24 horas |

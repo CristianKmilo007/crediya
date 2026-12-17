@@ -75,7 +75,9 @@ spring:
           # (1 s, 2 s...). Al agotarlos, el mensaje se rechaza sin reencolar y va a la DLQ.
           enabled: true
           max-retries: 2
-          initial-interval: ${RABBITMQ_REINTENTO_INICIAL:1s}
+          # CARTERA_REINTENTO_INICIAL es una variable propia de este servicio (nunca va en el .env compartido de la
+          # raíz, que es solo para valores de la infraestructura compartida: RABBITMQ_*, DB_*, REDIS_*).
+          initial-interval: ${CARTERA_REINTENTO_INICIAL:1s}
           multiplier: 2
           max-interval: 10s
 

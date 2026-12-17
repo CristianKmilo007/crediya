@@ -1,7 +1,9 @@
 package co.crediya.cartera.infrastructure.adapter.in.web;
 
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -116,6 +118,18 @@ class SeguridadJwtTest {
     }
 
     @Test
+    @DisplayName("401: clienteId de más de 20 caracteres (la columna cliente_id es VARCHAR(20)); 20 exactos se acepta")
+    void clienteIdDemasiadoLargo() throws Exception {
+        String largo = "C".repeat(21);
+        esperarNoAutenticado(pedirCreditos(TokensDePrueba.emitir(propiedades.secret(), "cliente1",
+                List.of("CLIENTE"), largo, Instant.now().plusSeconds(3600))));
+
+        String exacto = "C".repeat(20);
+        when(listarMios.listar(new ClienteId(exacto))).thenReturn(List.of());
+        pedirCreditos(tokens.cliente(exacto)).andExpect(status().isOk());
+    }
+
+    @Test
     @DisplayName("403: token válido sin el claim roles")
     void sinRoles() throws Exception {
         String token = TokensDePrueba.emitir(propiedades.secret(), "cliente1", null, "CLI-001",
@@ -128,6 +142,44 @@ class SeguridadJwtTest {
     @DisplayName("403: token válido de un ANALISTA (que no necesita clienteId) no accede a cartera")
     void analista() throws Exception {
         pedirCreditos(tokens.analista()).andExpect(status().isForbidden());
+    }
+
+    // ---- Tabla "Qué responde una ruta que no existe" del README (un caso por prueba, con tokens firmados de verdad) ----
+
+    @Test
+    @DisplayName("404 RECURSO_NO_ENCONTRADO: ruta inexistente bajo /api/creditos, con token de CLIENTE")
+    void rutaInexistenteBajoCreditosConToken() throws Exception {
+        mvc.perform(get("/api/creditos/no-existe/y/tampoco").header("Authorization",
+                        "Bearer " + tokens.cliente("CLI-001")))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.codigo").value("RECURSO_NO_ENCONTRADO"));
+    }
+
+    @Test
+    @DisplayName("401 NO_AUTENTICADO: ruta inexistente bajo /api/creditos, sin token")
+    void rutaInexistenteBajoCreditosSinToken() throws Exception {
+        mvc.perform(get("/api/creditos/no-existe/y/tampoco"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("NO_AUTENTICADO"));
+    }
+
+    @Test
+    @DisplayName("403 ACCESO_DENEGADO: ruta inexistente bajo /api/creditos con token de ANALISTA (la regla no lo admite)")
+    void rutaInexistenteBajoCreditosConAnalista() throws Exception {
+        mvc.perform(get("/api/creditos/no-existe").header("Authorization", "Bearer " + tokens.analista()))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("ACCESO_DENEGADO"));
+    }
+
+    @Test
+    @DisplayName("405 METODO_NO_PERMITIDO: método incorrecto en una ruta existente, con token de CLIENTE")
+    void metodoIncorrectoConToken() throws Exception {
+        mvc.perform(delete("/api/creditos").header("Authorization", "Bearer " + tokens.cliente("CLI-001")))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.codigo").value("METODO_NO_PERMITIDO"));
+        // HEAD no cae en otra regla: se trata igual que GET (la regla de /api/creditos no depende del método).
+        mvc.perform(head("/api/creditos").header("Authorization", "Bearer " + tokens.analista()))
+                .andExpect(status().isForbidden());
     }
 
     @Test
