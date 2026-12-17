@@ -228,7 +228,7 @@ class CasosDeUsoTest {
     @DisplayName("pagar: reserva la llave, aplica el pago, guarda y publica pago.aplicado")
     void pagaUnaCuota() {
         Credito credito = credito(CLIENTE);
-        when(idempotencia.reservar("llave-1")).thenReturn(true);
+        when(idempotencia.reservar(CLIENTE, "llave-1")).thenReturn(true);
         when(repositorio.buscarPorId(credito.id())).thenReturn(Optional.of(credito));
 
         PagoRealizado pago = pagador().pagar(credito.id(), CLIENTE, 1, "llave-1");
@@ -239,38 +239,55 @@ class CasosDeUsoTest {
         assertThat(pago.estadoCredito()).isEqualTo(EstadoCredito.VIGENTE);
         assertThat(pago.saldoPendiente()).isEqualTo(credito.saldoPendiente());
         var orden = inOrder(idempotencia, repositorio, publicador);
-        orden.verify(idempotencia).reservar("llave-1");
+        orden.verify(idempotencia).reservar(CLIENTE, "llave-1");
         orden.verify(repositorio).guardar(credito);
         @SuppressWarnings("unchecked")
         ArgumentCaptor<List<EventoCredito>> eventos = ArgumentCaptor.forClass(List.class);
         orden.verify(publicador).publicar(eventos.capture());
         assertThat(eventos.getValue()).singleElement().isInstanceOf(PagoAplicado.class);
-        verify(idempotencia, never()).liberar(any());
+        verify(idempotencia, never()).liberar(any(), any());
     }
 
     @Test
     @DisplayName("pagar: una llave ya reservada responde 409 PAGO_DUPLICADO sin tocar el crédito")
     void llaveDuplicada() {
-        when(idempotencia.reservar("llave-1")).thenReturn(false);
+        when(idempotencia.reservar(CLIENTE, "llave-1")).thenReturn(false);
 
         assertThatThrownBy(() -> pagador().pagar(CreditoId.nuevo(), CLIENTE, 1, "llave-1"))
                 .isInstanceOf(ConflictoDeEstadoException.class)
                 .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.PAGO_DUPLICADO);
         verifyNoInteractions(repositorio, publicador);
-        verify(idempotencia, never()).liberar(any());
+        verify(idempotencia, never()).liberar(any(), any());
+    }
+
+    @Test
+    @DisplayName("pagar: la llave se reserva por cliente; la misma llave de otro cliente no es un duplicado")
+    void llaveReservadaPorCliente() {
+        ClienteId otro = new ClienteId("CLI-002");
+        Credito delOtro = credito(otro);
+        when(idempotencia.reservar(CLIENTE, "pago-1")).thenReturn(false);
+        when(idempotencia.reservar(otro, "pago-1")).thenReturn(true);
+        when(repositorio.buscarPorId(delOtro.id())).thenReturn(Optional.of(delOtro));
+
+        // El cliente 1 ya usó "pago-1": su repetición es un duplicado.
+        assertThatThrownBy(() -> pagador().pagar(CreditoId.nuevo(), CLIENTE, 1, "pago-1"))
+                .isInstanceOf(ConflictoDeEstadoException.class);
+        // El cliente 2 usa el mismo texto y paga sin problema.
+        assertThat(pagador().pagar(delOtro.id(), otro, 1, "pago-1").numeroCuota()).isEqualTo(1);
+        verify(idempotencia, never()).liberar(any(), any());
     }
 
     @Test
     @DisplayName("pagar: si falla una regla de negocio libera la llave para poder reintentar")
     void liberaLaLlaveSiFallaUnaRegla() {
         Credito credito = credito(CLIENTE);
-        when(idempotencia.reservar("llave-3")).thenReturn(true);
+        when(idempotencia.reservar(CLIENTE, "llave-3")).thenReturn(true);
         when(repositorio.buscarPorId(credito.id())).thenReturn(Optional.of(credito));
 
         assertThatThrownBy(() -> pagador().pagar(credito.id(), CLIENTE, 3, "llave-3"))
                 .isInstanceOf(ReglaDeNegocioException.class);
 
-        verify(idempotencia).liberar("llave-3");
+        verify(idempotencia).liberar(CLIENTE, "llave-3");
         verify(repositorio, never()).guardar(any());
         verifyNoInteractions(publicador);
     }
@@ -279,27 +296,27 @@ class CasosDeUsoTest {
     @DisplayName("pagar: si falla al guardar (conflicto de concurrencia) libera la llave")
     void liberaLaLlaveSiFallaAlGuardar() {
         Credito credito = credito(CLIENTE);
-        when(idempotencia.reservar("llave-4")).thenReturn(true);
+        when(idempotencia.reservar(CLIENTE, "llave-4")).thenReturn(true);
         when(repositorio.buscarPorId(credito.id())).thenReturn(Optional.of(credito));
         when(repositorio.guardar(any())).thenThrow(new IllegalStateException("conflicto simulado"));
 
         assertThatThrownBy(() -> pagador().pagar(credito.id(), CLIENTE, 1, "llave-4"))
                 .isInstanceOf(IllegalStateException.class);
 
-        verify(idempotencia).liberar("llave-4");
+        verify(idempotencia).liberar(CLIENTE, "llave-4");
     }
 
     @Test
     @DisplayName("pagar: el crédito de otro cliente responde 404 y libera la llave")
     void pagarCreditoAjeno() {
         Credito ajeno = credito(new ClienteId("CLI-002"));
-        when(idempotencia.reservar("llave-5")).thenReturn(true);
+        when(idempotencia.reservar(CLIENTE, "llave-5")).thenReturn(true);
         when(repositorio.buscarPorId(ajeno.id())).thenReturn(Optional.of(ajeno));
 
         assertThatThrownBy(() -> pagador().pagar(ajeno.id(), CLIENTE, 1, "llave-5"))
                 .isInstanceOf(RecursoNoEncontradoException.class);
 
-        verify(idempotencia).liberar("llave-5");
+        verify(idempotencia).liberar(CLIENTE, "llave-5");
         verify(repositorio, never()).guardar(any());
         assertThat(ajeno.cuotasPagadas()).isZero();
         verify(movimientos, never()).buscar(any(), any(), anyInt());

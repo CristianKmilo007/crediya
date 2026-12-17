@@ -7,10 +7,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.amqp.core.Message;
 import org.springframework.amqp.core.Queue;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import tools.jackson.databind.JsonNode;
 
 /**
@@ -19,6 +22,9 @@ import tools.jackson.databind.JsonNode;
  * el orden de las cuotas, el aislamiento entre clientes y la paginación por cursor.
  */
 class PagoHttpIT extends IntegracionBase {
+
+    @Autowired
+    StringRedisTemplate redis;
 
     @Test
     @DisplayName("pagar la cuota 1: 200, baja el saldo, publica pago.aplicado; la misma llave responde 409 PAGO_DUPLICADO")
@@ -58,6 +64,41 @@ class PagoHttpIT extends IntegracionBase {
         assertThat(detalle.json().get("cuotas").get(1).get("estado").asString()).isEqualTo("PENDIENTE");
         assertThat(detalle.json().get("cuotas").get(0).get("estado").asString()).isEqualTo("PAGADA");
         assertThat(detalle.json().get("cuotas").get(0).get("pagadaEn").isNull()).isFalse();
+    }
+
+    @Test
+    @DisplayName("la llave es por cliente: dos clientes con la misma llave pagan; el mismo cliente repetida da 409 PAGO_DUPLICADO")
+    void mismaLlaveDeDosClientes() throws Exception {
+        String clienteA = clienteUnico("LA");
+        String clienteB = clienteUnico("LB");
+        UUID creditoA = crearCredito(clienteA);
+        UUID creditoB = crearCredito(clienteB);
+        String llave = "pago-1";
+
+        assertThat(pagar(creditoA, 1, tokenCliente(clienteA), llave).estado()).isEqualTo(200);
+        // Antes de la corrección, este pago de otro cliente respondía un 409 falso (y delataba que la llave existía).
+        Respuesta delOtro = pagar(creditoB, 1, tokenCliente(clienteB), llave);
+        assertThat(delOtro.estado()).as(delOtro.texto()).isEqualTo(200);
+        // El mismo cliente que repite su llave sí es un duplicado.
+        assertCodigo(pagar(creditoA, 2, tokenCliente(clienteA), llave), 409, "PAGO_DUPLICADO");
+        assertCodigo(pagar(creditoB, 2, tokenCliente(clienteB), llave), 409, "PAGO_DUPLICADO");
+    }
+
+    @Test
+    @DisplayName("Redis: la llave se llama idem:pago:<clienteId>:<llave> y caduca como máximo a las 24 horas")
+    void nombreYVigenciaDeLaLlave() throws Exception {
+        String cliente = clienteUnico("TTL");
+        UUID creditoId = crearCredito(cliente);
+        String llave = "llave-" + UUID.randomUUID();
+
+        assertThat(pagar(creditoId, 1, tokenCliente(cliente), llave).estado()).isEqualTo(200);
+
+        String clave = "idem:pago:" + cliente + ":" + llave;
+        assertThat(redis.hasKey(clave)).isTrue();
+        // No existe la clave global antigua (solo con la llave), que permitía chocar entre clientes.
+        assertThat(redis.hasKey("idem:pago:" + llave)).isFalse();
+        Long segundos = redis.getExpire(clave, TimeUnit.SECONDS);
+        assertThat(segundos).isNotNull().isPositive().isLessThanOrEqualTo(24L * 3600);
     }
 
     @Test

@@ -11,6 +11,8 @@ su historial de movimientos.
 - Publica `credito.desembolsado` y `pago.aplicado` mediante una bandeja de salida transaccional (*outbox*).
 - Expone una API REST para el rol `CLIENTE`; la identidad del cliente sale siempre del token (`clienteId`).
 - Los pagos exigen el encabezado `Idempotency-Key`; Redis evita duplicados (si Redis cae, el servicio sigue funcionando).
+  La llave se guarda por cliente, con el nombre `idem:pago:<clienteId>:<Idempotency-Key>` (`SET NX`, vigencia de 24 horas):
+  dos clientes pueden usar el mismo texto sin estorbarse, y un cliente no puede saber qué llaves usan los demás.
 
 ## Mapa de paquetes (`co.crediya.cartera`)
 
@@ -150,7 +152,7 @@ Cuerpo: `{"codigo", "mensaje", "detalles"}`.
 | 404 | `RECURSO_NO_ENCONTRADO` | Ruta inexistente |
 | 405 | `METODO_NO_PERMITIDO` | Método HTTP no soportado |
 | 406 | `TIPO_DE_RESPUESTA_NO_SOPORTADO` | `Accept` no admite JSON |
-| 409 | `PAGO_DUPLICADO` | La `Idempotency-Key` ya se usó |
+| 409 | `PAGO_DUPLICADO` | El mismo cliente ya usó esa `Idempotency-Key` en las últimas 24 horas |
 | 409 | `CUOTA_YA_PAGADA` | La cuota ya está pagada |
 | 409 | `ESTADO_INVALIDO` | El crédito ya está pagado por completo |
 | 409 | `CONFLICTO_CONCURRENCIA` | Otra operación modificó el crédito al mismo tiempo (bloqueo optimista) |

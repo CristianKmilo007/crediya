@@ -12,7 +12,8 @@ import co.crediya.cartera.domain.CreditoId;
  *
  * <p>Flujo:
  * <ol>
- *   <li>Reserva la llave ({@code SET NX} en Redis). Si ya estaba reservada, rechaza con 409 PAGO_DUPLICADO.</li>
+ *   <li>Reserva la llave del cliente ({@code SET NX} en Redis, con clave {@code <clienteId>:<llave>}). Si ese mismo
+ *       cliente ya la había reservado, rechaza con 409 PAGO_DUPLICADO. Llaves iguales de clientes distintos no chocan.</li>
  *   <li>Aplica el pago en una transacción ({@link AplicarPagoService}).</li>
  *   <li>Si el pago falla por cualquier motivo (regla de negocio, conflicto de concurrencia, error al confirmar),
  *       libera la llave y relanza el error, para que el cliente pueda corregir y reintentar con la misma llave.</li>
@@ -34,14 +35,15 @@ public class PagarCuotaService implements PagarCuotaUseCase {
 
     @Override
     public PagoRealizado pagar(CreditoId id, ClienteId clienteId, int numeroCuota, String llaveIdempotencia) {
-        if (!idempotencia.reservar(llaveIdempotencia)) {
+        // La llave se reserva por cliente: otro cliente que use el mismo texto no choca con esta reserva.
+        if (!idempotencia.reservar(clienteId, llaveIdempotencia)) {
             throw new ConflictoDeEstadoException(CodigoError.PAGO_DUPLICADO,
                     "Ya se procesó una petición de pago con esta llave de idempotencia");
         }
         try {
             return aplicador.aplicar(id, clienteId, numeroCuota);
         } catch (RuntimeException | Error e) {
-            idempotencia.liberar(llaveIdempotencia);
+            idempotencia.liberar(clienteId, llaveIdempotencia);
             throw e;
         }
     }
