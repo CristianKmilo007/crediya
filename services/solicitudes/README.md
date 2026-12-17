@@ -115,8 +115,8 @@ Cuerpo: `{"codigo": "...", "mensaje": "...", "detalles": ["..."]}`.
 | 401 | `CREDENCIALES_INVALIDAS` | usuario o clave incorrectos en el login |
 | 403 | `ACCESO_DENEGADO` | token válido pero sin el rol requerido (o sin el claim `roles`). También cualquier ruta que ninguna regla de seguridad permite (ver abajo) |
 | 404 | `SOLICITUD_NO_ENCONTRADA` | la solicitud no existe |
-| 404 | `RECURSO_NO_ENCONTRADO` | ruta inexistente bajo `/api/solicitudes`, con un token de CLIENTE o ANALISTA |
-| 405 | `METODO_NO_PERMITIDO` | método HTTP no permitido en una ruta que existe (por ejemplo `GET /api/auth/login`), con encabezado `Allow` |
+| 404 | `RECURSO_NO_ENCONTRADO` | ruta que seguridad admite pero que ningún controlador atiende. Hoy ninguna ruta de este servicio la produce, porque seguridad rechaza antes las rutas desconocidas (ver abajo) |
+| 405 | `METODO_NO_PERMITIDO` | método HTTP no permitido en una ruta que existe y que el rol de la petición sí puede usar (por ejemplo `GET /api/auth/login`, o `DELETE /api/solicitudes/mias` de un CLIENTE), con encabezado `Allow` |
 | 406 | `TIPO_DE_RESPUESTA_NO_SOPORTADO` | el encabezado `Accept` solo admite formatos que la API no produce (por ejemplo `application/xml`); la API responde `application/json` |
 | 409 | `ESTADO_INVALIDO` | la solicitud ya fue aprobada o rechazada |
 | 409 | `CONFLICTO_CONCURRENCIA` | otra operación modificó la solicitud al mismo tiempo (bloqueo optimista) |
@@ -129,20 +129,26 @@ Cuerpo: `{"codigo": "...", "mensaje": "...", "detalles": ["..."]}`.
 
 ### Qué responde una ruta que no existe
 
-`SecurityConfig` es una lista cerrada: la última regla es `denyAll()`. Por eso el resultado depende de dónde cae la ruta,
-y no siempre es 404:
+`SecurityConfig` deniega por defecto: las reglas listan solo las rutas del contrato y la última es `denyAll()`. No hay una
+regla general para `/api/solicitudes/**`, por dos motivos: una regla con método (`GET /api/solicitudes`) no cubre `HEAD`,
+que Spring MVC atiende con el método del GET, y una regla general abriría en silencio cualquier endpoint futuro a ambos
+roles. Por eso el resultado depende de la ruta y del rol, y casi nunca es 404:
 
 | Petición | Respuesta |
 |---|---|
-| Ruta inexistente bajo `/api/solicitudes`, con token de CLIENTE o ANALISTA | 404 `RECURSO_NO_ENCONTRADO` |
-| Ruta inexistente bajo `/api/solicitudes`, sin token | 401 `NO_AUTENTICADO` |
+| Ruta inexistente bajo `/api/solicitudes` (por ejemplo `/api/solicitudes/no/existe`), sin token | 401 `NO_AUTENTICADO` |
+| Ruta inexistente bajo `/api/solicitudes`, con token de CLIENTE o ANALISTA | 403 `ACCESO_DENEGADO` |
 | Cualquier otra ruta que ninguna regla permite (por ejemplo `/api/otra-cosa`), sin token | 401 `NO_AUTENTICADO` |
 | Cualquier otra ruta que ninguna regla permite, con cualquier token válido | 403 `ACCESO_DENEGADO` |
+| Método sin regla sobre `/api/solicitudes` (`PUT`, `PATCH`, `DELETE`, `HEAD`), sin token | 401 `NO_AUTENTICADO` |
+| Método sin regla sobre `/api/solicitudes` (`PUT`, `PATCH`, `DELETE`, `HEAD`), con cualquier token válido, incluido `HEAD` de un CLIENTE | 403 `ACCESO_DENEGADO` |
 | Método incorrecto en una ruta pública (`/api/auth/login`, `/api/simulaciones`) | 405 `METODO_NO_PERMITIDO` |
-| Método incorrecto bajo `/api/solicitudes`, con token de CLIENTE o ANALISTA | 405 `METODO_NO_PERMITIDO` |
+| Método incorrecto en `/api/solicitudes/mias` con token de CLIENTE, o en `/api/solicitudes/{id}/aprobacion` o `/rechazo` con token de ANALISTA | 405 `METODO_NO_PERMITIDO` |
+| Cualquier método en `/api/solicitudes/mias`, `/aprobacion` o `/rechazo` con el otro rol | 403 `ACCESO_DENEGADO` |
 
-Un endpoint nuevo bajo `/api/solicitudes` necesita su propia regla en `SecurityConfig`, por encima de la regla general
-`/api/solicitudes/**`, con el rol que le corresponde.
+El 405 exige que el rol de la petición esté permitido en esa ruta: seguridad decide primero y solo deja llegar a Spring
+MVC a quien puede usarla. Un endpoint nuevo necesita su propia regla en `SecurityConfig`, con su rol y, si comparte ruta
+con otro endpoint, su método.
 
 ## Eventos publicados
 

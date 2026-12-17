@@ -9,7 +9,10 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.head;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -295,6 +298,18 @@ class SolicitudControllerTest {
                 .andExpect(jsonPath("$.codigo").value("ACCESO_DENEGADO"));
     }
 
+    @Test
+    @DisplayName("403 ACCESO_DENEGADO: un cliente no puede saltarse la bandeja del analista con HEAD")
+    void clienteNoVeBandejaConHead() throws Exception {
+        // Spring MVC atiende HEAD con el método del GET. Si la regla de seguridad solo cubriera GET, el HEAD de un
+        // cliente llegaría al controlador, ejecutaría la consulta del analista y la respuesta revelaría el tamaño.
+        when(listarPorEstado.listar(any())).thenReturn(List.of(pendiente()));
+
+        mvc.perform(head("/api/solicitudes").with(cliente()))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(listarPorEstado);
+    }
+
     // ---- 404, 409, 422, 500: errores del dominio e inesperados ----
 
     @Test
@@ -310,14 +325,70 @@ class SolicitudControllerTest {
     }
 
     @Test
-    @DisplayName("404 RECURSO_NO_ENCONTRADO: ruta inexistente bajo /api/solicitudes (con token de cliente o analista)")
-    void rutaInexistenteBajoSolicitudes() throws Exception {
+    @DisplayName("403 ACCESO_DENEGADO: ruta inexistente bajo /api/solicitudes con token de cliente o analista (no 404)")
+    void rutaInexistenteBajoSolicitudesConTokenEs403() throws Exception {
+        // Seguridad deniega por defecto: no hay una regla general para /api/solicitudes/**, así que la petición
+        // nunca llega a Spring MVC y no se revela qué rutas existen.
         mvc.perform(get("/api/solicitudes/no/existe").with(cliente()))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.codigo").value("RECURSO_NO_ENCONTRADO"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("ACCESO_DENEGADO"));
         mvc.perform(get("/api/solicitudes/no/existe").with(analista()))
-                .andExpect(status().isNotFound())
-                .andExpect(jsonPath("$.codigo").value("RECURSO_NO_ENCONTRADO"));
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.codigo").value("ACCESO_DENEGADO"));
+    }
+
+    @Test
+    @DisplayName("403 ACCESO_DENEGADO: un método que ninguna regla admite sobre /api/solicitudes (PUT, DELETE, PATCH)")
+    void metodoSinReglaSobreLaColeccionEs403() throws Exception {
+        for (RequestPostProcessor quien : List.of(cliente(), analista())) {
+            mvc.perform(put("/api/solicitudes").with(quien).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.codigo").value("ACCESO_DENEGADO"));
+            mvc.perform(delete("/api/solicitudes").with(quien))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.codigo").value("ACCESO_DENEGADO"));
+            mvc.perform(patch("/api/solicitudes").with(quien).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isForbidden());
+        }
+        mvc.perform(put("/api/solicitudes").contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.codigo").value("NO_AUTENTICADO"));
+        verifyNoInteractions(radicar, listarPorEstado);
+    }
+
+    @Test
+    @DisplayName("403 ACCESO_DENEGADO: HEAD sobre /api/solicitudes tampoco lo abre el analista (solo hay regla para GET y POST)")
+    void headSobreLaColeccionEsDenegadoParaTodos() throws Exception {
+        mvc.perform(head("/api/solicitudes").with(analista())).andExpect(status().isForbidden());
+        mvc.perform(head("/api/solicitudes")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    @DisplayName("405 METODO_NO_PERMITIDO: método incorrecto con el rol correcto en /mias, /aprobacion y /rechazo")
+    void metodoIncorrectoConElRolCorrectoEs405() throws Exception {
+        UUID id = UUID.randomUUID();
+        mvc.perform(post("/api/solicitudes/mias").with(cliente()))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.codigo").value("METODO_NO_PERMITIDO"));
+        mvc.perform(get("/api/solicitudes/{id}/aprobacion", id).with(analista()))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.codigo").value("METODO_NO_PERMITIDO"));
+        mvc.perform(get("/api/solicitudes/{id}/rechazo", id).with(analista()))
+                .andExpect(status().isMethodNotAllowed())
+                .andExpect(jsonPath("$.codigo").value("METODO_NO_PERMITIDO"));
+        mvc.perform(delete("/api/solicitudes/{id}/rechazo", id).with(analista()))
+                .andExpect(status().isMethodNotAllowed());
+    }
+
+    @Test
+    @DisplayName("403 ACCESO_DENEGADO, no 405: el rol equivocado no se entera de qué métodos existen en /mias, /aprobacion y /rechazo")
+    void rolEquivocadoEnRutasConRolEs403SeaCualSeaElMetodo() throws Exception {
+        UUID id = UUID.randomUUID();
+        mvc.perform(delete("/api/solicitudes/mias").with(analista())).andExpect(status().isForbidden());
+        mvc.perform(get("/api/solicitudes/{id}/aprobacion", id).with(cliente())).andExpect(status().isForbidden());
+        mvc.perform(post("/api/solicitudes/{id}/aprobacion", id).with(cliente())).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/solicitudes/{id}/rechazo", id).with(cliente())).andExpect(status().isForbidden());
+        mvc.perform(delete("/api/solicitudes/mias")).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -335,8 +406,8 @@ class SolicitudControllerTest {
     }
 
     @Test
-    @DisplayName("401 sin token y 404 con token para una ruta inexistente bajo /api/solicitudes")
-    void rutaInexistenteSinTokenEs401() throws Exception {
+    @DisplayName("401 NO_AUTENTICADO: ruta inexistente bajo /api/solicitudes sin token")
+    void rutaInexistenteBajoSolicitudesSinTokenEs401() throws Exception {
         mvc.perform(get("/api/solicitudes/no/existe"))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.codigo").value("NO_AUTENTICADO"));
@@ -353,8 +424,6 @@ class SolicitudControllerTest {
         mvc.perform(get("/api/solicitudes/{id}/aprobacion", UUID.randomUUID()).with(analista()))
                 .andExpect(status().isMethodNotAllowed())
                 .andExpect(jsonPath("$.codigo").value("METODO_NO_PERMITIDO"));
-        mvc.perform(delete("/api/solicitudes").with(analista()))
-                .andExpect(status().isMethodNotAllowed());
     }
 
     @Test

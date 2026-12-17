@@ -28,7 +28,8 @@ import org.springframework.security.web.SecurityFilterChain;
  *   <li><b>Roles:</b> el claim {@code roles} del token se convierte en autoridades {@code ROLE_CLIENTE} /
  *       {@code ROLE_ANALISTA}.</li>
  *   <li><b>Lista cerrada:</b> la última regla es {@code denyAll()}: toda ruta que no esté listada arriba se
- *       rechaza (401 sin token, 403 con token) sin llegar al controlador.</li>
+ *       rechaza (401 sin token, 403 con token) sin llegar al controlador. Un método que ninguna regla menciona
+ *       (por ejemplo un DELETE o un HEAD sobre {@code /api/solicitudes}) también se rechaza.</li>
  * </ul>
  */
 @Configuration
@@ -54,6 +55,9 @@ class SecurityConfig {
                         .requestMatchers("/actuator/health/**", "/actuator/info").permitAll()
                         // Dos acciones distintas comparten la ruta /api/solicitudes, así que aquí sí se distingue
                         // el método: el cliente radica (POST) y el analista consulta la bandeja (GET).
+                        // Ojo: una regla con HttpMethod.GET NO cubre HEAD, y Spring MVC atiende un HEAD con el
+                        // método del GET. Por eso no puede existir una regla más amplia debajo que admita a otros
+                        // roles: un HEAD de un cliente caería en ella y ejecutaría la consulta del analista.
                         .requestMatchers(HttpMethod.POST, "/api/solicitudes").hasRole("CLIENTE")
                         .requestMatchers(HttpMethod.GET, "/api/solicitudes").hasRole("ANALISTA")
                         // Cliente: ver sus solicitudes.
@@ -61,12 +65,11 @@ class SecurityConfig {
                         // Analista: aprobación y rechazo.
                         .requestMatchers("/api/solicitudes/*/aprobacion", "/api/solicitudes/*/rechazo")
                                 .hasRole("ANALISTA")
-                        // Cualquier otra ruta bajo /api/solicitudes exige un token de CLIENTE o ANALISTA y llega a
-                        // Spring MVC, que responde 404 (ruta inexistente) o 405 (método no permitido). Un endpoint
-                        // nuevo debe tener su propia regla ARRIBA de esta línea, con su rol.
-                        .requestMatchers("/api/solicitudes/**").hasAnyRole("CLIENTE", "ANALISTA")
-                        // Lista cerrada: todo lo que no esté permitido arriba se deniega (401 sin token, 403 con
-                        // token), de modo que un endpoint nuevo nunca queda abierto por olvido.
+                        // Lista cerrada (denegar por defecto): todo lo que no esté permitido arriba se deniega
+                        // (401 sin token, 403 con token), sin llegar al controlador. No hay una regla general
+                        // "/api/solicitudes/**" para ambos roles: abriría en silencio cualquier endpoint futuro
+                        // y cualquier método que las reglas de arriba no mencionan (como HEAD). Un endpoint nuevo
+                        // debe declarar aquí su propia regla, con su rol y, si hace falta, su método.
                         .anyRequest().denyAll())
                 .oauth2ResourceServer(oauth -> oauth
                         .jwt(jwt -> jwt.decoder(decodificador).jwtAuthenticationConverter(convertidorDeRoles()))
