@@ -110,13 +110,14 @@ Cuerpo: `{"codigo": "...", "mensaje": "...", "detalles": ["..."]}`.
 
 | HTTP | Código | Cuándo |
 |---|---|---|
-| 400 | `DATOS_INVALIDOS` | JSON mal formado, campo faltante, no numérico, no positivo o con más de 2 decimales |
-| 401 | `NO_AUTENTICADO` | falta el token o no es válido o está vencido |
+| 400 | `DATOS_INVALIDOS` | JSON mal formado, campo faltante, no numérico, no positivo o con más de 2 decimales; en el login, usuario de más de 50 o clave de más de 72 caracteres |
+| 401 | `NO_AUTENTICADO` | falta el token o no es válido: vencido, mal firmado, sin `exp`, o de un CLIENTE sin `clienteId`. También cualquier ruta que ninguna regla de seguridad permite (ver abajo) |
 | 401 | `CREDENCIALES_INVALIDAS` | usuario o clave incorrectos en el login |
-| 403 | `ACCESO_DENEGADO` | token válido pero sin el rol requerido |
+| 403 | `ACCESO_DENEGADO` | token válido pero sin el rol requerido (o sin el claim `roles`). También cualquier ruta que ninguna regla de seguridad permite (ver abajo) |
 | 404 | `SOLICITUD_NO_ENCONTRADA` | la solicitud no existe |
-| 404 | `RECURSO_NO_ENCONTRADO` | la ruta no existe |
-| 405 | `METODO_NO_PERMITIDO` | método HTTP no permitido en la ruta |
+| 404 | `RECURSO_NO_ENCONTRADO` | ruta inexistente bajo `/api/solicitudes`, con un token de CLIENTE o ANALISTA |
+| 405 | `METODO_NO_PERMITIDO` | método HTTP no permitido en una ruta que existe (por ejemplo `GET /api/auth/login`), con encabezado `Allow` |
+| 406 | `TIPO_DE_RESPUESTA_NO_SOPORTADO` | el encabezado `Accept` solo admite formatos que la API no produce (por ejemplo `application/xml`); la API responde `application/json` |
 | 409 | `ESTADO_INVALIDO` | la solicitud ya fue aprobada o rechazada |
 | 409 | `CONFLICTO_CONCURRENCIA` | otra operación modificó la solicitud al mismo tiempo (bloqueo optimista) |
 | 415 | `TIPO_DE_CONTENIDO_NO_SOPORTADO` | el cuerpo no es `application/json` |
@@ -125,6 +126,23 @@ Cuerpo: `{"codigo": "...", "mensaje": "...", "detalles": ["..."]}`.
 | 422 | `CAPACIDAD_DE_PAGO_INSUFICIENTE` | la cuota supera el 30 % de los ingresos mensuales |
 | 429 | `LIMITE_EXCEDIDO` | demasiadas simulaciones por minuto desde la misma IP (cabecera `Retry-After`) |
 | 500 | `ERROR_INTERNO` | error inesperado (sin trazas de pila) |
+
+### Qué responde una ruta que no existe
+
+`SecurityConfig` es una lista cerrada: la última regla es `denyAll()`. Por eso el resultado depende de dónde cae la ruta,
+y no siempre es 404:
+
+| Petición | Respuesta |
+|---|---|
+| Ruta inexistente bajo `/api/solicitudes`, con token de CLIENTE o ANALISTA | 404 `RECURSO_NO_ENCONTRADO` |
+| Ruta inexistente bajo `/api/solicitudes`, sin token | 401 `NO_AUTENTICADO` |
+| Cualquier otra ruta que ninguna regla permite (por ejemplo `/api/otra-cosa`), sin token | 401 `NO_AUTENTICADO` |
+| Cualquier otra ruta que ninguna regla permite, con cualquier token válido | 403 `ACCESO_DENEGADO` |
+| Método incorrecto en una ruta pública (`/api/auth/login`, `/api/simulaciones`) | 405 `METODO_NO_PERMITIDO` |
+| Método incorrecto bajo `/api/solicitudes`, con token de CLIENTE o ANALISTA | 405 `METODO_NO_PERMITIDO` |
+
+Un endpoint nuevo bajo `/api/solicitudes` necesita su propia regla en `SecurityConfig`, por encima de la regla general
+`/api/solicitudes/**`, con el rol que le corresponde.
 
 ## Eventos publicados
 
@@ -140,11 +158,40 @@ Exchange `crediya.eventos` (topic, durable); clave de enrutamiento = `tipo`; `me
 
 Entrega "al menos una vez": el evento se guarda en `outbox_eventos` dentro de la misma transacción que la solicitud, y
 un relay (cada segundo, `SELECT ... FOR UPDATE SKIP LOCKED`) lo publica con confirmación del broker. Un evento puede llegar
-repetido, por lo que los consumidores deben ser idempotentes (deduplicar por `eventoId`). Si ninguna cola está enlazada
-todavía, RabbitMQ devuelve el mensaje y el relay lo reintenta después.
+repetido, por lo que los consumidores deben ser idempotentes (deduplicar por `eventoId`).
+
+### Reintentos y limpieza de la bandeja de salida
+
+Si un evento no se puede publicar (ninguna cola enlazada todavía, rechazo del broker o falta de confirmación a tiempo), la
+fila queda pendiente, suma un intento (`intentos`) y espera `min(2^intentos, 60)` segundos (`proximo_intento`): 2, 4, 8... hasta
+un minuto. El relay solo lee las filas cuyo `proximo_intento` ya llegó, así que un grupo de eventos sin destino no impide
+publicar los más nuevos. El registro avisa en el primer fallo y luego cada 10 intentos. Si el broker no responde, el ciclo
+se detiene y el siguiente lo reintenta.
+
+Cada hora se borran las filas ya publicadas hace más de 7 días (`crediya.outbox.retencion`). Las pendientes nunca se borran.
 
 ## Configuración
 
-Ver `src/main/resources/application.yml` (comentado) y `.env.example` en la raíz. Variables principales: `JWT_SECRET`
-(obligatoria), `DB_*`, `REDIS_*`, `RABBITMQ_*`, `SERVER_PORT` y `SIMULACION_LIMITE_POR_MINUTO` (0 desactiva el límite).
+Ver `src/main/resources/application.yml` (comentado) y el `.env.example` de la raíz del repositorio. Las variables se
+dividen en dos grupos:
+
+**Compartidas por todos los servicios.** Pueden ir en el archivo `.env` de la raíz (ignorado por Git), que cada servicio
+importa al arrancar:
+
+| Variable | Para qué |
+|---|---|
+| `JWT_SECRET` | secreto HS256 (mínimo 32 caracteres); obligatoria, sin valor por defecto |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD` | servidor PostgreSQL (por defecto `localhost`, `5440`, `crediya`) |
+| `REDIS_HOST`, `REDIS_PORT` | Redis |
+| `RABBITMQ_HOST`, `RABBITMQ_PORT`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` | RabbitMQ |
+
+**Propias de cada servicio.** Nunca van en el `.env` compartido, porque todos los servicios lo leen y se pisarían entre
+sí. Se definen en el entorno de cada proceso o contenedor, o se dejan con el valor por defecto de `application.yml`:
+
+| Variable | Valor por defecto aquí | Para qué |
+|---|---|---|
+| `DB_NAME` | `solicitudes_db` | base de datos de este servicio |
+| `SERVER_PORT` | `8081` | puerto HTTP |
+| `SIMULACION_LIMITE_POR_MINUTO` | `30` | simulaciones por minuto y por IP; `0` desactiva el límite |
+
 Los hilos virtuales de Java 21 están activados (`spring.threads.virtual.enabled`).

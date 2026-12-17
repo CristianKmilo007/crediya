@@ -7,6 +7,7 @@ import static org.awaitility.Awaitility.await;
 import co.crediya.solicitudes.application.port.in.AprobarSolicitudUseCase;
 import co.crediya.solicitudes.application.port.in.RadicarSolicitudUseCase;
 import co.crediya.solicitudes.application.port.in.RechazarSolicitudUseCase;
+import co.crediya.solicitudes.application.port.out.PublicadorEventosPort;
 import co.crediya.solicitudes.application.port.out.SolicitudRepositoryPort;
 import co.crediya.solicitudes.application.port.out.TasaVigentePort;
 import co.crediya.solicitudes.domain.ClienteId;
@@ -47,6 +48,8 @@ class PersistenciaYOutboxIT extends IntegracionBase {
     AprobarSolicitudUseCase aprobar;
     @Autowired
     RechazarSolicitudUseCase rechazar;
+    @Autowired
+    PublicadorEventosPort publicador;
     @Autowired
     TransactionTemplate transaccion;
 
@@ -165,6 +168,40 @@ class PersistenciaYOutboxIT extends IntegracionBase {
             copia.rechazar("Cambio concurrente", java.time.Instant.now());
             repositorio.guardar(copia);
         })).isInstanceOf(org.springframework.dao.OptimisticLockingFailureException.class);
+    }
+
+    @Test
+    void siLaTransaccionFallaLaSolicitudYElEventoDeLaBandejaSeRevierteJuntos() {
+        Solicitud solicitud = radicar.radicar(CLIENTE, Dinero.pesos(10_000_000), new PlazoMeses(12), Dinero.pesos(4_000_000));
+
+        // Mismo trabajo que el caso de uso de aprobar (cambiar el estado, guardar y escribir el evento en la bandeja),
+        // pero la transacción termina con un error: nada de lo anterior debe quedar guardado.
+        assertThatThrownBy(() -> transaccion.executeWithoutResult(estado -> {
+            Solicitud copia = repositorio.buscarPorId(solicitud.id()).orElseThrow();
+            copia.aprobar(java.time.Instant.now());
+            repositorio.guardar(copia);
+            publicador.publicar(copia.extraerEventos());
+            throw new IllegalStateException("fallo después de escribir la bandeja");
+        })).isInstanceOf(IllegalStateException.class);
+
+        assertThat(repositorio.buscarPorId(solicitud.id())).hasValueSatisfying(s ->
+                assertThat(s.estado()).isEqualTo(EstadoSolicitud.PENDIENTE));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_eventos WHERE datos LIKE ?", Integer.class,
+                "%" + solicitud.id() + "%")).isZero();
+    }
+
+    @Test
+    void elAdaptadorDeLaBandejaSeNiegaAEscribirFueraDeUnaTransaccion() {
+        Solicitud solicitud = Solicitud.radicar(co.crediya.solicitudes.domain.SolicitudId.nuevo(), CLIENTE,
+                Dinero.pesos(10_000_000), new PlazoMeses(12), Dinero.pesos(4_000_000),
+                tasaVigente.obtener(), java.time.Instant.now());
+        solicitud.aprobar(java.time.Instant.now());
+
+        // Propagation.MANDATORY: sin transacción abierta falla en lugar de guardar el evento por separado.
+        assertThatThrownBy(() -> publicador.publicar(solicitud.extraerEventos()))
+                .isInstanceOf(org.springframework.transaction.IllegalTransactionStateException.class);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox_eventos WHERE datos LIKE ?", Integer.class,
+                "%" + solicitud.id() + "%")).isZero();
     }
 
     private Queue prepararCola(String nombre, String patron) {
