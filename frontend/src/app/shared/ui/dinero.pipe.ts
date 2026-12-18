@@ -31,12 +31,14 @@ export function formatearDinero(valor: number): string {
  * 250.000, y un eje con 750.000, 500.000 y 250.000 se leería como $0,8 M, $0,5 M y $0,3 M.
  */
 export function formatearMillones(valor: number): string {
-  if (valor === 0) {
-    return '$0';
+  // Menos de mil pesos se muestran enteros: `Math.round(500 / 1000)` daría 1 y "$1 mil" para 500 pesos.
+  const pesos = Math.round(valor);
+  if (Math.abs(pesos) < 1_000) {
+    return `$${pesos}`;
   }
   const miles = Math.round(valor / 1_000);
   if (Math.abs(miles) < 1_000) {
-    return Math.abs(miles) === 0 ? `$${Math.round(valor)}` : `$${miles} mil`;
+    return `$${miles} mil`;
   }
   const millones = Math.round((valor / 1_000_000) * 10) / 10;
   return `$${String(millones).replace('.', ',')} M`;

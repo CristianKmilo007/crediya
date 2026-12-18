@@ -39,6 +39,11 @@ describe('formatearMillones', () => {
     expect(formatearMillones(1_500_000)).toBe('$1,5 M');
     expect(formatearMillones(999_600)).toBe('$1 M');
     expect(formatearMillones(400)).toBe('$400');
+    // Menos de mil pesos son pesos enteros, no "$1 mil".
+    expect(formatearMillones(500)).toBe('$500');
+    expect(formatearMillones(999)).toBe('$999');
+    expect(formatearMillones(1_000)).toBe('$1 mil');
+    expect(formatearMillones(499.6)).toBe('$500');
   });
 });
 
