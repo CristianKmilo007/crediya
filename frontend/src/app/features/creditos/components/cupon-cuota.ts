@@ -25,7 +25,9 @@ import { Cuota, SITUACION_CUOTA, SituacionCuota } from '../models/credito.model'
   selector: 'app-cupon-cuota',
   imports: [DineroPipe],
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block' },
+  // `h-full`: el cupón llena su celda de la cuadrícula, así que todos los de una fila miden lo mismo aunque
+  // uno lleve la línea "Vencida" o el sello y otro no.
+  host: { class: 'block h-full' },
   styles: `
     .cupon-cuota {
       --radio-muesca: 8px;
@@ -60,8 +62,8 @@ import { Cuota, SITUACION_CUOTA, SituacionCuota } from '../models/credito.model'
     }
   `,
   template: `
-    <div class="cupon-cuota" [attr.data-situacion]="situacion()">
-      <div class="cupon-cuota-cuerpo relative flex rounded-lg bg-card">
+    <div class="cupon-cuota h-full" [attr.data-situacion]="situacion()">
+      <div class="cupon-cuota-cuerpo relative flex h-full rounded-lg bg-card">
         <div
           class="flex w-[var(--corte)] shrink-0 flex-col items-center justify-center px-1 py-3 text-center"
           [class.bg-hoja]="situacion() === situaciones.PAGADA"
@@ -79,12 +81,17 @@ import { Cuota, SITUACION_CUOTA, SituacionCuota } from '../models/credito.model'
             <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
               <span class="sello-pagada text-xs" data-sello="pagada">Pagada</span>
               @if (pagadaEl(); as fecha) {
-                <time [attr.datetime]="cuota().pagadaEn">{{ fecha }}</time>
+                <time class="whitespace-nowrap" [attr.datetime]="cuota().pagadaEn">{{ fecha }}</time>
               }
             </p>
           } @else {
-            <p class="text-sm text-muted-foreground">
-              Vence el <time [attr.datetime]="cuota().fechaVencimiento">{{ vence() }}</time>
+            <!-- "Vence el" va en su propia línea y la fecha no se parte: así "18 sept 2027" no salta de
+                 línea según el mes y todos los cupones quedan iguales. -->
+            <p class="text-sm text-muted-foreground" data-testid="vence">
+              <span class="block">Vence el</span
+              >{{ ' ' }}<time class="whitespace-nowrap" [attr.datetime]="cuota().fechaVencimiento">{{
+                vence()
+              }}</time>
             </p>
             @if (situacion() === situaciones.VENCIDA) {
               <p class="text-sm font-semibold text-cereza" data-testid="vencida">Vencida</p>

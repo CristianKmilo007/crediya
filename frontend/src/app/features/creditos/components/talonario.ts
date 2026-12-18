@@ -86,7 +86,7 @@ import { CuponCuotaComponent } from './cupon-cuota';
         aria-label="Cuotas del crédito"
       >
         @for (cuota of otras(); track cuota.numero) {
-          <li>
+          <li class="h-full">
             <app-cupon-cuota [cuota]="cuota" [situacion]="situacionDe(cuota)" />
           </li>
         }
