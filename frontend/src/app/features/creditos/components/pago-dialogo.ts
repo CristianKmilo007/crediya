@@ -14,7 +14,9 @@ import { DineroPipe } from '@/shared/ui/dinero.pipe';
  *
  * Estados:
  *  - normal: "Cancelar" y "Pagar cuota";
- *  - `enviando`: el botón de pago queda ocupado y "Cancelar" deshabilitado mientras viaja la petición;
+ *  - `enviando`: el botón de pago queda ocupado y "Cancelar" deshabilitado mientras viaja la petición; además
+ *    el diálogo no se puede cerrar de ninguna forma (Escape, clic en el fondo o "Cancelar") gracias a la entrada
+ *    local `zPreventClose` del alert-dialog de Zard (ver el README de `shared/components`);
  *  - `error`: tras un fallo de conexión se muestra el mensaje dentro del diálogo y el botón pasa a "Reintentar
  *    pago". El contenedor reenvía la misma llave de idempotencia, de modo que el reintento no duplica el pago.
  *
@@ -26,7 +28,7 @@ import { DineroPipe } from '@/shared/ui/dinero.pipe';
   imports: [DineroPipe, ZardAlertComponent, ZardButtonComponent, ...ZardAlertDialogImports],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <z-alert-dialog [(zVisible)]="abierto">
+    <z-alert-dialog [(zVisible)]="abierto" [zPreventClose]="enviando()">
       <z-alert-dialog-header>
         <z-alert-dialog-title>¿Pagar la cuota {{ numero() }}?</z-alert-dialog-title>
         <z-alert-dialog-description>

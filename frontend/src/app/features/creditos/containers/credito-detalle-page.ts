@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
-import { tap } from 'rxjs';
+import { catchError, tap, throwError } from 'rxjs';
 
 import { RELOJ } from '@/core/reloj';
 import {
@@ -37,6 +37,7 @@ import { TalonarioComponent } from '../components/talonario';
 import { CreditosApi } from '../data-access/creditos.api';
 import {
   CODIGO_CREDITO_NO_ENCONTRADO,
+  CODIGO_CUOTA_YA_PAGADA,
   CODIGO_PAGO_DUPLICADO,
   Cuota,
   ESTADO_CREDITO,
@@ -48,6 +49,7 @@ const PESTANA_MOVIMIENTOS = 1;
 
 /** Avisos al cliente; son constantes para que las pruebas y la pantalla digan lo mismo. */
 export const MENSAJE_PAGO_DUPLICADO = 'Este pago ya estaba registrado.';
+export const MENSAJE_CUOTA_YA_PAGADA = 'Esta cuota ya estaba pagada.';
 export const mensajePagoRegistrado = (numero: number) =>
   `Pago registrado: la cuota ${numero} quedó pagada.`;
 
@@ -62,12 +64,14 @@ export const mensajePagoRegistrado = (numero: number) =>
  *  3. **Movimientos** (pestaña "Movimientos"): se piden la primera vez que se abre la pestaña. Como
  *     `crearCargaRemota` reemplaza sus datos en cada carga, este contenedor acumula las páginas en su propia
  *     señal; "Cargar más" envía `siguienteCursor` como `antesDe`, y si falla se conservan los movimientos ya
- *     cargados.
+ *     cargados. En cambio, si falla la PRIMERA página (la carga inicial o la recarga tras un pago) se descartan
+ *     la lista y el cursor: así "Cargar más" nunca agrega páginas a una lista vencida y solo queda "Reintentar".
  *  4. **Pago**: un diálogo de confirmación y una petición con `Idempotency-Key`.
  *     - Cada intento (cada diálogo confirmado) crea su propia llave con `crypto.randomUUID()`.
  *     - La llave se conserva únicamente para reintentar el MISMO intento tras un error de conexión: si la
  *       primera petición sí llegó al servidor, el reintento recibe 409 `PAGO_DUPLICADO` en vez de cobrar dos
- *       veces (el mismo patrón de Stripe).
+ *       veces (el mismo patrón de Stripe). Sobrevive también a cerrar y reabrir el diálogo, siempre que sea la
+ *       misma cuota.
  *     - Con éxito o con un error de negocio la llave se descarta: el siguiente intento es otro pago.
  *
  * Equivalente en React: un componente de página con `useQuery` para el crédito, `useInfiniteQuery` para los
@@ -167,7 +171,8 @@ export const mensajePagoRegistrado = (numero: number) =>
         </z-tab-group>
 
         <app-pago-dialogo
-          [(abierto)]="dialogoAbierto"
+          [abierto]="dialogoAbierto()"
+          (abiertoChange)="alCambiarDialogo($event)"
           [numero]="numeroPorPagar()"
           [valor]="valorPorPagar()"
           [enviando]="pagando()"
@@ -239,6 +244,16 @@ export class CreditoDetallePage {
         );
         this.cursor.set(pagina.siguienteCursor);
       }),
+      catchError((fallo: unknown) => {
+        // Si falla la PRIMERA página (la carga inicial o la recarga tras un pago) lo acumulado ya es viejo:
+        // se descarta junto con el cursor, para que "Cargar más" jamás agregue páginas a una lista vencida.
+        // Si falla una página siguiente se conserva lo cargado y "Reintentar" repite esa misma página.
+        if (antesDe === null && id === this.id()) {
+          this.movimientos.set(null);
+          this.cursor.set(null);
+        }
+        return throwError(() => fallo);
+      }),
     );
   });
   protected readonly cargandoMovimientos = this.cargaMovimientos.cargando;
@@ -255,8 +270,14 @@ export class CreditoDetallePage {
   private readonly cuotaPorPagar = signal<Cuota | null>(null);
   protected readonly numeroPorPagar = computed(() => this.cuotaPorPagar()?.numero ?? 0);
   protected readonly valorPorPagar = computed(() => this.cuotaPorPagar()?.valor ?? 0);
-  /** `Idempotency-Key` del intento actual; `null` cuando no hay un intento que reintentar. */
+  /**
+   * `Idempotency-Key` del intento actual; `null` cuando no hay un intento que reintentar. Solo sobrevive a un
+   * error de conexión (con éxito o con un error de negocio se descarta), de modo que si no es `null` al abrir
+   * el diálogo es porque el último intento terminó sin saberse si el pago llegó.
+   */
   private llave: string | null = null;
+  /** Número de la cuota a la que pertenece `llave`: la llave solo se reutiliza para esa misma cuota. */
+  private llaveCuota: number | null = null;
 
   constructor() {
     // Se carga (y se reinicia todo) cada vez que cambia el `id`; los `input()` ya están asignados en un effect.
@@ -268,6 +289,9 @@ export class CreditoDetallePage {
         this.antesDe = null;
         this.movimientosPedidos = false;
         this.alertaPago.set(null);
+        // Otro crédito: una llave pendiente del anterior no vale.
+        this.llave = null;
+        this.llaveCuota = null;
         this.carga.cargar();
       });
     });
@@ -304,14 +328,22 @@ export class CreditoDetallePage {
 
   // --- pago ---------------------------------------------------------------------------------------------
 
-  /** El cliente pulsó "Pagar cuota": abre el diálogo y empieza un intento nuevo (sin llave todavía). */
+  /**
+   * El cliente pulsó "Pagar cuota": abre el diálogo. Normalmente empieza un intento nuevo (sin llave todavía),
+   * pero si el último intento de ESTA misma cuota terminó con un error de conexión se conserva su llave: el
+   * cliente cerró el diálogo y lo reabre, y si aquel pago sí había llegado el reintento recibe 409
+   * `PAGO_DUPLICADO` en vez de cobrar dos veces.
+   */
   protected solicitarPago(numero: number): void {
     const cuota = this.credito()?.cuotas.find((c) => c.numero === numero);
     if (!cuota || this.pagando()) {
       return;
     }
     this.cuotaPorPagar.set(cuota);
-    this.llave = null;
+    if (this.llave !== null && this.llaveCuota !== cuota.numero) {
+      this.llave = null;
+      this.llaveCuota = null;
+    }
     this.errorDeConexion.set(null);
     this.alertaPago.set(null);
     this.dialogoAbierto.set(true);
@@ -325,6 +357,7 @@ export class CreditoDetallePage {
     }
     // Una llave por intento: se crea en la primera confirmación y solo sobrevive a un error de conexión.
     this.llave ??= crypto.randomUUID();
+    this.llaveCuota = cuota.numero;
     this.pagando.set(true);
     this.errorDeConexion.set(null);
 
@@ -345,8 +378,11 @@ export class CreditoDetallePage {
    * - Error de conexión (estado 0 o `SIN_CONEXION`): no se sabe si el pago llegó. Se conserva la llave y el
    *   diálogo sigue abierto para reintentar el mismo intento.
    * - 409 `PAGO_DUPLICADO`: ese intento ya estaba aplicado; se avisa y se recarga para ver el resultado.
-   * - Cualquier otro error (422 `CUOTA_FUERA_DE_ORDEN`, 404, 500...): se muestra el mensaje del backend y se
-   *   recarga, porque el calendario que ve el cliente pudo quedar viejo.
+   * - 409 `CUOTA_YA_PAGADA`: la cuota ya estaba pagada (otra pestaña, otro intento); se trata igual: aviso
+   *   informativo y recarga.
+   * - Cualquier otro error (422 `CUOTA_FUERA_DE_ORDEN`, 409 `ESTADO_INVALIDO` —el crédito ya estaba pagado—,
+   *   409 `CONFLICTO_CONCURRENCIA`, 404 `CREDITO_NO_ENCONTRADO` o `CUOTA_NO_ENCONTRADA`, 500...): se muestra el
+   *   mensaje del backend y se recarga, porque el calendario que ve el cliente pudo quedar viejo.
    */
   private alFallarElPago(fallo: unknown): void {
     this.pagando.set(false);
@@ -357,6 +393,8 @@ export class CreditoDetallePage {
     this.terminarIntento();
     if (esApiError(fallo) && fallo.codigo === CODIGO_PAGO_DUPLICADO) {
       this.sonner.info(MENSAJE_PAGO_DUPLICADO);
+    } else if (esApiError(fallo) && fallo.codigo === CODIGO_CUOTA_YA_PAGADA) {
+      this.sonner.info(MENSAJE_CUOTA_YA_PAGADA);
     } else {
       this.alertaPago.set(esApiError(fallo) ? fallo.mensaje : MENSAJE_ERROR_INESPERADO);
     }
@@ -366,15 +404,32 @@ export class CreditoDetallePage {
   /** Cierra el intento: descarta la llave y el diálogo. */
   private terminarIntento(): void {
     this.llave = null;
+    this.llaveCuota = null;
     this.pagando.set(false);
     this.errorDeConexion.set(null);
     this.dialogoAbierto.set(false);
   }
 
-  /** Vuelve a pedir el crédito y, si ya se habían cargado, los movimientos (empezando por la primera página). */
+  /**
+   * El diálogo cambió de estado por una acción del cliente (Cancelar o Escape; nunca mientras viaja el pago).
+   * Si se cierra tras un error de conexión no se sabe si el pago llegó: se recarga el crédito y los
+   * movimientos ya cargados, así que un pago que sí se registró aparece. La llave se conserva: si el cliente
+   * vuelve a pagar esa misma cuota (porque no llegó), reutiliza la llave y no se cobra dos veces.
+   */
+  protected alCambiarDialogo(abierto: boolean): void {
+    this.dialogoAbierto.set(abierto);
+    if (!abierto && this.errorDeConexion() !== null) {
+      this.errorDeConexion.set(null);
+      this.recargar();
+    }
+  }
+
+  /** Vuelve a pedir el crédito y, si ya se habían pedido, los movimientos (empezando por la primera página). */
   private recargar(): void {
     this.carga.cargar();
-    if (this.movimientos() !== null) {
+    // `movimientosPedidos` y no `movimientos() !== null`: tras un fallo de la primera página la lista quedó
+    // vacía, pero la pestaña sigue en uso y debe reintentarse.
+    if (this.movimientosPedidos) {
       this.cargarPrimeraPaginaDeMovimientos();
     }
   }

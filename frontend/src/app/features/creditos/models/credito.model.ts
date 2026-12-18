@@ -35,6 +35,8 @@ export type TipoMovimiento = (typeof TIPO_MOVIMIENTO)[keyof typeof TIPO_MOVIMIEN
 /** Códigos de error de cartera que las pantallas distinguen. */
 export const CODIGO_CREDITO_NO_ENCONTRADO = 'CREDITO_NO_ENCONTRADO';
 export const CODIGO_PAGO_DUPLICADO = 'PAGO_DUPLICADO';
+/** 409: la cuota ya estaba pagada (otra pestaña, otro intento); se trata como `PAGO_DUPLICADO`. */
+export const CODIGO_CUOTA_YA_PAGADA = 'CUOTA_YA_PAGADA';
 export const CODIGO_CUOTA_FUERA_DE_ORDEN = 'CUOTA_FUERA_DE_ORDEN';
 
 /** La cuota que el cliente debe pagar a continuación (en la lista; `null` si el crédito está pagado). */

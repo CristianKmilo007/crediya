@@ -580,6 +580,237 @@ describe('CreditoDetallePage', () => {
       pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 1) }));
     });
 
+    it('un 409 CUOTA_YA_PAGADA avisa "Esta cuota ya estaba pagada.", cierra y recarga (sin alerta de error)', async () => {
+      const peticion = await confirmar_();
+      const { cuerpo, opciones } = error('CUOTA_YA_PAGADA', 'La cuota ya fue pagada.', 409);
+      peticion.flush(cuerpo, opciones);
+      await asentar();
+
+      expect(sonner.info).toHaveBeenCalledWith('Esta cuota ya estaba pagada.');
+      expect(sonner.success).not.toHaveBeenCalled();
+      expect(dialogoAbierto()).toBe(false);
+      expect(raiz().querySelector('z-alert[role=alert]')).toBeNull();
+      pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      fixture.detectChanges();
+      expect(raiz().querySelector('[data-testid=cupon-proxima]')?.textContent).toContain(
+        'Próxima cuota: 3 de 6',
+      );
+    });
+
+    it('un 409 ESTADO_INVALIDO (el crédito ya estaba pagado) muestra el mensaje del backend y recarga', async () => {
+      const peticion = await confirmar_();
+      const { cuerpo, opciones } = error(
+        'ESTADO_INVALIDO',
+        'El crédito ya está pagado por completo',
+        409,
+      );
+      peticion.flush(cuerpo, opciones);
+      await asentar();
+
+      expect(raiz().querySelector('z-alert[role=alert]')?.textContent).toContain(
+        'El crédito ya está pagado por completo',
+      );
+      pedirDetalle().flush(
+        creditoDetalleDePrueba({ estado: 'PAGADO', cuotas: cuotasDePrueba(6, 6) }),
+      );
+    });
+
+    describe('cierre del diálogo', () => {
+      const pulsarEscape = () =>
+        document.body.dispatchEvent(
+          new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+        );
+
+      it('mientras el pago viaja no se cierra con Escape, ni con "Cancelar", ni con un clic en el fondo', async () => {
+        const peticion = await confirmar_();
+
+        pulsarEscape();
+        await asentar();
+        expect(dialogoAbierto()).toBe(true);
+
+        (botonDelDialogo('Cancelar') as HTMLButtonElement).click();
+        overlay().querySelector<HTMLElement>('.cdk-overlay-backdrop')?.click();
+        await asentar();
+        expect(dialogoAbierto()).toBe(true);
+        expect((botonDelDialogo('Cancelar') as HTMLButtonElement).disabled).toBe(true);
+
+        // Al responder, el diálogo sí se cierra (lo cierra el contenedor).
+        peticion.flush(respuestaPago);
+        await asentar();
+        expect(dialogoAbierto()).toBe(false);
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      });
+
+      it('sin petición en curso, Escape sí lo cierra', async () => {
+        await abrirDialogo();
+
+        pulsarEscape();
+        await asentar();
+
+        expect(dialogoAbierto()).toBe(false);
+        backend.expectNone(esPago);
+      });
+
+      it('"Cancelar" tras un error de conexión recarga el crédito, y un pago que sí llegó aparece', async () => {
+        const primera = await confirmar_();
+        primera.error(new ProgressEvent('error'), { status: 0 });
+        await asentar();
+        backend.expectNone(`/api/creditos/${ID}`); // mientras el diálogo sigue abierto no se recarga
+
+        botonDelDialogo('Cancelar').click();
+        await asentar();
+
+        expect(dialogoAbierto()).toBe(false);
+        // El pago sí había llegado: el calendario recargado ya trae la cuota 2 pagada.
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+        fixture.detectChanges();
+        expect(raiz().querySelectorAll('.sello-pagada')).toHaveLength(2);
+        expect(raiz().querySelector('[data-testid=cupon-proxima]')?.textContent).toContain(
+          'Próxima cuota: 3 de 6',
+        );
+      });
+
+      it('"Cancelar" tras un error de conexión también recarga los movimientos ya cargados', async () => {
+        [...raiz().querySelectorAll<HTMLButtonElement>('[role=tab]')]
+          .find((b) => b.textContent?.includes('Movimientos'))!
+          .click();
+        fixture.detectChanges();
+        backend
+          .expectOne(esMovimientos)
+          .flush({ items: [movimientoDePrueba({ id: 'viejo' })], siguienteCursor: 'c' });
+        fixture.detectChanges();
+
+        const primera = await confirmar_();
+        primera.error(new ProgressEvent('error'), { status: 0 });
+        await asentar();
+        botonDelDialogo('Cancelar').click();
+        await asentar();
+
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+        const recarga = backend.expectOne(esMovimientos);
+        expect(recarga.request.params.has('antesDe')).toBe(false); // empieza por la primera página
+        recarga.flush({
+          items: [movimientoDePrueba({ id: 'pago-que-llego' }), movimientoDePrueba({ id: 'viejo' })],
+          siguienteCursor: null,
+        });
+        fixture.detectChanges();
+        expect(raiz().querySelectorAll('app-movimientos-lista ul > li')).toHaveLength(2);
+      });
+
+      it('cerrar sin haber enviado nada ("Cancelar" antes de confirmar) no recarga nada', async () => {
+        await abrirDialogo();
+        botonDelDialogo('Cancelar').click();
+        await asentar();
+
+        backend.expectNone(`/api/creditos/${ID}`);
+      });
+    });
+
+    describe('Idempotency-Key al cerrar y reabrir tras un error de conexión', () => {
+      it('se conserva para la misma cuota: el reintento usa la MISMA llave', async () => {
+        const primera = await confirmar_();
+        const llave = primera.request.headers.get('Idempotency-Key');
+        primera.error(new ProgressEvent('error'), { status: 0 });
+        await asentar();
+        botonDelDialogo('Cancelar').click();
+        await asentar();
+        // La recarga muestra que el pago NO llegó: la cuota 2 sigue siendo la próxima.
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 1) }));
+        fixture.detectChanges();
+
+        const segunda = await confirmar_();
+        expect(segunda.request.url).toBe(`/api/creditos/${ID}/cuotas/2/pago`);
+        expect(segunda.request.headers.get('Idempotency-Key')).toBe(llave);
+        segunda.flush(respuestaPago);
+        await asentar();
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+        fixture.detectChanges();
+
+        // Con el éxito la llave se descartó: el siguiente pago (cuota 3) usa otra.
+        const tercera = await confirmar_();
+        expect(tercera.request.url).toBe(`/api/creditos/${ID}/cuotas/3/pago`);
+        expect(tercera.request.headers.get('Idempotency-Key')).not.toBe(llave);
+        tercera.flush({ ...respuestaPago, numeroCuota: 3 });
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 3) }));
+      });
+
+      it('si la próxima cuota ya es otra (el pago sí llegó) se usa una llave nueva', async () => {
+        const primera = await confirmar_();
+        const llave = primera.request.headers.get('Idempotency-Key');
+        primera.error(new ProgressEvent('error'), { status: 0 });
+        await asentar();
+        botonDelDialogo('Cancelar').click();
+        await asentar();
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+        fixture.detectChanges();
+
+        const segunda = await confirmar_();
+        expect(segunda.request.url).toBe(`/api/creditos/${ID}/cuotas/3/pago`);
+        expect(segunda.request.headers.get('Idempotency-Key')).not.toBe(llave);
+        segunda.flush({ ...respuestaPago, numeroCuota: 3 });
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 3) }));
+      });
+
+      it('se descarta tras un error de negocio: el intento siguiente usa otra llave', async () => {
+        const primera = await confirmar_();
+        const llave = primera.request.headers.get('Idempotency-Key');
+        primera.error(new ProgressEvent('error'), { status: 0 });
+        await asentar();
+        // Reintento en el mismo diálogo: ahora el servidor responde con un error de negocio.
+        botonDelDialogo('Reintentar pago').click();
+        await asentar();
+        const { cuerpo, opciones } = error('CUOTA_FUERA_DE_ORDEN', 'Pague la cuota 1.', 422);
+        const reintento = backend.expectOne(esPago);
+        expect(reintento.request.headers.get('Idempotency-Key')).toBe(llave);
+        reintento.flush(cuerpo, opciones);
+        await asentar();
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 1) }));
+        fixture.detectChanges();
+
+        const siguiente = await confirmar_();
+        expect(siguiente.request.headers.get('Idempotency-Key')).not.toBe(llave);
+        siguiente.flush(respuestaPago);
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      });
+    });
+
+    it('si la recarga de la primera página de movimientos falla, se descarta la lista y el cursor', async () => {
+      [...raiz().querySelectorAll<HTMLButtonElement>('[role=tab]')]
+        .find((b) => b.textContent?.includes('Movimientos'))!
+        .click();
+      fixture.detectChanges();
+      backend
+        .expectOne(esMovimientos)
+        .flush({ items: [movimientoDePrueba({ id: 'viejo' })], siguienteCursor: 'cursor-viejo' });
+      fixture.detectChanges();
+      const cargarMas = () =>
+        [...raiz().querySelectorAll('button')].find((b) => b.textContent?.includes('Cargar más'));
+      expect(cargarMas()).toBeDefined();
+
+      const peticion = await confirmar_();
+      peticion.flush(respuestaPago);
+      await asentar();
+      pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      backend.expectOne(esMovimientos).error(new ProgressEvent('error'), { status: 0 });
+      fixture.detectChanges();
+
+      // Ni lista vieja ni "Cargar más": solo el error con "Reintentar".
+      expect(raiz().querySelectorAll('app-movimientos-lista ul > li')).toHaveLength(0);
+      expect(cargarMas()).toBeUndefined();
+      expect(raiz().querySelector('app-movimientos-lista z-alert')).not.toBeNull();
+
+      const reintentar = [
+        ...raiz().querySelectorAll<HTMLButtonElement>('app-movimientos-lista button'),
+      ].find((b) => b.textContent?.includes('Reintentar'))!;
+      reintentar.click();
+      fixture.detectChanges();
+      const nueva = backend.expectOne(esMovimientos);
+      expect(nueva.request.params.has('antesDe')).toBe(false); // otra vez la primera página
+      nueva.flush({ items: [movimientoDePrueba({ id: 'nuevo' })], siguienteCursor: null });
+      fixture.detectChanges();
+      expect(raiz().querySelectorAll('app-movimientos-lista ul > li')).toHaveLength(1);
+    });
+
     /** Abre el diálogo, confirma y devuelve la petición. */
     async function confirmar_(): Promise<TestRequest> {
       await abrirDialogo();

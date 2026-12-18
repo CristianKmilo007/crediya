@@ -68,7 +68,8 @@ ejecutarse sobre ellos (pisaría el cambio). Cada edición está marcada con el 
 | Archivo | Cambio | Por qué |
 |---|---|---|
 | `tabs/tabs.component.ts` | La salida `zTabChange` pasó de `protected` a pública. | El contenedor del detalle de un crédito la enlaza (`(zTabChange)`) para pedir los movimientos la primera vez que se abre su pestaña; una salida `protected` no se puede enlazar desde otra plantilla. |
-| `sidebar/sidebar.component.ts` | El atajo Ctrl/Cmd+B del `z-sidebar-provider` solo actúa si hay un `z-sidebar` dentro y si el evento no viene de un `input`, `textarea`, `select` o elemento `contenteditable`. | El proveedor está siempre montado (para que el `<router-outlet>` no se mueva). Sin el cambio, bloqueaba el Ctrl+B del navegador en las páginas públicas y mientras se escribe. Prueba: `sidebar/sidebar-atajo.spec.ts`. |
+| `sidebar/sidebar.component.ts` | El atajo Ctrl/Cmd+B del `z-sidebar-provider` solo actúa si hay un `z-sidebar` dentro y si el evento no viene de un destino editable: `input`, `textarea`, `select`, `[role="textbox"]` o cualquier elemento editable (`isContentEditable`, que incluye `contenteditable="plaintext-only"`, y sus hijos). | El proveedor está siempre montado (para que el `<router-outlet>` no se mueva). Sin el cambio, bloqueaba el Ctrl+B del navegador en las páginas públicas y mientras se escribe. Prueba: `sidebar/sidebar-atajo.spec.ts`. |
+| `alert-dialog/alert-dialog.component.ts` | Entrada nueva `zPreventClose` (booleano): mientras es `true`, `requestClose()` no hace nada, así que Escape, el clic en el fondo y `z-alert-dialog-close` no cierran el diálogo. Cerrarlo desde el contenedor (`zVisible`) sigue funcionando. | El diálogo de pago no debe cerrarse mientras la petición viaja (se perdería de vista el resultado). Lo usa `features/creditos/components/pago-dialogo.ts`; prueba en `credito-detalle-page.spec.ts`. |
 
 ## Textos en inglés de la librería
 

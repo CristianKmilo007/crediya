@@ -108,6 +108,11 @@ export class ZardAlertDialogComponent extends ZardAlertDialogHost {
   readonly zWidth = input<string | undefined>(undefined);
   /** Whether a click on the mask closes the alert dialog. Off by default: the user has to decide. */
   readonly zMaskClosable = input(false, { transform: booleanAttribute });
+  /**
+   * Local edit (CrediYa): while true, Escape, the mask and `z-alert-dialog-close` cannot close the dialog
+   * (a payment is in flight). Closing through `zVisible` from the host still works.
+   */
+  readonly zPreventClose = input(false, { transform: booleanAttribute });
   /** How long the enter and leave transitions run, in ms. */
   readonly zDuration = input(ALERT_DIALOG_DURATION);
   /** Custom classes applied to the panel. */
@@ -143,6 +148,9 @@ export class ZardAlertDialogComponent extends ZardAlertDialogHost {
   }
 
   requestClose(): void {
+    if (this.zPreventClose()) {
+      return;
+    }
     this.zVisible.set(false);
   }
 
