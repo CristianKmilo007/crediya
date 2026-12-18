@@ -25,8 +25,9 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
 | Carpeta | Para qué se usa en CrediYa |
 |---|---|
 | `alert` | Errores de formulario y avisos (credenciales inválidas, límite de simulaciones) |
+| `alert-dialog` | Confirmación del pago de una cuota (`features/creditos/components/pago-dialogo.ts`) |
 | `avatar` | Iniciales del usuario en la barra superior |
-| `badge` | Estado de las solicitudes (`shared/ui/estado-solicitud-badge.ts`); se reutilizará en créditos |
+| `badge` | Estado de las solicitudes y de los créditos (`shared/ui/estado-solicitud-badge.ts`, `estado-credito-badge.ts`) |
 | `breadcrumb` | Migas de pan de la barra superior |
 | `button` | Todos los botones y enlaces con aspecto de botón |
 | `card` | Tarjetas de formularios y paneles |
@@ -34,6 +35,7 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
 | `empty` | Estados vacíos (sin solicitudes, sin notificaciones) y pantallas provisionales |
 | `field` | Etiqueta, campo y mensaje de error de los formularios |
 | `input`, `input-group` | Campos de texto y el campo de monto con prefijo `$` |
+| `progress` | Cuotas pagadas de cada crédito en "Mis créditos" |
 | `separator` | Divisor vertical de la barra superior |
 | `sidebar` | Barra lateral de la zona autenticada |
 | `skeleton` | Marcadores de posición mientras carga el resultado |
@@ -41,6 +43,7 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
 | `sonner` | Avisos temporales (toasts) |
 | `table` | Tabla de amortización y lista de solicitudes |
 | `toggle`, `toggle-group` | Selector Tabla / Gráfico (`toggle` lo necesita `toggle-group`) |
+| `tabs` | Pestañas "Cuotas" y "Movimientos" del detalle de un crédito |
 | `tooltip` | Lo usa la barra lateral cuando está contraída |
 
 ## Lo que Zard no trae y se escribió aparte (`shared/ui`)
@@ -49,8 +52,13 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
   apoya en Apache ECharts (cientos de kilobytes) y no se usó: el gráfico es un SVG propio de pocas líneas.
 - **Pipe de dinero**, **encabezado de página** y **marca**: piezas pequeñas propias, compuestas con clases de
   Tailwind y los tokens del tema.
-- **Badge de estado de solicitud** (compone el `badge` de Zard) y **fecha relativa** (un `<time>` con la fecha
-  exacta al pasar el cursor): moléculas propias en `shared/ui`. La tarea T5b no agregó componentes de Zard.
+- **Badge de estado de solicitud** y **de crédito** (componen el `badge` de Zard) y **fecha relativa** (un `<time>`
+  con la fecha exacta al pasar el cursor): moléculas propias en `shared/ui`.
+- **Cupón compacto de cuota** (`features/creditos/components/cupon-cuota.ts`): la versión pequeña del cupón para
+  el talonario, con el mismo lenguaje de borde perforado y el sello "Pagada".
+
+Componentes agregados en la tarea T5c con `npx zard-cli@latest add tabs progress alert-dialog` (no se usó `--all`
+ni `--overwrite`).
 
 ## Cambios locales sobre el código copiado
 
@@ -59,6 +67,7 @@ ejecutarse sobre ellos (pisaría el cambio). Cada edición está marcada con el 
 
 | Archivo | Cambio | Por qué |
 |---|---|---|
+| `tabs/tabs.component.ts` | La salida `zTabChange` pasó de `protected` a pública. | El contenedor del detalle de un crédito la enlaza (`(zTabChange)`) para pedir los movimientos la primera vez que se abre su pestaña; una salida `protected` no se puede enlazar desde otra plantilla. |
 | `sidebar/sidebar.component.ts` | El atajo Ctrl/Cmd+B del `z-sidebar-provider` solo actúa si hay un `z-sidebar` dentro y si el evento no viene de un `input`, `textarea`, `select` o elemento `contenteditable`. | El proveedor está siempre montado (para que el `<router-outlet>` no se mueva). Sin el cambio, bloqueaba el Ctrl+B del navegador en las páginas públicas y mientras se escribe. Prueba: `sidebar/sidebar-atajo.spec.ts`. |
 
 ## Textos en inglés de la librería
