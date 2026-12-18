@@ -9,11 +9,11 @@
  * papel que un `ThemeProvider`, pero sin JavaScript.
  *
  * Paleta (contrastes medidos contra WCAG AA, mínimo 4,5:1 para texto y 3:1 para componentes):
- *   tinta   #10231C  texto principal sobre papel          (16,5:1)
+ *   tinta   #10231C  texto principal sobre papel          (15,4:1)
  *   cafetal #1E5B43  color primario; texto blanco encima  ( 8,0:1)
  *   hoja    #DDEBE3  superficies seleccionadas o resaltadas
  *   papel   #F7F8F6  fondo de la aplicación
- *   oro     #B7862B  acento solo decorativo (3,2:1 sobre papel): nunca se usa para texto
+ *   oro     #B7862B  acento solo decorativo (3,05:1 sobre papel): nunca se usa para texto
  *   cereza  #B4233C  errores y rechazos                   ( 6,1:1 sobre papel)
  */
 @layer ng-icon, theme, base, components, utilities;
