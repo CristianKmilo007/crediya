@@ -28,7 +28,10 @@ npm run build     # compilación de producción en dist/crediya-web
 
 `npm start` reenvía las llamadas `/api/...` a los tres servicios (puertos 8081, 8082 y 8083), así que antes
 hay que levantar el backend (ver el README de cada servicio y el `docker-compose.yml` de la raíz). Sin
-backend la pantalla carga, pero el simulador mostrará el error de conexión.
+backend la pantalla carga, pero el simulador mostrará "No fue posible conectar con el servidor. Intente de
+nuevo.": con el servicio caído el proxy de desarrollo responde 502 (o 5xx) sin el cuerpo estándar de la API
+(`{ codigo, mensaje }`), y la aplicación trata esas respuestas, igual que el estado 0, 502, 503 y 504, como un
+problema de conexión. Un 500 real del servicio (con su `ERROR_INTERNO`) sí muestra el aviso genérico.
 
 > `npm ci` es la forma recomendada de instalar. Una instalación desde cero con `npm install` puede fallar
 > con `Cannot read properties of null (reading 'edgesOut')` (un error de npm 10 al resolver peer

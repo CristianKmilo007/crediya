@@ -68,15 +68,21 @@ function leerRetryAfter(error: HttpErrorResponse): number | null {
   return Number.isFinite(segundos) && segundos >= 0 ? Math.ceil(segundos) : null;
 }
 
+/** Estados con los que un proxy o balanceador avisa que no alcanzó al servicio (siempre es un problema de conexión). */
+const ESTADOS_DE_PUERTA_DE_ENLACE: readonly number[] = [502, 503, 504];
+
 /**
  * Traduce un `HttpErrorResponse` a `ApiError`:
- *  - estado 0 → red caída o servidor inalcanzable;
- *  - cuerpo `{ codigo, mensaje, detalles }` → se usa tal cual;
- *  - cualquier otra cosa → mensaje genérico según el estado (5xx cuenta como `ERROR_INTERNO`).
+ *  - estado 0, 502, 503 o 504 → servidor inalcanzable: con el servicio caído, el proxy de desarrollo
+ *    (o nginx) responde 5xx sin el cuerpo estándar, y para el usuario es lo mismo que no tener red;
+ *  - cualquier otro 5xx sin cuerpo `{ codigo, mensaje }` → también `SIN_CONEXION`, por la misma razón;
+ *  - cuerpo `{ codigo, mensaje, detalles }` → se usa tal cual (un 500 real del servicio conserva su
+ *    `ERROR_INTERNO`);
+ *  - cualquier otra cosa → mensaje genérico según el estado.
  */
 export function aApiError(error: HttpErrorResponse): ApiError {
-  if (error.status === 0) {
-    return new ApiError(0, CODIGO_SIN_CONEXION, MENSAJE_SIN_CONEXION);
+  if (error.status === 0 || ESTADOS_DE_PUERTA_DE_ENLACE.includes(error.status)) {
+    return new ApiError(error.status, CODIGO_SIN_CONEXION, MENSAJE_SIN_CONEXION);
   }
   const cuerpo: unknown = error.error;
   const retryAfter = leerRetryAfter(error);
@@ -89,6 +95,9 @@ export function aApiError(error: HttpErrorResponse): ApiError {
       return new ApiError(error.status, codigo, mensaje, lista, retryAfter);
     }
   }
-  const codigoGenerico = error.status >= 500 ? CODIGO_ERROR_INTERNO : 'ERROR_DESCONOCIDO';
+  if (error.status >= 500) {
+    return new ApiError(error.status, CODIGO_SIN_CONEXION, MENSAJE_SIN_CONEXION);
+  }
+  const codigoGenerico = 'ERROR_DESCONOCIDO';
   return new ApiError(error.status, codigoGenerico, mensajePorEstado(error.status), [], retryAfter);
 }

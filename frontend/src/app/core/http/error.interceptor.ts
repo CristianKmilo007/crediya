@@ -17,7 +17,8 @@ import { rutaMismoOrigen } from './url-api';
  *    (`/ingresar?returnUrl=...`). El 401 `CREDENCIALES_INVALIDAS` del login NO cierra nada: el
  *    formulario lo muestra.
  *  - 500 `ERROR_INTERNO` → aviso (toast) genérico, porque ninguna pantalla puede resolverlo.
- *  - Sin conexión → `ApiError` con el mensaje de red caída; la pantalla decide cómo mostrarlo.
+ *  - Sin conexión (estado 0, 502, 503, 504 o un 5xx sin el cuerpo estándar) → `ApiError` con el mensaje
+ *    de red caída; la pantalla decide cómo mostrarlo.
  *
  * Equivalente en React: `axios.interceptors.response.use(ok, errorHandler)`; en NestJS, un
  * `ExceptionFilter` (pero aquí traduce errores recibidos en vez de emitirlos).

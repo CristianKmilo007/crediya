@@ -7,7 +7,7 @@ import { ZardSonnerService } from '@/shared/components/sonner';
 import { respuestaLogin } from '@/testing/pruebas';
 
 import { SessionStore } from '../auth/session.store';
-import { ApiError, MENSAJE_ERROR_INESPERADO, MENSAJE_SIN_CONEXION } from './api-error';
+import { ApiError, MENSAJE_SIN_CONEXION } from './api-error';
 import { errorInterceptor } from './error.interceptor';
 
 describe('errorInterceptor', () => {
@@ -49,16 +49,14 @@ describe('errorInterceptor', () => {
 
   it('traduce el cuerpo { codigo, mensaje, detalles } a un ApiError tipado', () => {
     const { error } = pedir('/api/solicitudes');
-    backend
-      .expectOne('/api/solicitudes')
-      .flush(
-        {
-          codigo: 'MONTO_FUERA_DE_RANGO',
-          mensaje: 'El monto está fuera del rango.',
-          detalles: ['monto: 1'],
-        },
-        { status: 422, statusText: 'Unprocessable Content' },
-      );
+    backend.expectOne('/api/solicitudes').flush(
+      {
+        codigo: 'MONTO_FUERA_DE_RANGO',
+        mensaje: 'El monto está fuera del rango.',
+        detalles: ['monto: 1'],
+      },
+      { status: 422, statusText: 'Unprocessable Content' },
+    );
 
     const e = error();
     expect(e).toBeInstanceOf(ApiError);
@@ -145,15 +143,48 @@ describe('errorInterceptor', () => {
     );
   });
 
-  it('una respuesta de error sin el cuerpo estándar (p. ej. HTML) recibe un mensaje genérico', () => {
+  it.each([502, 503, 504, 500, 599])(
+    'un %s sin el cuerpo estándar (proxy con el servicio caído) es SIN_CONEXION y no muestra aviso',
+    (status) => {
+      const { error } = pedir('/api/creditos');
+      backend
+        .expectOne('/api/creditos')
+        .flush('<html>Bad Gateway</html>', { status, statusText: 'x' });
+      expect(error()).toMatchObject({
+        status,
+        codigo: 'SIN_CONEXION',
+        mensaje: MENSAJE_SIN_CONEXION,
+      });
+      expect(sonner.error).not.toHaveBeenCalled();
+    },
+  );
+
+  it('un 503 con cuerpo estándar sigue siendo un problema de conexión', () => {
     const { error } = pedir('/api/creditos');
     backend
       .expectOne('/api/creditos')
-      .flush('<html>Bad Gateway</html>', { status: 502, statusText: 'Bad Gateway' });
-    expect(error()).toMatchObject({
-      status: 502,
-      codigo: 'ERROR_INTERNO',
-      mensaje: MENSAJE_ERROR_INESPERADO,
-    });
+      .flush({ codigo: 'NO_DISPONIBLE', mensaje: 'x' }, { status: 503, statusText: 'x' });
+    expect(error()?.codigo).toBe('SIN_CONEXION');
+  });
+
+  it('un 4xx sin el cuerpo estándar recibe el mensaje genérico del estado', () => {
+    const { error } = pedir('/api/creditos');
+    backend.expectOne('/api/creditos').flush('no', { status: 404, statusText: 'Not Found' });
+    expect(error()).toMatchObject({ status: 404, codigo: 'ERROR_DESCONOCIDO' });
+  });
+
+  it('un Retry-After que no es un entero válido se ignora', () => {
+    const { error } = pedir('/api/simulaciones');
+    backend
+      .expectOne('/api/simulaciones')
+      .flush(
+        { codigo: 'LIMITE_EXCEDIDO', mensaje: 'Demasiadas simulaciones.' },
+        {
+          status: 429,
+          statusText: 'x',
+          headers: { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' },
+        },
+      );
+    expect(error()).toMatchObject({ codigo: 'LIMITE_EXCEDIDO', retryAfterSeconds: null });
   });
 });
