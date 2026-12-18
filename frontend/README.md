@@ -7,10 +7,10 @@ Aplicación Angular 21 de CrediYa, una demostración de crédito de consumo para
 - el **ingreso** (`/ingresar`) con sesión por rol (cliente o analista);
 - el **shell** de la aplicación: un layout único (público o con barra lateral según haya sesión), migas de pan,
   menú de usuario;
-- el área del **cliente**: "Mis solicitudes", el formulario de **nueva solicitud** (con la cuota estimada) y las
-  **notificaciones**;
-- pantallas provisionales ("Esta sección estará disponible pronto.") para los créditos y la bandeja del
-  analista, que ya están protegidas por rol y se reemplazarán por las reales.
+- el área del **cliente**: "Mis solicitudes", el formulario de **nueva solicitud** (con la cuota estimada), las
+  **notificaciones** y los **créditos** (lista, detalle con talonario de cuotas, movimientos y pago simulado);
+- una pantalla provisional ("Esta sección estará disponible pronto.") para la bandeja del analista, que ya
+  está protegida por rol y se reemplazará por la real.
 
 Está escrita para leerla viniendo de React y NestJS: los comentarios del código nombran el equivalente
 cuando ayuda (signals ↔ `useState`/`useMemo`, interceptors ↔ axios o interceptors de Nest, guards ↔ rutas
@@ -65,9 +65,10 @@ frontend/
 │     ├─ core/                servicios únicos de toda la app
 │     │  ├─ auth/             SessionStore (signals), LoginService, guards, lectura del JWT
 │     │  ├─ http/             interceptors de autenticación y de errores, ApiError, carga remota
+│     │  ├─ reloj.ts          token `RELOJ`: "ahora" inyectable para poder probar lo que depende del día
 │     │  └─ layout/           ShellComponent y el layout único (con o sin barra lateral)
 │     ├─ shared/
-│     │  ├─ components/       copias de Zard UI (no se editan; ver su README)
+│     │  ├─ components/       copias de Zard UI (ediciones locales listadas en su README)
 │     │  ├─ core/ y utils/    ayudas que Zard copia junto con sus componentes
 │     │  └─ ui/               piezas propias hechas con Zard: cupón, encabezado, gráfico, dinero, fechas, badge de estado
 │     ├─ features/            una carpeta por pantalla o flujo de negocio
@@ -75,7 +76,8 @@ frontend/
 │     │  ├─ simulador/        data-access/ containers/ components/ models/
 │     │  ├─ solicitudes/      data-access/ containers/ components/ models/  (lista y formulario)
 │     │  ├─ notificaciones/   data-access/ containers/ components/ models/
-│     │  └─ pantallas-provisionales/   páginas "pendiente" y "no encontrada"
+│     │  ├─ creditos/         data-access/ containers/ components/ models/  (lista, detalle, talonario, pago)
+│     │  └─ pantallas-provisionales/   páginas "pendiente" (la bandeja) y "no encontrada"
 │     └─ testing/             ayudas solo para pruebas (fabricar JWT, respuestas de login, datos de ejemplo)
 ├─ proxy.conf.mjs             proxy del servidor de desarrollo
 └─ *.json                     configuración (ver la tabla más abajo)
@@ -101,9 +103,10 @@ Reglas de organización:
 | `/ingresar` | Solo sin sesión (`soloInvitadoGuard`) | Ingreso; honra `?returnUrl=` |
 | `/solicitudes` | CLIENTE | Mis solicitudes: lista con estado, motivo de rechazo y enlace a créditos |
 | `/solicitudes/nueva` | CLIENTE | Formulario de solicitud con cuota estimada; acepta `?monto=&plazo=` del simulador |
-| `/creditos`, `/creditos/:id` | CLIENTE | Provisional |
+| `/creditos` | CLIENTE | Mis créditos: una tarjeta por crédito con estado, saldo, avance de cuotas y próxima cuota |
+| `/creditos/:id` | CLIENTE | Detalle del crédito: resumen, talonario de cuotas, movimientos y pago |
 | `/notificaciones` | CLIENTE | Notificaciones con icono por tipo y fecha relativa |
-| `/analista` | ANALISTA | Provisional |
+| `/analista` | ANALISTA | Provisional (la bandeja llega en la tarea siguiente) |
 | cualquier otra | Todos | "No encontramos esta página" |
 
 Un rol equivocado va a su propia pantalla de inicio (un analista que escribe `/creditos` termina en
@@ -116,7 +119,8 @@ real la imponen los servicios**, que validan el token y el rol en cada petición
   login.
 - **Errores**: convierte la respuesta `{ codigo, mensaje, detalles }` en un `ApiError` tipado (con
   `retryAfterSeconds` para el 429). Un 401 en cualquier llamada salvo el login cierra la sesión y lleva a
-  `/ingresar?returnUrl=...` (varias respuestas 401 a la vez producen un solo aviso y una sola navegación); un
+  `/ingresar?returnUrl=...` (varias respuestas 401 a la vez producen un solo aviso y una sola navegación; el 401
+  tardío de una petición enviada con un token anterior no cierra la sesión nueva); un
   500 `ERROR_INTERNO` muestra un aviso; sin conexión devuelve "No fue posible conectar con el servidor. Intente
   de nuevo."
 
@@ -162,6 +166,54 @@ y los números salen de `aNumero()` (`models/solicitud-form.ts`).
 Lista de `GET /api/notificaciones` (las 100 más recientes del cliente) con un icono por tipo, el mensaje como
 texto plano y la fecha relativa ("hace 5 minutos"); al pasar el cursor, y para lectores de pantalla, la fecha
 exacta en hora de Colombia. No hay sondeo: se carga al abrir y con el botón "Actualizar".
+
+### Mis créditos (`/creditos`)
+
+Lista de `GET /api/creditos` (el más reciente primero). Cada crédito es una tarjeta con su estado como badge
+(`VIGENTE` "Vigente", `PAGADO` "Pagado"), monto, saldo pendiente, cuota mensual, las cuotas pagadas como barra de
+progreso con su texto ("3 de 24 cuotas pagadas"), la próxima cuota (número, fecha de vencimiento y valor) y el
+enlace "Ver detalle". Muestra esqueletos al cargar, un estado vacío que enlaza a "Mis solicitudes" y una alerta
+con "Reintentar" ante un error.
+
+### Detalle del crédito (`/creditos/:id`)
+
+`GET /api/creditos/{id}`: un resumen (monto, saldo, cuota, tasa E.A., plazo, desembolso y estado) y dos pestañas.
+Un 404 `CREDITO_NO_ENCONTRADO` (no existe o es de otro cliente: cartera no distingue) muestra "No encontramos
+este crédito" con un enlace de vuelta.
+
+- **Cuotas (el talonario).** La próxima cuota por pagar es un cupón completo con su número, su fecha de
+  vencimiento, el valor, el capital, el interés y el botón "Pagar cuota". Las demás siguen en orden como cupones
+  compactos en una cuadrícula que se adapta al ancho (con 60 cuotas sigue siendo legible): las pagadas llevan el
+  sello "Pagada" (`.sello-pagada`) y la fecha del pago; las vencidas (su día es anterior a hoy en Bogotá y no se
+  pagaron) se marcan "Vencida" en cereza. "Hoy" sale del token inyectable `RELOJ` (`core/reloj.ts`), así las
+  pruebas lo fijan. Solo la próxima cuota se puede pagar: cartera exige el orden.
+- **Movimientos.** Se piden la primera vez que se abre la pestaña: `GET /api/creditos/{id}/movimientos?limite=20`,
+  del más reciente al más antiguo, con tipo (texto e icono), valor, saldo después, número de cuota y fecha.
+  "Cargar más" envía `siguienteCursor` como `antesDe`, agrega la página a la lista y desaparece cuando el cursor
+  es `null`. El contenedor acumula las páginas en su propia señal (`crearCargaRemota` reemplaza sus datos en cada
+  carga); si pedir otra página falla, los movimientos ya cargados se conservan y la alerta ofrece "Reintentar".
+
+**Fechas de vencimiento.** `fechaVencimiento` es una fecha sin hora (`2027-01-18`). Nunca se pasa por
+`new Date("2027-01-18")`, que es la medianoche UTC y en Bogotá (UTC−5) se vería como el día anterior:
+`fechaSolaCorta`, `fechaSolaLarga` y `hoyEnBogota` (en `shared/ui/fecha.ts`) arman el día sin convertirlo.
+
+### El pago y la `Idempotency-Key`
+
+"Pagar cuota" abre una confirmación (el `alert-dialog` de Zard): "¿Pagar la cuota N?", el monto y el aviso de que
+el pago es simulado. **Nunca se piden datos de tarjeta ni de cuenta.** Al confirmar se envía
+`POST /api/creditos/{id}/cuotas/{numero}/pago` con la cabecera `Idempotency-Key`:
+
+- Cada intento (cada diálogo confirmado) genera su propia llave con `crypto.randomUUID()`.
+- La llave solo se reutiliza para **reintentar ese mismo intento tras un error de conexión** (estado 0 o
+  `SIN_CONEXION`): el diálogo sigue abierto con el mensaje y el botón pasa a "Reintentar pago". Si la primera
+  petición sí había llegado al servidor, el reintento recibe 409 `PAGO_DUPLICADO` en lugar de cobrar dos veces
+  (el mismo patrón de Stripe).
+- Tras un éxito o un error de negocio la llave se descarta: el siguiente intento es otro pago.
+
+Respuestas: con éxito aparece el aviso "Pago registrado: la cuota N quedó pagada." y se recargan el crédito y,
+si ya estaban cargados, los movimientos; un 409 `PAGO_DUPLICADO` recarga y dice "Este pago ya estaba
+registrado."; un 422 `CUOTA_FUERA_DE_ORDEN` (y cualquier otro error) muestra el mensaje del backend en una
+alerta y recarga. Un crédito `PAGADO` no ofrece pagar y muestra "Crédito pagado".
 
 ## Sesión: qué se guarda y qué riesgo tiene
 
@@ -213,7 +265,9 @@ router real (cierre de sesión, 401 simultáneos, layout que no recrea la págin
 la proyección de amortización, el contenedor de login y el simulador (parámetros de la consulta, espera por 429,
 destino del botón de solicitud). Las pantallas del cliente se prueban por su forma de petición, filas y badges,
 estados vacío y de error, prellenado y validación del formulario, la advertencia del 30 %, los `detalles` de un
-400, la navegación con aviso al enviar, los iconos por tipo y la fecha relativa. Las pruebas HTTP usan
+400, la navegación con aviso al enviar, los iconos por tipo y la fecha relativa. Los créditos suman la forma de
+cada petición (incluida la `Idempotency-Key`), el talonario con un "hoy" fijo, la acumulación de páginas de
+movimientos y el flujo de pago completo (éxito, 409, 422 y reintento de red con la misma llave). Las pruebas HTTP usan
 `provideHttpClientTesting()`: no hay red real.
 
 ## Diseño
