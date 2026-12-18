@@ -2,7 +2,15 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 
 import '@/testing/pruebas';
 
-import { fechaCorta, fechaExacta, fechaRelativa } from './fecha';
+import {
+  analizarInstante,
+  fechaCorta,
+  fechaExacta,
+  fechaRelativa,
+  fechaSolaCorta,
+  fechaSolaLarga,
+  hoyEnBogota,
+} from './fecha';
 import { FechaRelativaComponent } from './fecha-relativa';
 
 const AHORA = Date.parse('2026-12-18T14:30:00Z');
@@ -27,6 +35,60 @@ describe('fechaExacta y fechaCorta', () => {
   it('devuelven texto vacío con una fecha inválida', () => {
     expect(fechaExacta('no es una fecha')).toBe('');
     expect(fechaCorta('')).toBe('');
+  });
+});
+
+describe('analizarInstante', () => {
+  const BASE = Date.parse('2026-12-18T14:30:00.000Z');
+
+  it('normaliza 6 dígitos de fracción (los de Postgres) a milisegundos', () => {
+    expect(analizarInstante('2026-12-18T14:30:00.123456Z')).toBe(BASE + 123);
+  });
+
+  it('normaliza 9 dígitos de fracción', () => {
+    expect(analizarInstante('2026-12-18T14:30:00.123456789Z')).toBe(BASE + 123);
+  });
+
+  it('trunca en vez de redondear, para no pasar al segundo siguiente', () => {
+    expect(analizarInstante('2026-12-18T14:30:00.999999Z')).toBe(BASE + 999);
+  });
+
+  it('completa fracciones cortas y acepta instantes sin fracción', () => {
+    expect(analizarInstante('2026-12-18T14:30:00.5Z')).toBe(BASE + 500);
+    expect(analizarInstante('2026-12-18T14:30:00Z')).toBe(BASE);
+  });
+
+  it('conserva el desfase horario después de la fracción', () => {
+    expect(analizarInstante('2026-12-18T09:30:00.123456-05:00')).toBe(BASE + 123);
+  });
+
+  it('devuelve NaN con texto que no es una fecha', () => {
+    expect(analizarInstante('no es una fecha')).toBeNaN();
+  });
+});
+
+describe('fechas sin hora', () => {
+  it('muestran el mismo día que envía la API, sin correrlo por la zona horaria', () => {
+    expect(fechaSolaCorta('2027-01-18')).toBe('18 ene 2027');
+    expect(fechaSolaLarga('2027-01-18')).toBe('18 de enero de 2027');
+    // Primer día del año y del mes: los que más se corren al pasar por UTC−5.
+    expect(fechaSolaCorta('2027-01-01')).toBe('1 ene 2027');
+    expect(fechaSolaCorta('2027-03-01')).toBe('1 mar 2027');
+  });
+
+  it('rechazan texto que no es una fecha o un día que no existe', () => {
+    expect(fechaSolaCorta('2027-02-31')).toBe('');
+    expect(fechaSolaCorta('18/01/2027')).toBe('');
+    expect(fechaSolaCorta('2027-01-18T00:00:00Z')).toBe('');
+    expect(fechaSolaLarga('')).toBe('');
+  });
+
+  it('hoyEnBogota respeta el límite del día: 2 a. m. UTC todavía es el día anterior en Bogotá', () => {
+    // 2026-12-19T02:00Z = 18 de diciembre, 9:00 p. m. en Bogotá.
+    expect(hoyEnBogota(Date.parse('2026-12-19T02:00:00Z'))).toBe('2026-12-18');
+    // 05:00 UTC es la medianoche de Bogotá: ya es el 19.
+    expect(hoyEnBogota(Date.parse('2026-12-19T05:00:00Z'))).toBe('2026-12-19');
+    expect(hoyEnBogota(Date.parse('2026-12-19T04:59:59Z'))).toBe('2026-12-18');
   });
 });
 
