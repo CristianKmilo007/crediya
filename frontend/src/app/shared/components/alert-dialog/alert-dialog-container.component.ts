@@ -122,7 +122,7 @@ export class ZardAlertDialogOptions<T> {
             zType="outline"
             (click)="cancelTriggered.emit()"
           >
-            {{ config.zCancelText || 'Cancel' }}
+            {{ config.zCancelText || 'Cancelar' }}
           </button>
         }
         @if (config.zOkText !== null) {
@@ -134,7 +134,7 @@ export class ZardAlertDialogOptions<T> {
             [zDisabled]="config.zOkDisabled"
             (click)="okTriggered.emit()"
           >
-            {{ config.zOkText || 'Continue' }}
+            {{ config.zOkText || 'Continuar' }}
           </button>
         }
       </z-alert-dialog-footer>

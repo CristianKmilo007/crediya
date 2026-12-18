@@ -74,10 +74,25 @@ ejecutarse sobre ellos (pisaría el cambio). Cada edición está marcada con el 
 | `sidebar/sidebar.component.ts` | El atajo Ctrl/Cmd+B del `z-sidebar-provider` solo actúa si hay un `z-sidebar` dentro y si el evento no viene de un destino editable: `input`, `textarea`, `select`, `[role="textbox"]` o cualquier elemento editable (`isContentEditable`, que incluye `contenteditable="plaintext-only"`, y sus hijos). | El proveedor está siempre montado (para que el `<router-outlet>` no se mueva). Sin el cambio, bloqueaba el Ctrl+B del navegador en las páginas públicas y mientras se escribe. Prueba: `sidebar/sidebar-atajo.spec.ts`. |
 | `dialog/dialog.component.ts` | La misma entrada `zPreventClose` que el alert-dialog (también oculta el botón "x" de la esquina mientras es `true`). | El diálogo del motivo de rechazo no debe cerrarse mientras la petición viaja. Lo usa `features/analista/components/rechazo-dialogo.ts`; prueba en `bandeja-page.spec.ts`. |
 | `dialog/dialog-panel.component.ts` | El texto solo para lectores del botón de cierre, "Close", pasó a "Cerrar". | Texto en inglés visible para lectores de pantalla. |
+| `button/button.component.ts` | `role="button"` y `tabindex="0"` ya no se ponen cuando el propio host es un `<button>` o un `<a>`; solo para otros hosts (p. ej. `<z-button>`). Nuevo `necesitaRolDeBoton`. `aria-disabled`/`disabled` no cambian. | El código original miraba la etiqueta del **padre** (`isNotInsideOfButtonOrLink`), así que `<a z-button href>` perdía su rol de enlace (un lector de pantalla lo anunciaba como botón) y `<button z-button>` llevaba un rol redundante. Prueba: `button/button.component.spec.ts`. |
+| `tabs/tabs.variants.ts` | Se agregó `focus-visible:z-10` a los botones de pestaña. | Las pestañas son hermanas `relative` con fondo propio: la vecina tapaba a medias el anillo y el contorno de foco de la pestaña enfocada por teclado. Prueba: `tabs/tabs.spec.ts`. |
+| `sidebar`, `alert-dialog`, `dialog`, `dropdown`, `empty` (textos) | Traducción al español de los textos en inglés. | Ver la sección "Textos de la librería en español" más abajo. |
 | `alert-dialog/alert-dialog.component.ts` | Entrada nueva `zPreventClose` (booleano): mientras es `true`, `requestClose()` no hace nada, así que Escape, el clic en el fondo y `z-alert-dialog-close` no cierran el diálogo. Cerrarlo desde el contenedor (`zVisible`) sigue funcionando. | El diálogo de pago no debe cerrarse mientras la petición viaja (se perdería de vista el resultado). Lo usa `features/creditos/components/pago-dialogo.ts`; prueba en `credito-detalle-page.spec.ts`. |
 
-## Textos en inglés de la librería
+## Textos de la librería en español
 
-Algunos textos accesibles internos de Zard vienen en inglés (por ejemplo la etiqueta "Close Sidebar" del fondo
-del menú móvil). Al ser código copiado se dejaron como están; los textos visibles y los `aria-label` que
-escribe la aplicación sí están en español.
+Los textos que Zard trae en inglés (los que oye un lector de pantalla y los de respaldo de los botones) se
+tradujeron a mano; cada uno es una edición local marcada en la tabla de arriba. Si se vuelve a copiar un
+componente con `add --overwrite`, hay que repetirlas:
+
+| Archivo | Antes → ahora |
+|---|---|
+| `sidebar/sidebar.component.ts` | "Close Sidebar" → "Cerrar el menú lateral" (fondo del menú móvil); "Sidebar" → "Menú lateral" (`aria-label` del panel móvil); "Toggle Sidebar" → "Mostrar u ocultar el menú lateral" (texto solo para lectores del botón y `aria-label`/`title` del riel) |
+| `alert-dialog/alert-dialog.service.ts` | Textos por defecto: "Confirm" → "Confirmar", "Cancel" → "Cancelar", "OK" → "Aceptar" |
+| `alert-dialog/alert-dialog-container.component.ts` | Respaldo de los botones: "Cancel" → "Cancelar", "Continue" → "Continuar" |
+| `dialog/dialog-container.component.ts` | Respaldo de los botones: "Cancel" → "Cancelar", "OK" → "Aceptar" |
+| `dialog/dialog-panel.component.ts` | "Close" → "Cerrar" (botón de la esquina) |
+| `dropdown/dropdown-trigger.directive.ts` | `aria-label` de respaldo: "Open menu" → "Abrir menú" |
+| `empty/empty.component.ts` | `alt` de la imagen: "Empty" → "Sin contenido" |
+
+Quedan en inglés solo los comentarios y los ejemplos de documentación dentro del código copiado.

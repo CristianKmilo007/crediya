@@ -38,7 +38,7 @@ import {
       @if (image) {
         <div data-slot="empty-media" data-variant="default" [class]="imageClasses()">
           <ng-container *zStringTemplateOutlet="image">
-            <img [ngSrc]="image" width="64" height="64" alt="Empty" class="mx-auto" />
+            <img [ngSrc]="image" width="64" height="64" alt="Sin contenido" class="mx-auto" />
           </ng-container>
         </div>
       } @else if (icon) {

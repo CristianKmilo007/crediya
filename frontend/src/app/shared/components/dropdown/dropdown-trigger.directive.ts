@@ -51,7 +51,7 @@ export class ZardDropdownDirective {
       const element = this.elementRef.nativeElement;
       if (!element.hasAttribute('aria-label') && !element.hasAttribute('aria-labelledby')) {
         const label = element.textContent?.trim();
-        element.setAttribute('aria-label', label?.length ? label : 'Open menu');
+        element.setAttribute('aria-label', label?.length ? label : 'Abrir menú');
       }
     });
   }

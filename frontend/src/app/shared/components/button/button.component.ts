@@ -46,8 +46,11 @@ import {
     '[attr.data-variant]': 'zType()',
     '[attr.aria-disabled]': 'isNotInsideOfButtonOrLink() && zDisabled() || null',
     '[attr.disabled]': 'isNotInsideOfButtonOrLink() && zDisabled() ? "" : null',
-    '[attr.role]': 'isNotInsideOfButtonOrLink() ? "button" : null',
-    '[attr.tabindex]': 'isNotInsideOfButtonOrLink() ? "0" : null',
+    // Local edit (CrediYa): un `<button>` o un `<a>` ya tiene su rol y su foco nativos; solo `<z-button>` (u otro host
+    // que no sea interactivo) necesita `role="button"` y `tabindex="0"`. Sin esto, `<a z-button href>` perdía su rol
+    // de enlace y `<button z-button>` llevaba un rol redundante.
+    '[attr.role]': 'necesitaRolDeBoton() ? "button" : null',
+    '[attr.tabindex]': 'necesitaRolDeBoton() ? "0" : null',
   },
   exportAs: 'zButton',
 })
@@ -122,6 +125,15 @@ export class ZardButtonComponent implements OnDestroy {
       this.class(),
     ),
   );
+
+  /**
+   * Local edit (CrediYa): `true` solo si el propio host no es un `<button>` ni un `<a>` Y no está dentro de uno.
+   * `isNotInsideOfButtonOrLink` mira la etiqueta del PADRE, no la del host.
+   */
+  protected readonly necesitaRolDeBoton = computed(() => {
+    const { tagName } = this.elementRef.nativeElement as HTMLElement;
+    return tagName !== 'BUTTON' && tagName !== 'A' && this.isNotInsideOfButtonOrLink();
+  });
 
   protected readonly isNotInsideOfButtonOrLink = computed(() => {
     // Evaluated once; assumes component parent doesn't change after mount

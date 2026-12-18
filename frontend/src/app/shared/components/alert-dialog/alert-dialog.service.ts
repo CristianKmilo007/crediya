@@ -62,8 +62,8 @@ export class ZardAlertDialogService {
   ): ZardAlertDialogRef<T> {
     return this.create({
       ...config,
-      zOkText: config.zOkText ?? 'Confirm',
-      zCancelText: config.zCancelText ?? 'Cancel',
+      zOkText: config.zOkText ?? 'Confirmar',
+      zCancelText: config.zCancelText ?? 'Cancelar',
       zOkDestructive: config.zOkDestructive ?? false,
     });
   }
@@ -71,7 +71,7 @@ export class ZardAlertDialogService {
   warning<T>(config: Omit<ZardAlertDialogOptions<T>, 'zOkText'> & { zOkText?: string }): ZardAlertDialogRef<T> {
     return this.create({
       ...config,
-      zOkText: config.zOkText ?? 'OK',
+      zOkText: config.zOkText ?? 'Aceptar',
       zCancelText: null,
     });
   }
@@ -79,7 +79,7 @@ export class ZardAlertDialogService {
   info<T>(config: Omit<ZardAlertDialogOptions<T>, 'zOkText'> & { zOkText?: string }): ZardAlertDialogRef<T> {
     return this.create({
       ...config,
-      zOkText: config.zOkText ?? 'OK',
+      zOkText: config.zOkText ?? 'Aceptar',
       zCancelText: null,
     });
   }

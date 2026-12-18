@@ -151,7 +151,7 @@ export class ZardSidebarProviderComponent implements OnInit {
         type="button"
         data-slot="sidebar-backdrop"
         tabindex="-1"
-        aria-label="Close Sidebar"
+        aria-label="Cerrar el menú lateral"
         [class]="backdropClasses()"
         [attr.data-state]="mobileState()"
         [attr.inert]="sidebarService.openMobile() ? null : ''"
@@ -163,7 +163,7 @@ export class ZardSidebarProviderComponent implements OnInit {
         data-mobile="true"
         role="dialog"
         aria-modal="true"
-        aria-label="Sidebar"
+        aria-label="Menú lateral"
         cdkTrapFocusAutoCapture
         [cdkTrapFocus]="sidebarService.openMobile()"
         [attr.data-state]="mobileState()"
@@ -255,7 +255,7 @@ export class ZardSidebarComponent {
   imports: [NgIcon],
   template: `
     <ng-icon name="lucidePanelLeft" class="rtl:rotate-180" />
-    <span class="sr-only">Toggle Sidebar</span>
+    <span class="sr-only">Mostrar u ocultar el menú lateral</span>
   `,
   changeDetection: ChangeDetectionStrategy.OnPush,
   encapsulation: ViewEncapsulation.None,
@@ -289,8 +289,8 @@ export class ZardSidebarTriggerComponent {
     'data-sidebar': 'rail',
     type: 'button',
     tabindex: '-1',
-    'aria-label': 'Toggle Sidebar',
-    title: 'Toggle Sidebar',
+    'aria-label': 'Mostrar u ocultar el menú lateral',
+    title: 'Mostrar u ocultar el menú lateral',
     '[class]': 'classes()',
     '(click)': 'sidebarService.toggleSidebar()',
   },

@@ -139,7 +139,7 @@ export class ZardDialogOptions<T, U> {
                   <ng-icon [name]="config.zCancelIcon" class="size-4!" />
                 }
               }
-              {{ config.zCancelText ?? 'Cancel' }}
+              {{ config.zCancelText ?? 'Cancelar' }}
             </button>
           }
 
@@ -159,7 +159,7 @@ export class ZardDialogOptions<T, U> {
                   <ng-icon [name]="config.zOkIcon" class="size-4!" />
                 }
               }
-              {{ config.zOkText ?? 'OK' }}
+              {{ config.zOkText ?? 'Aceptar' }}
             </button>
           }
         </z-dialog-footer>
