@@ -15,7 +15,8 @@ import { rutaMismoOrigen } from './url-api';
  *
  *  - 401 en cualquier llamada menos el login → la sesión ya no vale: se cierra y se lleva al ingreso
  *    (`/ingresar?returnUrl=...`). El 401 `CREDENCIALES_INVALIDAS` del login NO cierra nada: el
- *    formulario lo muestra.
+ *    formulario lo muestra. Solo cierra si la petición salió con el token que sigue vigente: el 401
+ *    tardío de una sesión anterior no cierra la nueva.
  *  - 500 `ERROR_INTERNO` → aviso (toast) genérico, porque ninguna pantalla puede resolverlo.
  *  - Sin conexión (estado 0, 502, 503, 504 o un 5xx sin el cuerpo estándar) → `ApiError` con el mensaje
  *    de red caída; la pantalla decide cómo mostrarlo.
@@ -26,6 +27,8 @@ import { rutaMismoOrigen } from './url-api';
 export const errorInterceptor: HttpInterceptorFn = (req, next) => {
   const sesion = inject(SessionStore);
   const sonner = inject(ZardSonnerService);
+  // El token que estaba vigente cuando salió la petición (el auth interceptor lee el mismo valor).
+  const tokenAlEnviar = sesion.token();
 
   return next(req).pipe(
     catchError((error: unknown) => {
@@ -35,7 +38,9 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
       const apiError = aApiError(error);
       const esLogin = rutaMismoOrigen(req.url) === URL_LOGIN;
 
-      if (apiError.status === 401 && !esLogin) {
+      // Un 401 tardío de una petición enviada con el token A no debe cerrar la sesión B si el usuario
+      // salió y volvió a entrar mientras tanto: solo cuenta si la petición llevaba el token vigente.
+      if (apiError.status === 401 && !esLogin && sesion.token() === tokenAlEnviar) {
         sesion.expirar();
       }
       if (apiError.status === 500 && apiError.codigo === CODIGO_ERROR_INTERNO) {

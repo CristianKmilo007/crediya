@@ -113,6 +113,28 @@ describe('errorInterceptor', () => {
     });
   });
 
+  it('un 401 tardío de una petición enviada con otro token no cierra la sesión nueva', () => {
+    sesion.iniciar(respuestaLogin()); // token A
+    const { error } = pedir('/api/creditos');
+    const peticionConA = backend.expectOne('/api/creditos');
+
+    // El usuario sale y vuelve a entrar mientras la petición sigue en vuelo: ahora rige el token B.
+    sesion.cerrar();
+    sesion.iniciar({ ...respuestaLogin(), token: respuestaLogin('CLIENTE', 3600).token });
+    const tokenB = sesion.token();
+
+    peticionConA.flush(
+      { codigo: 'NO_AUTENTICADO', mensaje: 'Debe ingresar.' },
+      { status: 401, statusText: 'Unauthorized' },
+    );
+
+    expect(error()?.codigo).toBe('NO_AUTENTICADO'); // la pantalla igual recibe el error
+    expect(sesion.isAuthenticated()).toBe(true);
+    expect(sesion.token()).toBe(tokenB);
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(sonner.error).not.toHaveBeenCalled();
+  });
+
   it('un 401 CREDENCIALES_INVALIDAS del login no cierra nada: se queda en el formulario', () => {
     sesion.iniciar(respuestaLogin());
     const { error } = pedir('/api/auth/login', 'post');
