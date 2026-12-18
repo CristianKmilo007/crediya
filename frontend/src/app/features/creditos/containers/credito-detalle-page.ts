@@ -14,12 +14,7 @@ import { RouterLink } from '@angular/router';
 import { catchError, tap, throwError } from 'rxjs';
 
 import { RELOJ } from '@/core/reloj';
-import {
-  CODIGO_SIN_CONEXION,
-  ApiError,
-  esApiError,
-  MENSAJE_ERROR_INESPERADO,
-} from '@/core/http/api-error';
+import { esApiError, esErrorDeConexion, MENSAJE_ERROR_INESPERADO } from '@/core/http/api-error';
 import { crearCargaRemota } from '@/core/http/carga-remota';
 import { ZardAlertComponent } from '@/shared/components/alert';
 import { ZardButtonComponent } from '@/shared/components/button';
@@ -433,9 +428,4 @@ export class CreditoDetallePage {
       this.cargarPrimeraPaginaDeMovimientos();
     }
   }
-}
-
-/** Un error de conexión: no hubo respuesta (estado 0) o un proxy reportó el servicio caído. */
-function esErrorDeConexion(fallo: ApiError): boolean {
-  return fallo.status === 0 || fallo.codigo === CODIGO_SIN_CONEXION;
 }

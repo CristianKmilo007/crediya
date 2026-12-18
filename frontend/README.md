@@ -9,8 +9,7 @@ Aplicación Angular 21 de CrediYa, una demostración de crédito de consumo para
   menú de usuario;
 - el área del **cliente**: "Mis solicitudes", el formulario de **nueva solicitud** (con la cuota estimada), las
   **notificaciones** y los **créditos** (lista, detalle con talonario de cuotas, movimientos y pago simulado);
-- una pantalla provisional ("Esta sección estará disponible pronto.") para la bandeja del analista, que ya
-  está protegida por rol y se reemplazará por la real.
+- la **bandeja del analista** (`/analista`): solicitudes por estado, con aprobar y rechazar (con motivo).
 
 Está escrita para leerla viniendo de React y NestJS: los comentarios del código nombran el equivalente
 cuando ayuda (signals ↔ `useState`/`useMemo`, interceptors ↔ axios o interceptors de Nest, guards ↔ rutas
@@ -77,7 +76,8 @@ frontend/
 │     │  ├─ solicitudes/      data-access/ containers/ components/ models/  (lista y formulario)
 │     │  ├─ notificaciones/   data-access/ containers/ components/ models/
 │     │  ├─ creditos/         data-access/ containers/ components/ models/  (lista, detalle, talonario, pago)
-│     │  └─ pantallas-provisionales/   páginas "pendiente" (la bandeja) y "no encontrada"
+│     │  ├─ analista/         data-access/ containers/ components/ models/  (bandeja: filtro, lista, diálogos)
+│     │  └─ pantallas-provisionales/   página "no encontrada"
 │     └─ testing/             ayudas solo para pruebas (fabricar JWT, respuestas de login, datos de ejemplo)
 ├─ proxy.conf.mjs             proxy del servidor de desarrollo
 └─ *.json                     configuración (ver la tabla más abajo)
@@ -106,7 +106,7 @@ Reglas de organización:
 | `/creditos` | CLIENTE | Mis créditos: una tarjeta por crédito con estado, saldo, avance de cuotas y próxima cuota |
 | `/creditos/:id` | CLIENTE | Detalle del crédito: resumen, talonario de cuotas, movimientos y pago |
 | `/notificaciones` | CLIENTE | Notificaciones con icono por tipo y fecha relativa |
-| `/analista` | ANALISTA | Provisional (la bandeja llega en la tarea siguiente) |
+| `/analista` | ANALISTA | Bandeja de solicitudes: filtro por estado, aprobar y rechazar con motivo |
 | cualquier otra | Todos | "No encontramos esta página" |
 
 Un rol equivocado va a su propia pantalla de inicio (un analista que escribe `/creditos` termina en
@@ -118,9 +118,10 @@ real la imponen los servicios**, que validan el token y el rol en cada petición
 - **Autenticación**: agrega `Authorization: Bearer <token>` solo a rutas `/api/` del mismo origen y nunca al
   login.
 - **Errores**: convierte la respuesta `{ codigo, mensaje, detalles }` en un `ApiError` tipado (con
-  `retryAfterSeconds` para el 429). Un 401 en cualquier llamada salvo el login cierra la sesión y lleva a
-  `/ingresar?returnUrl=...` (varias respuestas 401 a la vez producen un solo aviso y una sola navegación; el 401
-  tardío de una petición enviada con un token anterior no cierra la sesión nueva); un
+  `retryAfterSeconds` para el 429). Un 401 de una llamada a la API propia (`/api/` del mismo origen) salvo el
+  login cierra la sesión y lleva a `/ingresar?returnUrl=...` (el 401 de un tercero o de un recurso estático no
+  la toca; varias respuestas 401 a la vez producen un solo aviso y una sola navegación; el 401 tardío de una
+  petición enviada con un token anterior, o cuando la sesión ya terminó, no hace nada); un
   500 `ERROR_INTERNO` muestra un aviso; sin conexión devuelve "No fue posible conectar con el servidor. Intente
   de nuevo."
 
@@ -192,6 +193,10 @@ este crédito" con un enlace de vuelta.
   "Cargar más" envía `siguienteCursor` como `antesDe`, agrega la página a la lista y desaparece cuando el cursor
   es `null`. El contenedor acumula las páginas en su propia señal (`crearCargaRemota` reemplaza sus datos en cada
   carga); si pedir otra página falla, los movimientos ya cargados se conservan y la alerta ofrece "Reintentar".
+  En cambio, si falla la **primera** página (la carga inicial o la recarga tras un pago) se descartan la lista y
+  el cursor, para que "Cargar más" nunca agregue páginas a una lista vencida.
+- **Cuadrícula.** Los cupones compactos de una fila miden lo mismo (cada celda llena su alto) y "Vence el" va en
+  su propia línea con la fecha sin partirse.
 
 **Fechas de vencimiento.** `fechaVencimiento` es una fecha sin hora (`2027-01-18`). Nunca se pasa por
 `new Date("2027-01-18")`, que es la medianoche UTC y en Bogotá (UTC−5) se vería como el día anterior:
@@ -207,13 +212,46 @@ el pago es simulado. **Nunca se piden datos de tarjeta ni de cuenta.** Al confir
 - La llave solo se reutiliza para **reintentar ese mismo intento tras un error de conexión** (estado 0 o
   `SIN_CONEXION`): el diálogo sigue abierto con el mensaje y el botón pasa a "Reintentar pago". Si la primera
   petición sí había llegado al servidor, el reintento recibe 409 `PAGO_DUPLICADO` en lugar de cobrar dos veces
-  (el mismo patrón de Stripe).
+  (el mismo patrón de Stripe). La llave sobrevive también a cerrar y reabrir el diálogo para **la misma cuota**;
+  si la próxima cuota ya es otra, se usa una llave nueva.
 - Tras un éxito o un error de negocio la llave se descarta: el siguiente intento es otro pago.
+- Mientras la petición viaja el diálogo no se puede cerrar (ni con Escape, ni con el fondo, ni con "Cancelar").
+  Cerrarlo tras un error de conexión recarga el crédito y los movimientos ya cargados, por si el pago sí llegó.
 
 Respuestas: con éxito aparece el aviso "Pago registrado: la cuota N quedó pagada." y se recargan el crédito y,
 si ya estaban cargados, los movimientos; un 409 `PAGO_DUPLICADO` recarga y dice "Este pago ya estaba
-registrado."; un 422 `CUOTA_FUERA_DE_ORDEN` (y cualquier otro error) muestra el mensaje del backend en una
-alerta y recarga. Un crédito `PAGADO` no ofrece pagar y muestra "Crédito pagado".
+registrado."; un 409 `CUOTA_YA_PAGADA` recarga y dice "Esta cuota ya estaba pagada."; un 422
+`CUOTA_FUERA_DE_ORDEN` (y cualquier otro error: 409 `ESTADO_INVALIDO` si el crédito ya estaba pagado, 409
+`CONFLICTO_CONCURRENCIA`, 404) muestra el mensaje del backend en una alerta y recarga. Un crédito `PAGADO` no
+ofrece pagar y muestra "Crédito pagado".
+
+### Bandeja del analista (`/analista`)
+
+`GET /api/solicitudes?estado=PENDIENTE|APROBADA|RECHAZADA`. Un toggle-group de Zard (selección única) elige
+Pendientes (por defecto), Aprobadas o Rechazadas; pulsar la opción activa no la apaga. Cambiar el filtro vuelve a
+pedir la lista con `crearCargaRemota`, que cancela la petición anterior (una respuesta lenta nunca pisa una más
+nueva), y mientras llega la lista nueva se ven esqueletos, nunca las filas del otro estado.
+
+- **Datos.** Cliente (el servicio solo entrega su identificador), monto, plazo, cuota, ingresos, la cuota como
+  parte de los ingresos ("34,6 %"), cuándo se recibió (fecha relativa con la exacta en `title` y en texto para
+  lectores) y el estado como badge. Las resueltas muestran cuándo se resolvieron y, las rechazadas, el motivo.
+  Es una tabla con `caption` desde 1280 px y una tarjeta por solicitud en pantallas más angostas.
+- **Orden.** Las pendientes, de la más antigua a la más reciente (una fila de espera); las resueltas, la
+  resuelta más recientemente primero. Se ordena en el cliente, sin depender del servicio.
+- **Regla del 30 %.** Si la cuota supera el 30 % de los ingresos la fila lo dice con texto visible ("Supera el
+  30 % de los ingresos"), "Aprobar" queda deshabilitado y se explica por qué; "Rechazar" sigue disponible.
+  Exactamente 30 % se puede aprobar: se compara en centavos enteros (`superaCapacidadDePago`).
+- **Aprobar.** Un alert-dialog ("¿Aprobar la solicitud de CLI-001?", con monto, plazo y cuota). Sin cuerpo en
+  la petición. Éxito: aviso "Solicitud aprobada. El cliente verá su crédito en unos segundos." y recarga (cartera
+  crea el crédito a partir del evento de RabbitMQ). Un 422 `CAPACIDAD_DE_PAGO_INSUFICIENTE` muestra una alerta que
+  explica la regla y recarga.
+- **Rechazar.** Un dialog (no un alert-dialog, porque contiene un formulario) con un textarea "Motivo del
+  rechazo": obligatorio, se recorta, no puede quedar en blanco y admite hasta 500 caracteres, con un contador en
+  vivo. Un 400 `DATOS_INVALIDOS` muestra sus detalles.
+- **Dos acciones, mismos errores.** Mientras la petición viaja ninguno de los diálogos se puede cerrar y el
+  botón queda ocupado; un error de conexión los deja abiertos con "Reintentar" (y cerrarlos recarga la lista);
+  un 409 `ESTADO_INVALIDO` ("Esta solicitud ya fue resuelta.") o `CONFLICTO_CONCURRENCIA` ("La solicitud cambió
+  mientras la revisaba; la lista se actualizó.") avisan y recargan.
 
 ## Sesión: qué se guarda y qué riesgo tiene
 
@@ -267,7 +305,10 @@ destino del botón de solicitud). Las pantallas del cliente se prueban por su fo
 estados vacío y de error, prellenado y validación del formulario, la advertencia del 30 %, los `detalles` de un
 400, la navegación con aviso al enviar, los iconos por tipo y la fecha relativa. Los créditos suman la forma de
 cada petición (incluida la `Idempotency-Key`), el talonario con un "hoy" fijo, la acumulación de páginas de
-movimientos y el flujo de pago completo (éxito, 409, 422 y reintento de red con la misma llave). Las pruebas HTTP usan
+movimientos y el flujo de pago completo (éxito, 409, 422, reintento de red con la misma llave, diálogo que no se
+cierra mientras viaja el pago). La bandeja del analista cubre la forma de cada petición, el filtro (incluida la
+carrera entre dos cambios), el orden, el límite del 30 % (exactamente 30 % sí, 30,01 % no), aprobar (éxito, 422,
+409), rechazar (motivo vacío, 501 caracteres, éxito, 400) y los diálogos que no se cierran mientras se envían. Las pruebas HTTP usan
 `provideHttpClientTesting()`: no hay red real.
 
 ## Diseño

@@ -25,7 +25,9 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
 | Carpeta | Para qué se usa en CrediYa |
 |---|---|
 | `alert` | Errores de formulario y avisos (credenciales inválidas, límite de simulaciones) |
-| `alert-dialog` | Confirmación del pago de una cuota (`features/creditos/components/pago-dialogo.ts`) |
+| `alert-dialog` | Confirmación del pago de una cuota (`features/creditos/components/pago-dialogo.ts`) y de la aprobación de una solicitud (`features/analista/components/aprobar-dialogo.ts`) |
+| `dialog` | Formulario del motivo de rechazo (`features/analista/components/rechazo-dialogo.ts`) |
+| `textarea` | Campo "Motivo del rechazo" |
 | `avatar` | Iniciales del usuario en la barra superior |
 | `badge` | Estado de las solicitudes y de los créditos (`shared/ui/estado-solicitud-badge.ts`, `estado-credito-badge.ts`) |
 | `breadcrumb` | Migas de pan de la barra superior |
@@ -42,7 +44,7 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
 | `slider` | Deslizadores de monto y plazo |
 | `sonner` | Avisos temporales (toasts) |
 | `table` | Tabla de amortización y lista de solicitudes |
-| `toggle`, `toggle-group` | Selector Tabla / Gráfico (`toggle` lo necesita `toggle-group`) |
+| `toggle`, `toggle-group` | Selector Tabla / Gráfico del simulador y filtro de estado de la bandeja del analista (`toggle` lo necesita `toggle-group`) |
 | `tabs` | Pestañas "Cuotas" y "Movimientos" del detalle de un crédito |
 | `tooltip` | Lo usa la barra lateral cuando está contraída |
 
@@ -57,8 +59,9 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
 - **Cupón compacto de cuota** (`features/creditos/components/cupon-cuota.ts`): la versión pequeña del cupón para
   el talonario, con el mismo lenguaje de borde perforado y el sello "Pagada".
 
-Componentes agregados en la tarea T5c con `npx zard-cli@latest add tabs progress alert-dialog` (no se usó `--all`
-ni `--overwrite`).
+Componentes agregados en la tarea T5c con `npx zard-cli@latest add tabs progress alert-dialog` y en la T5d con
+`npx zard-cli@latest add dialog textarea -y` (`table` y `toggle-group` ya existían; no se usó `--all` ni
+`--overwrite`).
 
 ## Cambios locales sobre el código copiado
 
@@ -69,6 +72,8 @@ ejecutarse sobre ellos (pisaría el cambio). Cada edición está marcada con el 
 |---|---|---|
 | `tabs/tabs.component.ts` | La salida `zTabChange` pasó de `protected` a pública. | El contenedor del detalle de un crédito la enlaza (`(zTabChange)`) para pedir los movimientos la primera vez que se abre su pestaña; una salida `protected` no se puede enlazar desde otra plantilla. |
 | `sidebar/sidebar.component.ts` | El atajo Ctrl/Cmd+B del `z-sidebar-provider` solo actúa si hay un `z-sidebar` dentro y si el evento no viene de un destino editable: `input`, `textarea`, `select`, `[role="textbox"]` o cualquier elemento editable (`isContentEditable`, que incluye `contenteditable="plaintext-only"`, y sus hijos). | El proveedor está siempre montado (para que el `<router-outlet>` no se mueva). Sin el cambio, bloqueaba el Ctrl+B del navegador en las páginas públicas y mientras se escribe. Prueba: `sidebar/sidebar-atajo.spec.ts`. |
+| `dialog/dialog.component.ts` | La misma entrada `zPreventClose` que el alert-dialog (también oculta el botón "x" de la esquina mientras es `true`). | El diálogo del motivo de rechazo no debe cerrarse mientras la petición viaja. Lo usa `features/analista/components/rechazo-dialogo.ts`; prueba en `bandeja-page.spec.ts`. |
+| `dialog/dialog-panel.component.ts` | El texto solo para lectores del botón de cierre, "Close", pasó a "Cerrar". | Texto en inglés visible para lectores de pantalla. |
 | `alert-dialog/alert-dialog.component.ts` | Entrada nueva `zPreventClose` (booleano): mientras es `true`, `requestClose()` no hace nada, así que Escape, el clic en el fondo y `z-alert-dialog-close` no cierran el diálogo. Cerrarlo desde el contenedor (`zVisible`) sigue funcionando. | El diálogo de pago no debe cerrarse mientras la petición viaja (se perdería de vista el resultado). Lo usa `features/creditos/components/pago-dialogo.ts`; prueba en `credito-detalle-page.spec.ts`. |
 
 ## Textos en inglés de la librería

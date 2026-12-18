@@ -42,6 +42,15 @@ export function esApiError(valor: unknown): valor is ApiError {
   return valor instanceof ApiError;
 }
 
+/**
+ * Un error de conexión: no hubo respuesta (estado 0) o un proxy reportó el servicio caído (`SIN_CONEXION`).
+ * Para una operación que cambia datos significa "no se sabe si llegó", y quien la reintenta debe poder
+ * repetirla sin efectos dobles (llave de idempotencia) o recargar para comprobarlo.
+ */
+export function esErrorDeConexion(fallo: ApiError): boolean {
+  return fallo.status === 0 || fallo.codigo === CODIGO_SIN_CONEXION;
+}
+
 /** Mensaje de respaldo cuando la respuesta no trae el cuerpo estándar (p. ej. una página HTML de error). */
 function mensajePorEstado(status: number): string {
   switch (status) {
