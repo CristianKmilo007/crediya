@@ -124,6 +124,11 @@ import { Solicitud } from '../models/solicitud.model';
                 >Ver mis créditos</a
               >
             }
+            @default {
+              <p class="mt-3 border-t border-border pt-3 text-sm text-muted-foreground">
+                Un analista la revisará pronto.
+              </p>
+            }
           }
         </li>
       }
