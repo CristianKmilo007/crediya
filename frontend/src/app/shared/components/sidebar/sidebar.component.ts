@@ -43,11 +43,21 @@ import {
 } from '@/shared/components/sidebar/sidebar.variants';
 import { mergeClasses } from '@/shared/utils/merge-classes';
 
-const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
+// Local edit (CrediYa): every kind of editable target. `[contenteditable]:not([contenteditable="false"])`
+// covers "", "true" and "plaintext-only"; `[role="textbox"]` covers custom editors (ARIA textboxes).
+const EDITABLE_SELECTOR =
+  'input, textarea, select, [role="textbox"], [contenteditable]:not([contenteditable="false"])';
 
-/** Local edit (CrediYa): true when the event comes from a field where the user is typing. */
+/**
+ * Local edit (CrediYa): true when the event comes from a field where the user is typing. Besides the
+ * selector, the element's own `isContentEditable` is consulted, since the browser computes it through
+ * inheritance (a child of an editable host is editable too).
+ */
 function isEditableTarget(target: EventTarget | null): boolean {
-  return target instanceof Element && target.closest(EDITABLE_SELECTOR) !== null;
+  if (!(target instanceof Element)) {
+    return false;
+  }
+  return (target as HTMLElement).isContentEditable === true || target.closest(EDITABLE_SELECTOR) !== null;
 }
 
 @Component({

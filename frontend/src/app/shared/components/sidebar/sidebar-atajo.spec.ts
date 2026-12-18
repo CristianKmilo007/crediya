@@ -18,6 +18,11 @@ import { ZardSidebarService } from '@/shared/components/sidebar/sidebar.service'
       <z-sidebar-inset>
         <input id="campo" />
         <div id="editable" contenteditable="true"><span id="interior">texto</span></div>
+        <div id="solo-texto" contenteditable="plaintext-only"><span id="interior-plano">x</span></div>
+        <div id="caja" role="textbox" tabindex="0"><span id="interior-caja">x</span></div>
+        <select id="lista"><option>a</option></select>
+        <textarea id="area"></textarea>
+        <div id="no-editable" contenteditable="false"><span id="interior-no">x</span></div>
         <p id="texto">contenido</p>
       </z-sidebar-inset>
     </z-sidebar-provider>
@@ -84,5 +89,30 @@ describe('Atajo Ctrl+B de la barra lateral', () => {
 
     expect(servicio.open()).toBe(true);
     expect(evento.defaultPrevented).toBe(false);
+  });
+
+  it.each([
+    '#area', // textarea
+    '#lista', // select
+    '#solo-texto', // contenteditable="plaintext-only"
+    '#interior-plano', // hijo de un plaintext-only
+    '#caja', // role="textbox"
+    '#interior-caja', // hijo de un role="textbox"
+  ])('en %s (un destino editable) no actúa', (selector) => {
+    const { servicio, raiz } = montar(true);
+
+    const evento = pulsarCtrlB(raiz.querySelector(selector)!);
+
+    expect(servicio.open()).toBe(true);
+    expect(evento.defaultPrevented).toBe(false);
+  });
+
+  it('un contenteditable="false" no cuenta como editable: el atajo sí actúa', () => {
+    const { servicio, raiz } = montar(true);
+
+    const evento = pulsarCtrlB(raiz.querySelector('#interior-no')!);
+
+    expect(servicio.open()).toBe(false);
+    expect(evento.defaultPrevented).toBe(true);
   });
 });
