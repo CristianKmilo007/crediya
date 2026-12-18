@@ -18,7 +18,10 @@ export function construirMigas(raiz: ActivatedRouteSnapshot): Miga[] {
 
   while (actual) {
     segmentos.push(...actual.url.map((s) => s.path));
-    const texto: unknown = actual.data['miga'];
+    // Se lee la configuración propia de la ruta y no `actual.data`: con la herencia por defecto del
+    // router (`emptyOnly`) una ruta hija con `path: ''` hereda el `data` de su padre sin componente, y
+    // la miga del padre (p. ej. "Mis créditos") aparecería dos veces.
+    const texto: unknown = actual.routeConfig?.data?.['miga'];
     if (typeof texto === 'string') {
       migas.push({ etiqueta: texto, ruta: '/' + segmentos.join('/') });
     }
