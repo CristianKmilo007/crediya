@@ -1,4 +1,11 @@
+import { registerLocaleData } from '@angular/common';
+import localeEsCo from '@angular/common/locales/es-CO';
+
 import { RespuestaLogin, Rol } from '@/core/auth/sesion.model';
+
+// La aplicación registra los datos regionales de Colombia en `app.config.ts`; las pruebas de componentes
+// no cargan ese archivo, así que se registran aquí (cualquier prueba que importe este módulo los tiene).
+registerLocaleData(localeEsCo);
 
 /**
  * Utilidades compartidas por las pruebas (no se incluyen en la aplicación: solo las importan archivos `.spec.ts`).
