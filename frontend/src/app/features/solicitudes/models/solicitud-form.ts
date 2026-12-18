@@ -25,6 +25,16 @@ function entero(control: AbstractControl<string>): ValidationErrors | null {
   return numero === null || Number.isInteger(numero) ? null : { entero: true };
 }
 
+/**
+ * Falla si el valor tiene más de 2 decimales. El backend declara `@Digits(integer = 13, fraction = 2)` en
+ * `ingresosMensuales`: 13 enteros (lo cubre `INGRESOS_MAXIMOS`) y 2 decimales, y responde 400 si se pasa.
+ * Comparar `n` con `n` redondeado a centavos evita los errores de coma flotante de `n * 100 % 1`.
+ */
+function maximoDosDecimales(control: AbstractControl<string>): ValidationErrors | null {
+  const numero = aNumero(control.value);
+  return numero === null || Math.round(numero * 100) / 100 === numero ? null : { decimales: true };
+}
+
 /** Texto de un campo → número; `null` si está vacío o no es un número finito. */
 export function aNumero(texto: string): number | null {
   if (texto.trim() === '') {
@@ -65,6 +75,7 @@ export function crearFormularioSolicitud(fb: NonNullableFormBuilder): Formulario
       Validators.required,
       Validators.min(0.01),
       Validators.max(INGRESOS_MAXIMOS),
+      maximoDosDecimales,
     ]),
   });
 }
@@ -87,6 +98,7 @@ const MENSAJES: Record<CampoSolicitud, Record<string, string>> = {
     required: 'Ingrese sus ingresos mensuales.',
     min: 'Los ingresos mensuales deben ser mayores que cero.',
     max: `Los ingresos mensuales no pueden superar ${formatearDinero(INGRESOS_MAXIMOS)}.`,
+    decimales: 'Ingrese los ingresos con máximo dos decimales.',
   },
 };
 

@@ -34,6 +34,24 @@ describe('formulario de solicitud', () => {
     );
   });
 
+  it('los ingresos admiten hasta 2 decimales, como el @Digits del backend', () => {
+    const form = TestBed.runInInjectionContext(() =>
+      crearFormularioSolicitud(TestBed.inject(NonNullableFormBuilder)),
+    );
+    const ingresos = form.controls.ingresosMensuales;
+
+    for (const valido of ['3000000', '3000000.5', '3000000.50', '0.07', '1234567.89']) {
+      ingresos.setValue(valido);
+      expect(mensajeDeError('ingresosMensuales', ingresos), valido).toBeNull();
+    }
+    for (const invalido of ['3000000.505', '0.015', '1234567.891']) {
+      ingresos.setValue(invalido);
+      expect(mensajeDeError('ingresosMensuales', ingresos), invalido).toBe(
+        'Ingrese los ingresos con máximo dos decimales.',
+      );
+    }
+  });
+
   it('un campo válido no tiene mensaje de error', () => {
     const form = TestBed.runInInjectionContext(() =>
       crearFormularioSolicitud(TestBed.inject(NonNullableFormBuilder)),
