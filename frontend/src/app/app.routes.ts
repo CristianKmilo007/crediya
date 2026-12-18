@@ -17,7 +17,10 @@ import { ShellComponent } from './core/layout/containers/shell';
  *  - `title` fija el título de la pestaña; `data.miga` alimenta las migas de pan.
  *
  * Roles: CLIENTE usa solicitudes, créditos y notificaciones; ANALISTA usa la bandeja. Las pantallas
- * "pendientes" se reemplazarán en las tareas siguientes.
+ * "pendientes" (créditos y bandeja) se reemplazarán en las tareas siguientes.
+ *
+ * Una ruta padre sin componente (`solicitudes`, `creditos`) agrupa a sus hijas: aplica el guard una vez
+ * y aporta la primera miga de pan; la hija con `path: ''` es la pantalla de la lista.
  */
 const pendiente = () =>
   import('./features/pantallas-provisionales/containers/pagina-pendiente').then(
@@ -73,8 +76,11 @@ export const routes: Routes = [
         path: 'notificaciones',
         title: 'Notificaciones',
         canActivate: [rolGuard(ROL.CLIENTE)],
-        loadComponent: pendiente,
-        data: { miga: 'Notificaciones', titulo: 'Notificaciones' },
+        loadComponent: () =>
+          import('./features/notificaciones/containers/notificaciones-page').then(
+            (m) => m.NotificacionesPage,
+          ),
+        data: { miga: 'Notificaciones' },
       },
       {
         path: 'analista',

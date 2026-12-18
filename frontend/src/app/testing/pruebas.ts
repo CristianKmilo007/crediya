@@ -2,6 +2,7 @@ import { registerLocaleData } from '@angular/common';
 import localeEsCo from '@angular/common/locales/es-CO';
 
 import { RespuestaLogin, Rol } from '@/core/auth/sesion.model';
+import { Notificacion } from '@/features/notificaciones/models/notificacion.model';
 
 // La aplicación registra los datos regionales de Colombia en `app.config.ts`; las pruebas de componentes
 // no cargan ese archivo, así que se registran aquí (cualquier prueba que importe este módulo los tiene).
@@ -34,5 +35,16 @@ export function respuestaLogin(rol: Rol = 'CLIENTE', segundos = 7200): Respuesta
     nombre: rol === 'CLIENTE' ? 'Ana Gómez' : 'Marta Ríos',
     rol,
     clienteId: rol === 'CLIENTE' ? 'CLI-001' : null,
+  };
+}
+
+/** Notificación de ejemplo; `parcial` cambia los campos que la prueba necesita. */
+export function notificacionDePrueba(parcial: Partial<Notificacion> = {}): Notificacion {
+  return {
+    id: 'c1f1d5de-6a0e-4a3b-8f64-3f4f0b6d2a01',
+    tipo: 'SOLICITUD_APROBADA',
+    mensaje: 'Su solicitud de $10.000.000,00 fue aprobada.',
+    ocurridoEn: '2026-12-18T14:30:00.123456Z',
+    ...parcial,
   };
 }
