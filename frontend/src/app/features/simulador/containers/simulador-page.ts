@@ -1,36 +1,9 @@
-import {
-  ChangeDetectionStrategy,
-  Component,
-  computed,
-  DestroyRef,
-  inject,
-  signal,
-} from '@angular/core';
-import { takeUntilDestroyed, toObservable } from '@angular/core/rxjs-interop';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
-import {
-  catchError,
-  EMPTY,
-  interval,
-  map,
-  merge,
-  of,
-  Subject,
-  Subscription,
-  switchMap,
-  tap,
-  timer,
-} from 'rxjs';
 
 import { RUTA_LOGIN } from '@/core/auth/rutas-inicio';
 import { ROL } from '@/core/auth/sesion.model';
 import { SessionStore } from '@/core/auth/session.store';
-import {
-  ApiError,
-  CODIGO_LIMITE_EXCEDIDO,
-  esApiError,
-  MENSAJE_ERROR_INESPERADO,
-} from '@/core/http/api-error';
 import { ZardAlertComponent } from '@/shared/components/alert';
 import { ZardButtonComponent } from '@/shared/components/button';
 import { ZardCardImports } from '@/shared/components/card';
@@ -40,27 +13,15 @@ import { formatearDinero } from '@/shared/ui/dinero.pipe';
 import { ProyeccionAmortizacionComponent } from '../components/proyeccion-amortizacion';
 import { AccionSolicitud, ResultadoCuponComponent } from '../components/resultado-cupon';
 import { SimuladorControlesComponent } from '../components/simulador-controles';
-import { SimulacionApi } from '../data-access/simulacion.api';
-import { PARAMETROS_INICIALES, ParametrosSimulacion, Simulacion } from '../models/simulacion.model';
-
-/** Tiempo que se espera después del último movimiento de los controles antes de consultar la API. */
-export const ESPERA_ENTRE_CONSULTAS_MS = 500;
-/** Espera por defecto si un 429 llega sin `Retry-After` (la ventana del límite es de un minuto). */
-const ESPERA_POR_DEFECTO_S = 60;
-
-/** Resultado de una consulta: o la simulación, o el error ya tipado. */
-type Respuesta = { simulacion: Simulacion } | { error: ApiError };
+import { crearSimulacionEnVivo } from '../data-access/simulacion-en-vivo';
+import { PARAMETROS_INICIALES, ParametrosSimulacion } from '../models/simulacion.model';
 
 /**
  * Página del simulador (`/`, pública) — contenedor: posee el estado y habla con la API.
  *
- * Flujo (equivalente a un `useEffect` con debounce y cancelación, o a un `useQuery` con `keepPreviousData`):
- *  1. `monto` y `plazo` son signals; los controles los modifican.
- *  2. Un pipeline de RxJS observa los cambios, espera 500 ms de calma (`timer`) y consulta la API.
- *     `switchMap` cancela la espera y la petición anteriores si llega un cambio nuevo.
- *  3. Si la API responde 429 `LIMITE_EXCEDIDO`, se muestra la espera indicada por `Retry-After`, se
- *     cuentan los segundos y se pausan las consultas; al terminar la cuenta se consulta de nuevo con los
- *     valores vigentes.
+ * Flujo: `monto` y `plazo` son signals que los controles modifican; `crearSimulacionEnVivo` observa los
+ * cambios, espera 500 ms de calma, cancela la consulta anterior y maneja la espera de un 429
+ * (`LIMITE_EXCEDIDO`). La misma lógica alimenta la cuota estimada del formulario de solicitud.
  *
  * Funciona igual con y sin sesión; solo cambia el destino del botón "Solicitar este crédito".
  */
@@ -137,26 +98,20 @@ type Respuesta = { simulacion: Simulacion } | { error: ApiError };
   `,
 })
 export class SimuladorPage {
-  private readonly api = inject(SimulacionApi);
   private readonly sesion = inject(SessionStore);
   private readonly router = inject(Router);
-  private readonly destroyRef = inject(DestroyRef);
 
   protected readonly monto = signal(PARAMETROS_INICIALES.monto);
   protected readonly plazo = signal(PARAMETROS_INICIALES.plazo);
 
-  protected readonly simulacion = signal<Simulacion | null>(null);
-  protected readonly cargando = signal(false);
-  protected readonly error = signal<ApiError | null>(null);
-  /** Segundos que faltan para poder simular de nuevo después de un 429; `0` si no hay espera. */
-  protected readonly esperaRestante = signal(0);
-  protected readonly enEspera = computed(() => this.esperaRestante() > 0);
-
-  protected readonly mensajeEspera = computed(
-    () =>
-      `Podrá simular de nuevo en ${this.esperaRestante()} ${this.esperaRestante() === 1 ? 'segundo' : 'segundos'}. ` +
-      'Puede seguir ajustando el monto y el plazo: el cálculo se actualizará al terminar la espera.',
+  private readonly enVivo = crearSimulacionEnVivo(
+    computed<ParametrosSimulacion>(() => ({ monto: this.monto(), plazo: this.plazo() })),
   );
+  protected readonly simulacion = this.enVivo.simulacion;
+  protected readonly cargando = this.enVivo.cargando;
+  protected readonly error = this.enVivo.error;
+  protected readonly enEspera = this.enVivo.enEspera;
+  protected readonly mensajeEspera = this.enVivo.mensajeEspera;
 
   protected readonly anuncio = computed(() => {
     const s = this.simulacion();
@@ -168,8 +123,8 @@ export class SimuladorPage {
 
   /**
    * Destino del botón "Solicitar este crédito":
-   *  - sin sesión → ingreso, con `returnUrl` apuntando a `/solicitudes?monto=..&plazo=..`;
-   *  - cliente → `/solicitudes?monto=..&plazo=..` (el formulario de solicitud se prellena con esos valores);
+   *  - sin sesión → ingreso, con `returnUrl` apuntando a `/solicitudes/nueva?monto=..&plazo=..`;
+   *  - cliente → `/solicitudes/nueva?monto=..&plazo=..` (el formulario de solicitud se prellena con esos valores);
    *  - analista → ninguno (los analistas no solicitan créditos).
    */
   protected readonly solicitud = computed<AccionSolicitud | null>(() => {
@@ -183,84 +138,15 @@ export class SimuladorPage {
       plazo: base?.plazoMeses ?? this.plazo(),
     };
     if (rol === ROL.CLIENTE) {
-      return { ruta: '/solicitudes', queryParams };
+      return { ruta: '/solicitudes/nueva', queryParams };
     }
     const destino = this.router.serializeUrl(
-      this.router.createUrlTree(['/solicitudes'], { queryParams }),
+      this.router.createUrlTree(['/solicitudes/nueva'], { queryParams }),
     );
     return { ruta: RUTA_LOGIN, queryParams: { returnUrl: destino } };
   });
 
-  private readonly reintento$ = new Subject<void>();
-  private cuentaAtras?: Subscription;
-
-  constructor() {
-    const cambios$ = toObservable(
-      computed<ParametrosSimulacion>(() => ({ monto: this.monto(), plazo: this.plazo() })),
-    ).pipe(map((parametros) => ({ parametros, demoraMs: ESPERA_ENTRE_CONSULTAS_MS })));
-    const reintentos$ = this.reintento$.pipe(
-      map(() => ({ parametros: { monto: this.monto(), plazo: this.plazo() }, demoraMs: 0 })),
-    );
-
-    merge(cambios$, reintentos$)
-      .pipe(
-        // Un único switchMap cancela, ante un cambio nuevo, tanto la espera como la petición en vuelo.
-        switchMap(({ parametros, demoraMs }, indice) =>
-          timer(indice === 0 ? 0 : demoraMs).pipe(
-            switchMap(() => {
-              if (this.enEspera()) {
-                return EMPTY; // En pausa por 429: se consultará al terminar la cuenta atrás.
-              }
-              this.cargando.set(true);
-              this.error.set(null);
-              return this.api.simular(parametros.monto, parametros.plazo).pipe(
-                map((simulacion): Respuesta => ({ simulacion })),
-                catchError((fallo: unknown) => of<Respuesta>({ error: this.comoApiError(fallo) })),
-              );
-            }),
-          ),
-        ),
-        tap((respuesta) => this.aplicar(respuesta)),
-        takeUntilDestroyed(this.destroyRef),
-      )
-      .subscribe();
-  }
-
   protected reintentar(): void {
-    this.reintento$.next();
-  }
-
-  private aplicar(respuesta: Respuesta): void {
-    this.cargando.set(false);
-    if ('simulacion' in respuesta) {
-      this.simulacion.set(respuesta.simulacion);
-      return;
-    }
-    this.simulacion.set(null);
-    this.error.set(respuesta.error);
-    if (respuesta.error.codigo === CODIGO_LIMITE_EXCEDIDO) {
-      this.iniciarEspera(respuesta.error.retryAfterSeconds ?? ESPERA_POR_DEFECTO_S);
-    }
-  }
-
-  /** Cuenta los segundos de la espera y, al llegar a cero, vuelve a consultar con los valores vigentes. */
-  private iniciarEspera(segundos: number): void {
-    this.cuentaAtras?.unsubscribe();
-    this.esperaRestante.set(Math.max(segundos, 1));
-    this.cuentaAtras = interval(1000)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe(() => {
-        this.esperaRestante.update((s) => Math.max(s - 1, 0));
-        if (this.esperaRestante() === 0) {
-          this.cuentaAtras?.unsubscribe();
-          this.reintento$.next();
-        }
-      });
-  }
-
-  private comoApiError(fallo: unknown): ApiError {
-    return esApiError(fallo)
-      ? fallo
-      : new ApiError(0, 'ERROR_DESCONOCIDO', MENSAJE_ERROR_INESPERADO);
+    this.enVivo.reintentar();
   }
 }

@@ -192,14 +192,14 @@ describe('SimuladorPage', () => {
     it('sin sesión lleva a /ingresar con el returnUrl de la solicitud', () => {
       resolverSimulacion();
       expect(enlace()?.getAttribute('href')).toBe(
-        '/ingresar?returnUrl=%2Fsolicitudes%3Fmonto%3D10000000%26plazo%3D24',
+        '/ingresar?returnUrl=%2Fsolicitudes%2Fnueva%3Fmonto%3D10000000%26plazo%3D24',
       );
     });
 
     it('un cliente va directo a /solicitudes con monto y plazo', () => {
       TestBed.inject(SessionStore).iniciar(respuestaLogin('CLIENTE'));
       resolverSimulacion();
-      expect(enlace()?.getAttribute('href')).toBe('/solicitudes?monto=10000000&plazo=24');
+      expect(enlace()?.getAttribute('href')).toBe('/solicitudes/nueva?monto=10000000&plazo=24');
     });
 
     it('un analista no lo ve', () => {
