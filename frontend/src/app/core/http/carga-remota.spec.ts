@@ -1,6 +1,6 @@
 import { Component } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { Observable, Subject, throwError } from 'rxjs';
+import { Observable, of, Subject, throwError } from 'rxjs';
 
 import { ApiError } from './api-error';
 import { CargaRemota, crearCargaRemota } from './carga-remota';
@@ -60,6 +60,25 @@ describe('crearCargaRemota', () => {
     const carga = crear(() => throwError(() => new Error('boom')));
     carga.cargar();
     expect(carga.error()?.mensaje).toBe('Ocurrió un error inesperado. Intente de nuevo más tarde.');
+  });
+
+  it('una excepción síncrona de la fuente pasa al estado de error y un cargar() posterior sigue funcionando', () => {
+    let intento = 0;
+    const carga = crear(() => {
+      if (++intento === 1) {
+        throw new Error('falla antes de devolver el Observable');
+      }
+      return of(['b']);
+    });
+
+    carga.cargar();
+    expect(carga.error()?.mensaje).toBe('Ocurrió un error inesperado. Intente de nuevo más tarde.');
+    expect(carga.cargando()).toBe(false);
+
+    carga.cargar();
+    expect(carga.datos()).toEqual(['b']);
+    expect(carga.error()).toBeNull();
+    expect(carga.cargando()).toBe(false);
   });
 
   it('una recarga cancela la petición anterior', () => {

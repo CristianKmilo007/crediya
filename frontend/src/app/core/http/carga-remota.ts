@@ -1,6 +1,6 @@
 import { DestroyRef, inject, signal, Signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { catchError, EMPTY, Observable, Subject, switchMap, tap } from 'rxjs';
+import { catchError, defer, EMPTY, Observable, Subject, switchMap, tap } from 'rxjs';
 
 import { ApiError, esApiError, MENSAJE_ERROR_INESPERADO } from './api-error';
 
@@ -38,7 +38,10 @@ export function crearCargaRemota<T>(fuente: () => Observable<T>): CargaRemota<T>
       switchMap(() => {
         cargando.set(true);
         error.set(null);
-        return fuente().pipe(
+        // `defer` difiere la llamada a `fuente()` hasta la suscripción: si lanza una excepción síncrona,
+        // `catchError` la recibe como cualquier otro error y el flujo sigue vivo para el siguiente `cargar()`.
+        // Sin él, el `throw` mataría el `Subject` y las recargas posteriores no harían nada.
+        return defer(fuente).pipe(
           tap((valor) => {
             datos.set(valor);
             cargando.set(false);
