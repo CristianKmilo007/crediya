@@ -1,27 +1,47 @@
-import { proyectarAmortizacion } from './amortizacion';
+import { proyectarAmortizacion, tasaMensualDesdeEfectivaAnual } from './amortizacion';
 import { montoValido, plazoValido, Simulacion, totalIntereses } from './simulacion.model';
 
-/** Simulación real de la API: 10.000.000 a 24 meses, 24,50 % E.A. */
+/**
+ * Simulación tal como la devolvería el backend: 50.000.000 a 60 meses al 24,50 % E.A. (la tasa sembrada).
+ * La cuota sale de la fórmula del dominio (amortización francesa, tasa mensual con 12 decimales, redondeo
+ * a centavos): 50.000.000 × i / (1 − (1 + i)^−60) = 1.384.212,91; el total es la cuota por 60.
+ */
 const SIMULACION: Simulacion = {
-  monto: 10_000_000,
-  plazoMeses: 24,
+  monto: 50_000_000,
+  plazoMeses: 60,
   tasaEfectivaAnual: 24.5,
   tasaMensual: 1.8429,
-  cuotaMensual: 519_348.94,
-  totalAPagar: 12_464_374.56,
+  cuotaMensual: 1_384_212.91,
+  totalAPagar: 83_052_774.6,
 };
+
+/**
+ * Diferencia máxima aceptada, en pesos, entre la proyección y las cifras de la API. La proyección parte de
+ * la cuota ya redondeada a centavos, así que la última cuota (que absorbe el saldo restante) puede
+ * diferir unos centavos de la cuota fija; un peso es holgado para 60 cuotas y detecta cualquier deriva real.
+ */
+const TOLERANCIA_PESOS = 1;
+
+describe('tasaMensualDesdeEfectivaAnual', () => {
+  it('capitalizada 12 veces devuelve la tasa efectiva anual', () => {
+    const mensual = tasaMensualDesdeEfectivaAnual(24.5);
+    expect(Math.pow(1 + mensual, 12) - 1).toBeCloseTo(0.245, 12);
+    expect(mensual).toBeCloseTo(0.01842905119, 11);
+  });
+});
 
 describe('proyectarAmortizacion', () => {
   const filas = proyectarAmortizacion(SIMULACION);
 
   it('genera una fila por cuota', () => {
-    expect(filas).toHaveLength(24);
-    expect(filas.map((f) => f.numero)).toEqual(Array.from({ length: 24 }, (_, i) => i + 1));
+    expect(filas).toHaveLength(60);
+    expect(filas.map((f) => f.numero)).toEqual(Array.from({ length: 60 }, (_, i) => i + 1));
   });
 
-  it('el interés de la primera cuota es el monto por la tasa mensual', () => {
-    expect(filas[0].interes).toBeCloseTo(184_290, 2);
-    expect(filas[0].capital).toBeCloseTo(SIMULACION.cuotaMensual - 184_290, 2);
+  it('el interés de la primera cuota es el monto por la tasa mensual completa', () => {
+    // 50.000.000 × 0,01842905119… = 921.452,56; con la tasa redondeada a 4 decimales saldría 921.450,00.
+    expect(filas[0].interes).toBeCloseTo(921_452.56, 2);
+    expect(filas[0].capital).toBeCloseTo(SIMULACION.cuotaMensual - filas[0].interes, 2);
     expect(filas[0].saldo).toBeCloseTo(SIMULACION.monto - filas[0].capital, 2);
   });
 
@@ -41,39 +61,32 @@ describe('proyectarAmortizacion', () => {
     expect(filas.at(-1)?.saldo).toBe(0);
   });
 
-  // La API entrega la tasa mensual con 4 decimales: ese redondeo hace que la proyección se desvíe unos pesos.
-  it('la última cuota solo difiere de la cuota fija por el redondeo acumulado', () => {
-    expect(Math.abs((filas.at(-1)?.cuota ?? 0) - SIMULACION.cuotaMensual)).toBeLessThan(15);
+  it('la última cuota difiere de la cuota fija menos de la tolerancia', () => {
+    const diferencia = Math.abs((filas.at(-1)?.cuota ?? 0) - SIMULACION.cuotaMensual);
+    expect(diferencia).toBeLessThan(TOLERANCIA_PESOS);
   });
 
-  it('el total pagado queda cerca del total de la API (es una estimación)', () => {
+  it('el total pagado queda dentro de la tolerancia respecto del total de la API', () => {
     const total = filas.reduce((suma, f) => suma + f.cuota, 0);
-    expect(Math.abs(total - SIMULACION.totalAPagar)).toBeLessThan(15);
+    expect(Math.abs(total - SIMULACION.totalAPagar)).toBeLessThan(TOLERANCIA_PESOS);
   });
 
-  it('funciona con el plazo mínimo y el máximo', () => {
+  it('funciona con el plazo mínimo (1.000.000 a 6 meses, cuota 177.580,51)', () => {
     const corto = proyectarAmortizacion({
       monto: 1_000_000,
       plazoMeses: 6,
-      tasaMensual: 1.8429,
-      cuotaMensual: 175_000,
-    });
-    const largo = proyectarAmortizacion({
-      monto: 50_000_000,
-      plazoMeses: 60,
-      tasaMensual: 1.8429,
-      cuotaMensual: 1_480_000,
+      tasaEfectivaAnual: 24.5,
+      cuotaMensual: 177_580.51,
     });
     expect(corto).toHaveLength(6);
     expect(corto.at(-1)?.saldo).toBe(0);
-    expect(largo).toHaveLength(60);
-    expect(largo.at(-1)?.saldo).toBe(0);
+    expect(Math.abs((corto.at(-1)?.cuota ?? 0) - 177_580.51)).toBeLessThan(TOLERANCIA_PESOS);
   });
 });
 
 describe('modelo de simulación', () => {
   it('el total de intereses es total a pagar menos monto', () => {
-    expect(totalIntereses(SIMULACION)).toBe(2_464_374.56);
+    expect(totalIntereses(SIMULACION)).toBe(33_052_774.6);
   });
 
   it('valida los rangos de negocio', () => {
