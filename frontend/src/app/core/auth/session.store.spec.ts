@@ -125,4 +125,24 @@ describe('SessionStore', () => {
     store.expirar();
     expect(router.navigate).not.toHaveBeenCalled();
   });
+
+  it('expirar() actúa una sola vez aunque lo llamen varias peticiones con 401 a la vez', () => {
+    const store = crearStore();
+    store.iniciar(respuestaLogin());
+    router.url = '/solicitudes';
+
+    store.expirar();
+    store.expirar();
+
+    expect(sonner.error).toHaveBeenCalledTimes(1);
+    expect(router.navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it('expirar() sin sesión no avisa ni navega', () => {
+    const store = crearStore();
+    router.url = '/solicitudes';
+    store.expirar();
+    expect(sonner.error).not.toHaveBeenCalled();
+    expect(router.navigate).not.toHaveBeenCalled();
+  });
 });

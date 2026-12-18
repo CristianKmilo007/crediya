@@ -45,7 +45,10 @@ describe('construirMigas', () => {
   describe('con el router real y las rutas reales', () => {
     async function migasDe(url: string): Promise<string[]> {
       TestBed.configureTestingModule({
-        providers: [provideRouter(routes), { provide: ZardSonnerService, useValue: { error: vi.fn() } }],
+        providers: [
+          provideRouter(routes),
+          { provide: ZardSonnerService, useValue: { error: vi.fn() } },
+        ],
       });
       sessionStorage.clear();
       TestBed.inject(SessionStore).iniciar(respuestaLogin('CLIENTE'));

@@ -6,8 +6,7 @@ import { filter, map } from 'rxjs';
 import { LoginService } from '../../auth/login.service';
 import { ROL } from '../../auth/sesion.model';
 import { SessionStore } from '../../auth/session.store';
-import { LayoutAutenticadoComponent } from '../components/layout-autenticado';
-import { LayoutPublicoComponent } from '../components/layout-publico';
+import { LayoutComponent } from '../components/layout';
 import { construirMigas } from '../migas';
 import { DatosUsuario, ItemNavegacion } from '../models/layout.model';
 
@@ -24,33 +23,28 @@ const MENU_ANALISTA: readonly ItemNavegacion[] = [
 ];
 
 /**
- * Contenedor raíz de todas las pantallas: elige el layout según haya sesión o no y le da el menú y
+ * Contenedor raíz de todas las pantallas: le da al layout el usuario (o `null` sin sesión), el menú y
  * las migas. Las páginas (simulador, login...) se muestran dentro del `<router-outlet>`.
  *
- * Por qué un solo contenedor para ambos layouts: el simulador funciona con y sin sesión, así que la
- * misma ruta `/` debe verse con el layout público o con el autenticado según quién la mire.
+ * Por qué un solo `<router-outlet>` fijo: el simulador funciona con y sin sesión, y al iniciar o cerrar
+ * sesión solo debe cambiar lo que rodea a la página, nunca la página en sí. Con dos layouts alternados
+ * por un `@if` el outlet se recrearía y la ruta activa se activaría de nuevo en el layout equivocado.
  *
- * Es un contenedor: inyecta servicios y posee el estado; los layouts son presentacionales.
+ * Es un contenedor: inyecta servicios y posee el estado; el layout es presentacional.
  */
 @Component({
   selector: 'app-shell',
-  imports: [RouterOutlet, LayoutPublicoComponent, LayoutAutenticadoComponent],
+  imports: [RouterOutlet, LayoutComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (sesion.isAuthenticated() && datosUsuario(); as usuario) {
-      <app-layout-autenticado
-        [usuario]="usuario"
-        [navegacion]="navegacion()"
-        [migas]="migas()"
-        (cerrarSesion)="cerrarSesion()"
-      >
-        <router-outlet />
-      </app-layout-autenticado>
-    } @else {
-      <app-layout-publico>
-        <router-outlet />
-      </app-layout-publico>
-    }
+    <app-layout
+      [usuario]="datosUsuario()"
+      [navegacion]="navegacion()"
+      [migas]="migas()"
+      (cerrarSesion)="cerrarSesion()"
+    >
+      <router-outlet />
+    </app-layout>
   `,
 })
 export class ShellComponent {
@@ -63,6 +57,9 @@ export class ShellComponent {
   );
 
   protected readonly datosUsuario = computed<DatosUsuario | null>(() => {
+    if (!this.sesion.isAuthenticated()) {
+      return null;
+    }
     const rol = this.sesion.rol();
     const nombre = this.sesion.nombre();
     return rol && nombre ? { nombre, rol, iniciales: this.sesion.iniciales() } : null;

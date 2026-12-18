@@ -101,13 +101,17 @@ export class SessionStore {
    * Cierra la sesión porque el servidor o el reloj dicen que ya no es válida: avisa al usuario y,
    * si estaba en una pantalla que exige sesión, lo lleva al ingreso recordando dónde estaba.
    * Lo llaman el temporizador de vencimiento y el interceptor de errores (401).
+   *
+   * Solo actúa una vez por sesión: si varias peticiones reciben 401 a la vez, la primera cierra la
+   * sesión y las demás encuentran que ya no hay nada que expirar (un solo aviso, una sola navegación).
+   * La sesión se borra antes de navegar para que el guard de `/ingresar` (solo invitados) deje pasar.
    */
   expirar(): void {
-    const teniaSesion = this.isAuthenticated();
-    this.cerrar();
-    if (teniaSesion) {
-      this.sonner.error(MENSAJE_SESION_EXPIRADA);
+    if (!this.isAuthenticated()) {
+      return;
     }
+    this.cerrar();
+    this.sonner.error(MENSAJE_SESION_EXPIRADA);
     const urlActual = this.router.url;
     if (!esRutaPublica(urlActual)) {
       void this.router.navigate([RUTA_LOGIN], { queryParams: { returnUrl: urlActual } });
