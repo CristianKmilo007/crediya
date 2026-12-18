@@ -52,6 +52,15 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
 - **Badge de estado de solicitud** (compone el `badge` de Zard) y **fecha relativa** (un `<time>` con la fecha
   exacta al pasar el cursor): moléculas propias en `shared/ui`. La tarea T5b no agregó componentes de Zard.
 
+## Cambios locales sobre el código copiado
+
+Estos archivos se modificaron a mano después de copiarlos, así que `zard-cli add --overwrite` **no** debe
+ejecutarse sobre ellos (pisaría el cambio). Cada edición está marcada con el comentario `Local edit (CrediYa)`.
+
+| Archivo | Cambio | Por qué |
+|---|---|---|
+| `sidebar/sidebar.component.ts` | El atajo Ctrl/Cmd+B del `z-sidebar-provider` solo actúa si hay un `z-sidebar` dentro y si el evento no viene de un `input`, `textarea`, `select` o elemento `contenteditable`. | El proveedor está siempre montado (para que el `<router-outlet>` no se mueva). Sin el cambio, bloqueaba el Ctrl+B del navegador en las páginas públicas y mientras se escribe. Prueba: `sidebar/sidebar-atajo.spec.ts`. |
+
 ## Textos en inglés de la librería
 
 Algunos textos accesibles internos de Zard vienen en inglés (por ejemplo la etiqueta "Close Sidebar" del fondo

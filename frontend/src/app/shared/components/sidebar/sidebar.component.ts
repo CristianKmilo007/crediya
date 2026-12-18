@@ -6,6 +6,7 @@ import {
   Component,
   computed,
   effect,
+  ElementRef,
   inject,
   input,
   type OnInit,
@@ -41,6 +42,13 @@ import {
   type ZardSidebarVariantVariants,
 } from '@/shared/components/sidebar/sidebar.variants';
 import { mergeClasses } from '@/shared/utils/merge-classes';
+
+const EDITABLE_SELECTOR = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
+
+/** Local edit (CrediYa): true when the event comes from a field where the user is typing. */
+function isEditableTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(EDITABLE_SELECTOR) !== null;
+}
 
 @Component({
   selector: 'z-sidebar-provider',
@@ -102,7 +110,14 @@ export class ZardSidebarProviderComponent implements OnInit {
     this.sidebarService.applyDefaultOpen(this.zDefaultOpen());
   }
 
+  // Local edit (CrediYa): the provider stays mounted on public pages, so the shortcut only acts when a
+  // `z-sidebar` exists inside it and never when the user is typing (the browser keeps its own Ctrl+B).
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
+
   protected onKeyboardShortcut(event: Event): void {
+    if (!this.host.nativeElement.querySelector('z-sidebar') || isEditableTarget(event.target)) {
+      return;
+    }
     event.preventDefault();
     this.sidebarService.toggleSidebar();
   }
