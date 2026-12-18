@@ -26,12 +26,12 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
 |---|---|
 | `alert` | Errores de formulario y avisos (credenciales inválidas, límite de simulaciones) |
 | `avatar` | Iniciales del usuario en la barra superior |
-| `badge` | Estados de solicitudes y créditos (se usará en las pantallas siguientes) |
+| `badge` | Estado de las solicitudes (`shared/ui/estado-solicitud-badge.ts`); se reutilizará en créditos |
 | `breadcrumb` | Migas de pan de la barra superior |
 | `button` | Todos los botones y enlaces con aspecto de botón |
 | `card` | Tarjetas de formularios y paneles |
 | `dropdown` | Menú de usuario ("Cerrar sesión") |
-| `empty` | Estados vacíos y pantallas provisionales |
+| `empty` | Estados vacíos (sin solicitudes, sin notificaciones) y pantallas provisionales |
 | `field` | Etiqueta, campo y mensaje de error de los formularios |
 | `input`, `input-group` | Campos de texto y el campo de monto con prefijo `$` |
 | `separator` | Divisor vertical de la barra superior |
@@ -39,7 +39,7 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
 | `skeleton` | Marcadores de posición mientras carga el resultado |
 | `slider` | Deslizadores de monto y plazo |
 | `sonner` | Avisos temporales (toasts) |
-| `table` | Tabla de amortización |
+| `table` | Tabla de amortización y lista de solicitudes |
 | `toggle`, `toggle-group` | Selector Tabla / Gráfico (`toggle` lo necesita `toggle-group`) |
 | `tooltip` | Lo usa la barra lateral cuando está contraída |
 
@@ -49,6 +49,8 @@ npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencia
   apoya en Apache ECharts (cientos de kilobytes) y no se usó: el gráfico es un SVG propio de pocas líneas.
 - **Pipe de dinero**, **encabezado de página** y **marca**: piezas pequeñas propias, compuestas con clases de
   Tailwind y los tokens del tema.
+- **Badge de estado de solicitud** (compone el `badge` de Zard) y **fecha relativa** (un `<time>` con la fecha
+  exacta al pasar el cursor): moléculas propias en `shared/ui`. La tarea T5b no agregó componentes de Zard.
 
 ## Textos en inglés de la librería
 

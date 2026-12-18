@@ -5,9 +5,12 @@ Aplicación Angular 21 de CrediYa, una demostración de crédito de consumo para
 - el **simulador** público (`/`): monto y plazo con deslizadores, cuota en un cupón con borde perforado,
   proyección indicativa de las cuotas (tabla y gráfico);
 - el **ingreso** (`/ingresar`) con sesión por rol (cliente o analista);
-- el **shell** de la aplicación: layout público, layout con barra lateral y migas de pan, menú de usuario;
-- pantallas provisionales ("Esta sección estará disponible pronto.") para solicitudes, créditos,
-  notificaciones y la bandeja del analista, que ya están protegidas por rol y se reemplazarán por las reales.
+- el **shell** de la aplicación: un layout único (público o con barra lateral según haya sesión), migas de pan,
+  menú de usuario;
+- el área del **cliente**: "Mis solicitudes", el formulario de **nueva solicitud** (con la cuota estimada) y las
+  **notificaciones**;
+- pantallas provisionales ("Esta sección estará disponible pronto.") para los créditos y la bandeja del
+  analista, que ya están protegidas por rol y se reemplazarán por las reales.
 
 Está escrita para leerla viniendo de React y NestJS: los comentarios del código nombran el equivalente
 cuando ayuda (signals ↔ `useState`/`useMemo`, interceptors ↔ axios o interceptors de Nest, guards ↔ rutas
@@ -61,17 +64,19 @@ frontend/
 │     ├─ app.routes.ts        tabla de rutas, guards y migas
 │     ├─ core/                servicios únicos de toda la app
 │     │  ├─ auth/             SessionStore (signals), LoginService, guards, lectura del JWT
-│     │  ├─ http/             interceptors de autenticación y de errores, ApiError
-│     │  └─ layout/           ShellComponent, layout público y layout con barra lateral
+│     │  ├─ http/             interceptors de autenticación y de errores, ApiError, carga remota
+│     │  └─ layout/           ShellComponent y el layout único (con o sin barra lateral)
 │     ├─ shared/
 │     │  ├─ components/       copias de Zard UI (no se editan; ver su README)
 │     │  ├─ core/ y utils/    ayudas que Zard copia junto con sus componentes
-│     │  └─ ui/               componentes propios hechos con piezas de Zard: cupón, encabezado, gráfico, dinero
+│     │  └─ ui/               piezas propias hechas con Zard: cupón, encabezado, gráfico, dinero, fechas, badge de estado
 │     ├─ features/            una carpeta por pantalla o flujo de negocio
 │     │  ├─ login/            containers/ components/ models/
 │     │  ├─ simulador/        data-access/ containers/ components/ models/
+│     │  ├─ solicitudes/      data-access/ containers/ components/ models/  (lista y formulario)
+│     │  ├─ notificaciones/   data-access/ containers/ components/ models/
 │     │  └─ pantallas-provisionales/   páginas "pendiente" y "no encontrada"
-│     └─ testing/             ayudas solo para pruebas (fabricar JWT, respuestas de login)
+│     └─ testing/             ayudas solo para pruebas (fabricar JWT, respuestas de login, datos de ejemplo)
 ├─ proxy.conf.mjs             proxy del servidor de desarrollo
 └─ *.json                     configuración (ver la tabla más abajo)
 ```
@@ -94,9 +99,10 @@ Reglas de organización:
 |---|---|---|
 | `/` | Todos | Simulador (con o sin sesión) |
 | `/ingresar` | Solo sin sesión (`soloInvitadoGuard`) | Ingreso; honra `?returnUrl=` |
-| `/solicitudes` | CLIENTE | Provisional (acepta `?monto=&plazo=` del simulador) |
+| `/solicitudes` | CLIENTE | Mis solicitudes: lista con estado, motivo de rechazo y enlace a créditos |
+| `/solicitudes/nueva` | CLIENTE | Formulario de solicitud con cuota estimada; acepta `?monto=&plazo=` del simulador |
 | `/creditos`, `/creditos/:id` | CLIENTE | Provisional |
-| `/notificaciones` | CLIENTE | Provisional |
+| `/notificaciones` | CLIENTE | Notificaciones con icono por tipo y fecha relativa |
 | `/analista` | ANALISTA | Provisional |
 | cualquier otra | Todos | "No encontramos esta página" |
 
@@ -110,8 +116,9 @@ real la imponen los servicios**, que validan el token y el rol en cada petición
   login.
 - **Errores**: convierte la respuesta `{ codigo, mensaje, detalles }` en un `ApiError` tipado (con
   `retryAfterSeconds` para el 429). Un 401 en cualquier llamada salvo el login cierra la sesión y lleva a
-  `/ingresar?returnUrl=...`; un 500 `ERROR_INTERNO` muestra un aviso; sin conexión devuelve "No fue posible
-  conectar con el servidor. Intente de nuevo."
+  `/ingresar?returnUrl=...` (varias respuestas 401 a la vez producen un solo aviso y una sola navegación); un
+  500 `ERROR_INTERNO` muestra un aviso; sin conexión devuelve "No fue posible conectar con el servidor. Intente
+  de nuevo."
 
 ### Simulador
 
@@ -120,6 +127,41 @@ recibe un 429 `LIMITE_EXCEDIDO` muestra la espera indicada por `Retry-After`, la
 a consultar al terminar. La API no devuelve el calendario de cuotas: la tabla y el gráfico son una
 **proyección indicativa** calculada en el navegador (`models/amortizacion.ts`) y rotulada como estimación;
 cartera calcula las cuotas definitivas al desembolsar.
+
+### Layout y cierre de sesión
+
+Hay un solo `<router-outlet>` y un solo layout (`core/layout/components/layout.ts`): con sesión dibuja la barra
+lateral y la barra superior; sin sesión, el encabezado público. Lo que cambia es lo que rodea a la página, nunca
+la página. Antes había dos layouts alternados con un `@if`: al cerrar sesión (o al recibir un 401) el outlet se
+recreaba y la página protegida se activaba otra vez dentro del layout público, pidiendo datos sin token.
+El enlace "Ir al contenido" mueve el foco al `<main>` (un `href="#contenido"` se resolvería contra `<base href="/">`
+y navegaría a `/`).
+
+### Mis solicitudes (`/solicitudes`)
+
+Lista de `GET /api/solicitudes/mias` con el estado como badge (`PENDIENTE` "En revisión", `APROBADA` "Aprobada",
+`RECHAZADA` "Rechazada"), monto, plazo, cuota, fecha y, en las rechazadas, el motivo; las aprobadas enlazan a
+"Mis créditos". Es una tabla desde 768 px y una tarjeta por solicitud en pantallas angostas. Muestra
+esqueletos al cargar, un estado vacío con enlace al simulador y una alerta con "Reintentar" ante un error.
+
+### Nueva solicitud (`/solicitudes/nueva`)
+
+Formulario reactivo tipado (monto 1.000.000–50.000.000, plazo 6–60 meses, ingresos mayores que cero). Se prellena
+con `?monto=&plazo=` si son enteros dentro de rango (los inválidos se ignoran). Debajo de los campos muestra la
+**cuota estimada** de `GET /api/simulaciones` (la misma lógica del simulador: espera de 500 ms, cancelación y
+pausa por 429, en `simulador/data-access/simulacion-en-vivo.ts`) y qué porcentaje de los ingresos declarados
+representa; por encima del 30 % advierte que la solicitud podría ser rechazada, sin impedir el envío (la regla
+la aplica el analista al aprobar). Los `detalles` de un 400 aparecen junto a su campo; los demás errores, en una
+alerta. Al enviar bien vuelve a "Mis solicitudes" con un aviso.
+
+Nota técnica: el `input` de Zard UI entrega siempre `string`, así que los controles del formulario guardan texto
+y los números salen de `aNumero()` (`models/solicitud-form.ts`).
+
+### Notificaciones (`/notificaciones`)
+
+Lista de `GET /api/notificaciones` (las 100 más recientes del cliente) con un icono por tipo, el mensaje como
+texto plano y la fecha relativa ("hace 5 minutos"); al pasar el cursor, y para lectores de pantalla, la fecha
+exacta en hora de Colombia. No hay sondeo: se carga al abrir y con el botón "Actualizar".
 
 ## Sesión: qué se guarda y qué riesgo tiene
 
@@ -166,10 +208,13 @@ JSON no admite comentarios y varias herramientas reescriben estos archivos, así
 ## Pruebas
 
 `npm test` ejecuta Vitest a través de `ng test` (sin zone.js ni navegador real: usa jsdom). Cubren el store de
-sesión (decodificación, persistencia, vencimiento), los interceptors, los guards, el pipe de dinero, la
-proyección de amortización, el contenedor de login (redirección por rol y alerta de credenciales inválidas)
-y el simulador (parámetros de la consulta, resultado, espera por 429, destino del botón de solicitud). Las
-pruebas HTTP usan `provideHttpClientTesting()`: no hay red real.
+sesión (decodificación, persistencia, vencimiento), los interceptors, los guards, las migas y el shell con el
+router real (cierre de sesión, 401 simultáneos, layout que no recrea la página), los formatos de dinero y fecha,
+la proyección de amortización, el contenedor de login y el simulador (parámetros de la consulta, espera por 429,
+destino del botón de solicitud). Las pantallas del cliente se prueban por su forma de petición, filas y badges,
+estados vacío y de error, prellenado y validación del formulario, la advertencia del 30 %, los `detalles` de un
+400, la navegación con aviso al enviar, los iconos por tipo y la fecha relativa. Las pruebas HTTP usan
+`provideHttpClientTesting()`: no hay red real.
 
 ## Diseño
 
