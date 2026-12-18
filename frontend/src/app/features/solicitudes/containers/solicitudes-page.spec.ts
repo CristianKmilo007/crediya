@@ -42,6 +42,13 @@ describe('SolicitudesPage', () => {
     peticion().flush([]);
   });
 
+  it('el estado de carga es una región status con texto para lectores de pantalla', () => {
+    const carga = raiz().querySelector('[role=status]');
+    expect(carga?.textContent).toContain('Cargando sus solicitudes');
+    expect(carga?.querySelector('.sr-only')).not.toBeNull();
+    peticion().flush([]);
+  });
+
   it('dibuja una fila por solicitud con monto, plazo, cuota, fecha y badge de estado', () => {
     peticion().flush([
       solicitudDePrueba({ id: 'a', estado: 'PENDIENTE' }),
@@ -97,6 +104,14 @@ describe('SolicitudesPage', () => {
     expect(tarjetas[0].textContent).toContain('$10.000.000,00');
     expect(tarjetas[0].textContent).toContain('Rechazada');
     expect(tarjetas[0].textContent).toContain('Motivo: Ingresos insuficientes.');
+  });
+
+  it('las tarjetas de solicitudes en revisión también dicen que un analista las revisará', () => {
+    peticion().flush([solicitudDePrueba({ estado: 'PENDIENTE' })]);
+    fixture.detectChanges();
+
+    const tarjeta = raiz().querySelector('ul > li');
+    expect(tarjeta?.textContent).toContain('Un analista la revisará pronto.');
   });
 
   it('sin solicitudes muestra el estado vacío con un enlace al simulador', () => {

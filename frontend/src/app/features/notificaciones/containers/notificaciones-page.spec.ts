@@ -44,6 +44,13 @@ describe('NotificacionesPage', () => {
     peticion().flush([]);
   });
 
+  it('el estado de carga es una región status con texto para lectores de pantalla', () => {
+    const carga = (fixture.nativeElement as HTMLElement).querySelector('[role=status]');
+    expect(carga?.textContent).toContain('Cargando sus notificaciones');
+    expect(carga?.querySelector('.sr-only')).not.toBeNull();
+    peticion().flush([]);
+  });
+
   it('dibuja un icono por tipo, el título del tipo y el mensaje', () => {
     peticion().flush([
       notificacionDePrueba({ id: '1', tipo: 'SOLICITUD_APROBADA' }),

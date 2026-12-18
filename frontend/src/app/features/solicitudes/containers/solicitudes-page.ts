@@ -64,7 +64,8 @@ import { SolicitudesApi } from '../data-access/solicitudes.api';
         <app-solicitudes-lista [solicitudes]="lista" />
       }
     } @else if (cargando()) {
-      <div class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando sus solicitudes">
+      <div class="flex flex-col gap-3" role="status" aria-busy="true">
+        <span class="sr-only">Cargando sus solicitudes…</span>
         @for (fila of esqueletos; track fila) {
           <z-skeleton class="h-16 w-full" />
         }

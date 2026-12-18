@@ -72,7 +72,8 @@ import { NotificacionesApi } from '../data-access/notificaciones.api';
         <app-notificaciones-lista [notificaciones]="lista" />
       }
     } @else if (cargando()) {
-      <div class="flex flex-col gap-3" aria-busy="true" aria-label="Cargando sus notificaciones">
+      <div class="flex flex-col gap-3" role="status" aria-busy="true">
+        <span class="sr-only">Cargando sus notificaciones…</span>
         @for (fila of esqueletos; track fila) {
           <z-skeleton class="h-20 w-full" />
         }
