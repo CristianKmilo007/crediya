@@ -1,0 +1,57 @@
+# Componentes de Zard UI (`shared/components`)
+
+Esta carpeta contiene **copias** de componentes de [Zard UI](https://zardui.com), una librería al estilo de
+shadcn/ui para Angular. No se instalan como dependencia: el CLI copia el código fuente al proyecto y desde
+ese momento es parte de la aplicación (se puede leer y modificar). Por eso estos archivos **no llevan los
+comentarios del resto del código**: son código de librería, tal como lo genera el CLI.
+
+Equivalente en React: es la carpeta `components/ui` de shadcn/ui.
+
+## Cómo se agregan o se actualizan
+
+```bash
+npx zard-cli@latest add <nombre>        # copia un componente (y sus dependencias internas)
+```
+
+- Se agregan solo los componentes que las pantallas usan (nunca `--all`).
+- No usar `--overwrite` sobre componentes ya copiados si se les hicieron cambios locales: pisaría esos cambios.
+- Las ayudas comunes que el CLI copia están en `shared/core/` (directivas, plugins de eventos, `provideZard()`)
+  y `shared/utils/` (por ejemplo `mergeClasses`, que une clases de Tailwind sin conflictos).
+- El tema (colores, radio, fuentes) no vive aquí: está en `src/styles.css` como variables CSS (`--primary`,
+  `--background`...). Cambiar la paleta no exige tocar estos componentes.
+
+## Qué hay
+
+| Carpeta | Para qué se usa en CrediYa |
+|---|---|
+| `alert` | Errores de formulario y avisos (credenciales inválidas, límite de simulaciones) |
+| `avatar` | Iniciales del usuario en la barra superior |
+| `badge` | Estados de solicitudes y créditos (se usará en las pantallas siguientes) |
+| `breadcrumb` | Migas de pan de la barra superior |
+| `button` | Todos los botones y enlaces con aspecto de botón |
+| `card` | Tarjetas de formularios y paneles |
+| `dropdown` | Menú de usuario ("Cerrar sesión") |
+| `empty` | Estados vacíos y pantallas provisionales |
+| `field` | Etiqueta, campo y mensaje de error de los formularios |
+| `input`, `input-group` | Campos de texto y el campo de monto con prefijo `$` |
+| `separator` | Divisor vertical de la barra superior |
+| `sidebar` | Barra lateral de la zona autenticada |
+| `skeleton` | Marcadores de posición mientras carga el resultado |
+| `slider` | Deslizadores de monto y plazo |
+| `sonner` | Avisos temporales (toasts) |
+| `table` | Tabla de amortización |
+| `toggle`, `toggle-group` | Selector Tabla / Gráfico (`toggle` lo necesita `toggle-group`) |
+| `tooltip` | Lo usa la barra lateral cuando está contraída |
+
+## Lo que Zard no trae y se escribió aparte (`shared/ui`)
+
+- **Cupón con borde perforado** y **gráfico de saldo**: no existen en Zard. El componente `chart` de Zard se
+  apoya en Apache ECharts (cientos de kilobytes) y no se usó: el gráfico es un SVG propio de pocas líneas.
+- **Pipe de dinero**, **encabezado de página** y **marca**: piezas pequeñas propias, compuestas con clases de
+  Tailwind y los tokens del tema.
+
+## Textos en inglés de la librería
+
+Algunos textos accesibles internos de Zard vienen en inglés (por ejemplo la etiqueta "Close Sidebar" del fondo
+del menú móvil). Al ser código copiado se dejaron como están; los textos visibles y los `aria-label` que
+escribe la aplicación sí están en español.

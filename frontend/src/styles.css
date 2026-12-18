@@ -1,1 +1,190 @@
-/* You can add global styles to this file, and also import other style files */
+/*
+ * Hoja de estilos global de CrediYa.
+ *
+ * Qué hace: carga Tailwind 4, las utilidades de Zard UI, las fuentes autoalojadas y los tokens de
+ * tema (variables CSS) con la paleta de la marca. Zard lee esos tokens (--primary, --background, ...)
+ * en todos sus componentes, así que cambiar la paleta aquí cambia toda la aplicación.
+ *
+ * Equivalente en React: es el `globals.css` de un proyecto con shadcn/ui; los tokens cumplen el mismo
+ * papel que un `ThemeProvider`, pero sin JavaScript.
+ *
+ * Paleta (contrastes medidos contra WCAG AA, mínimo 4,5:1 para texto y 3:1 para componentes):
+ *   tinta   #10231C  texto principal sobre papel          (16,5:1)
+ *   cafetal #1E5B43  color primario; texto blanco encima  ( 8,0:1)
+ *   hoja    #DDEBE3  superficies seleccionadas o resaltadas
+ *   papel   #F7F8F6  fondo de la aplicación
+ *   oro     #B7862B  acento solo decorativo (3,2:1 sobre papel): nunca se usa para texto
+ *   cereza  #B4233C  errores y rechazos                   ( 6,1:1 sobre papel)
+ */
+@layer ng-icon, theme, base, components, utilities;
+@import 'tailwindcss';
+@import './app/shared/core/css/zard';
+/* Archivo con el eje de ancho (wdth), para titulares y montos grandes ligeramente expandidos. */
+@import '@fontsource-variable/archivo/wdth.css';
+@import '@fontsource-variable/atkinson-hyperlegible-next/index.css';
+@plugin "tailwindcss-animate";
+
+/* Zard escribe clases `dark:`; se mantiene la variante, aunque el modo oscuro está fuera de alcance. */
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.625rem;
+
+  /* Colores de marca con nombre propio, para usarlos directamente (p. ej. el cupón). */
+  --tinta: #10231c;
+  --cafetal: #1e5b43;
+  --hoja: #ddebe3;
+  --papel: #f7f8f6;
+  --oro: #b7862b;
+  --cereza: #b4233c;
+
+  /* Tokens que leen los componentes de Zard. */
+  --background: var(--papel);
+  --foreground: var(--tinta);
+  --card: #ffffff;
+  --card-foreground: var(--tinta);
+  --popover: #ffffff;
+  --popover-foreground: var(--tinta);
+  --primary: var(--cafetal);
+  --primary-foreground: #ffffff;
+  --secondary: var(--hoja);
+  --secondary-foreground: var(--tinta);
+  /* Gris verdoso: 6,5:1 sobre papel y 5,6:1 sobre hoja. */
+  --muted: #eaf0ec;
+  --muted-foreground: #4b5e55;
+  --accent: var(--hoja);
+  --accent-foreground: var(--tinta);
+  --destructive: var(--cereza);
+  --destructive-foreground: #ffffff;
+  --border: #d2ddd6;
+  /* Borde de campos: 3,3:1 sobre blanco, el mínimo de WCAG 1.4.11 para componentes de interfaz. */
+  --input: #7f9087;
+  --ring: var(--cafetal);
+  --chart-1: var(--cafetal);
+  --chart-2: var(--oro);
+  --chart-3: #5f8f78;
+  --chart-4: #8a6a1f;
+  --chart-5: var(--tinta);
+  --sidebar: #ffffff;
+  --sidebar-foreground: var(--tinta);
+  --sidebar-primary: var(--cafetal);
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: var(--hoja);
+  --sidebar-accent-foreground: var(--tinta);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--cafetal);
+}
+
+/* Puente entre las variables CSS y las utilidades de Tailwind (`bg-primary`, `text-muted-foreground`). */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Colores de marca como utilidades: `bg-hoja`, `text-cafetal`, `text-oro`... */
+  --color-tinta: var(--tinta);
+  --color-cafetal: var(--cafetal);
+  --color-hoja: var(--hoja);
+  --color-papel: var(--papel);
+  --color-oro: var(--oro);
+  --color-cereza: var(--cereza);
+
+  /* Tipografía: Atkinson Hyperlegible Next para texto corrido, Archivo para titulares y montos. */
+  --font-sans: 'Atkinson Hyperlegible Next Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-display: 'Archivo Variable', ui-sans-serif, system-ui, sans-serif;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+  }
+
+  /* Titulares en Archivo, algo expandido (eje wdth) para dar carácter sin perder legibilidad. */
+  h1,
+  h2,
+  h3 {
+    font-family: var(--font-display);
+    font-stretch: 108%;
+    letter-spacing: -0.01em;
+  }
+
+  input[type='number']::-webkit-inner-spin-button,
+  input[type='number']::-webkit-outer-spin-button {
+    -webkit-appearance: none;
+    margin: 0;
+  }
+
+  input[type='number'] {
+    -moz-appearance: textfield;
+    appearance: textfield;
+  }
+}
+
+/* Cifras tabulares: los montos alinean sus columnas y no "bailan" al recalcularse. */
+.cifras {
+  font-family: var(--font-display);
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+/*
+ * Foco visible por teclado en todo elemento interactivo. Va fuera de las capas de Tailwind a propósito:
+ * una regla sin capa gana siempre sobre `outline-none` y los anillos translúcidos de Zard, así que
+ * ningún componente puede dejar al usuario de teclado sin indicador de foco.
+ */
+:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Quien pide menos movimiento en su sistema no ve transiciones ni animaciones. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
