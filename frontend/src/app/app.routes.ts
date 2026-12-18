@@ -16,8 +16,8 @@ import { ShellComponent } from './core/layout/containers/shell';
  *  - `data` son datos estáticos de la ruta; con `withComponentInputBinding()` llegan como `input()`;
  *  - `title` fija el título de la pestaña; `data.miga` alimenta las migas de pan.
  *
- * Roles: CLIENTE usa solicitudes, créditos y notificaciones; ANALISTA usa la bandeja. Las pantallas
- * "pendientes" (créditos y bandeja) se reemplazarán en las tareas siguientes.
+ * Roles: CLIENTE usa solicitudes, créditos y notificaciones; ANALISTA usa la bandeja. La pantalla
+ * "pendiente" (la bandeja) se reemplazará en la tarea siguiente.
  *
  * Una ruta padre sin componente (`solicitudes`, `creditos`) agrupa a sus hijas: aplica el guard una vez
  * y aporta la primera miga de pan; la hija con `path: ''` es la pantalla de la lista.
@@ -78,14 +78,17 @@ export const routes: Routes = [
           {
             path: '',
             title: 'Mis créditos',
-            loadComponent: pendiente,
-            data: { titulo: 'Mis créditos' },
+            loadComponent: () =>
+              import('./features/creditos/containers/creditos-page').then((m) => m.CreditosPage),
           },
           {
             path: ':id',
             title: 'Detalle del crédito',
-            loadComponent: pendiente,
-            data: { miga: 'Detalle del crédito', titulo: 'Detalle del crédito' },
+            loadComponent: () =>
+              import('./features/creditos/containers/credito-detalle-page').then(
+                (m) => m.CreditoDetallePage,
+              ),
+            data: { miga: 'Detalle del crédito' },
           },
         ],
       },

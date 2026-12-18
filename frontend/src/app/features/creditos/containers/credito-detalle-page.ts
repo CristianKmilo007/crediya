@@ -1,0 +1,386 @@
+import {
+  ChangeDetectionStrategy,
+  Component,
+  computed,
+  DestroyRef,
+  effect,
+  inject,
+  input,
+  signal,
+  untracked,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
+import { tap } from 'rxjs';
+
+import { RELOJ } from '@/core/reloj';
+import {
+  CODIGO_SIN_CONEXION,
+  ApiError,
+  esApiError,
+  MENSAJE_ERROR_INESPERADO,
+} from '@/core/http/api-error';
+import { crearCargaRemota } from '@/core/http/carga-remota';
+import { ZardAlertComponent } from '@/shared/components/alert';
+import { ZardButtonComponent } from '@/shared/components/button';
+import { ZardEmptyComponent } from '@/shared/components/empty';
+import { ZardSkeletonComponent } from '@/shared/components/skeleton';
+import { ZardSonnerService } from '@/shared/components/sonner';
+import { ZardTabsImports } from '@/shared/components/tabs';
+import { EncabezadoPaginaComponent } from '@/shared/ui/encabezado-pagina';
+import { hoyEnBogota } from '@/shared/ui/fecha';
+
+import { CreditoResumenComponent } from '../components/credito-resumen';
+import { MovimientosListaComponent } from '../components/movimientos-lista';
+import { PagoDialogoComponent } from '../components/pago-dialogo';
+import { TalonarioComponent } from '../components/talonario';
+import { CreditosApi } from '../data-access/creditos.api';
+import {
+  CODIGO_CREDITO_NO_ENCONTRADO,
+  CODIGO_PAGO_DUPLICADO,
+  Cuota,
+  ESTADO_CREDITO,
+  Movimiento,
+} from '../models/credito.model';
+
+/** Posición de la pestaña "Movimientos" dentro del grupo de pestañas (la otra, "Cuotas", es la 0). */
+const PESTANA_MOVIMIENTOS = 1;
+
+/** Avisos al cliente; son constantes para que las pruebas y la pantalla digan lo mismo. */
+export const MENSAJE_PAGO_DUPLICADO = 'Este pago ya estaba registrado.';
+export const mensajePagoRegistrado = (numero: number) =>
+  `Pago registrado: la cuota ${numero} quedó pagada.`;
+
+/**
+ * Página "Detalle del crédito" (`/creditos/:id`, rol CLIENTE) — contenedor. Es la pantalla con más estado de
+ * la aplicación, así que conviene leerla por partes:
+ *
+ *  1. **Carga del crédito** (`GET /api/creditos/{id}`) con `crearCargaRemota`. El `id` llega de la ruta por
+ *     `input()` y, si cambia, todo se reinicia. Un 404 `CREDITO_NO_ENCONTRADO` (no existe o es de otro
+ *     cliente: cartera no distingue) muestra una pantalla de "no encontrado".
+ *  2. **Talonario** (pestaña "Cuotas"): lo dibuja `app-talonario` con "hoy" tomado del reloj inyectable.
+ *  3. **Movimientos** (pestaña "Movimientos"): se piden la primera vez que se abre la pestaña. Como
+ *     `crearCargaRemota` reemplaza sus datos en cada carga, este contenedor acumula las páginas en su propia
+ *     señal; "Cargar más" envía `siguienteCursor` como `antesDe`, y si falla se conservan los movimientos ya
+ *     cargados.
+ *  4. **Pago**: un diálogo de confirmación y una petición con `Idempotency-Key`.
+ *     - Cada intento (cada diálogo confirmado) crea su propia llave con `crypto.randomUUID()`.
+ *     - La llave se conserva únicamente para reintentar el MISMO intento tras un error de conexión: si la
+ *       primera petición sí llegó al servidor, el reintento recibe 409 `PAGO_DUPLICADO` en vez de cobrar dos
+ *       veces (el mismo patrón de Stripe).
+ *     - Con éxito o con un error de negocio la llave se descarta: el siguiente intento es otro pago.
+ *
+ * Equivalente en React: un componente de página con `useQuery` para el crédito, `useInfiniteQuery` para los
+ * movimientos y `useMutation` para el pago, con la llave guardada en un `useRef`.
+ */
+@Component({
+  selector: 'app-credito-detalle-page',
+  imports: [
+    RouterLink,
+    ZardAlertComponent,
+    ZardButtonComponent,
+    ZardEmptyComponent,
+    ZardSkeletonComponent,
+    ...ZardTabsImports,
+    EncabezadoPaginaComponent,
+    CreditoResumenComponent,
+    MovimientosListaComponent,
+    PagoDialogoComponent,
+    TalonarioComponent,
+  ],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <app-encabezado-pagina
+      titulo="Detalle del crédito"
+      descripcion="Revise su saldo, sus cuotas y sus movimientos."
+    >
+      <a z-button zType="outline" class="h-10" routerLink="/creditos">Volver a Mis créditos</a>
+    </app-encabezado-pagina>
+
+    @if (noEncontrado()) {
+      <z-empty
+        zTitle="No encontramos este crédito"
+        zDescription="Puede que el enlace sea incorrecto o que el crédito no esté entre los suyos."
+      >
+        <a z-button class="h-10" routerLink="/creditos">Volver a Mis créditos</a>
+      </z-empty>
+    } @else {
+      @if (error(); as fallo) {
+        <z-alert
+          class="mb-3"
+          zType="destructive"
+          zRole="alert"
+          zTitle="No fue posible cargar el crédito"
+          [zDescription]="fallo.mensaje"
+        />
+        <button z-button zType="outline" class="mb-4 h-10" type="button" (click)="cargar()">
+          Reintentar
+        </button>
+      }
+
+      @if (credito(); as c) {
+        <app-credito-resumen [credito]="c" />
+
+        @if (pagado()) {
+          <z-alert
+            class="mt-4"
+            zRole="status"
+            zTitle="Crédito pagado"
+            zDescription="Pagó todas las cuotas de este crédito. No tiene pagos pendientes."
+          />
+        }
+
+        @if (alertaPago(); as mensaje) {
+          <z-alert
+            class="mt-4"
+            zType="destructive"
+            zRole="alert"
+            zTitle="No se pudo registrar el pago"
+            [zDescription]="mensaje"
+          />
+        }
+
+        <z-tab-group class="mt-6" (zTabChange)="alCambiarPestana($event.index)">
+          <z-tab label="Cuotas">
+            <div class="pt-4">
+              <app-talonario
+                [cuotas]="c.cuotas"
+                [hoy]="hoy()"
+                [puedePagar]="!pagado()"
+                [pagoEnCurso]="pagando()"
+                (pagar)="solicitarPago($event)"
+              />
+            </div>
+          </z-tab>
+          <z-tab label="Movimientos">
+            <div class="pt-4">
+              <app-movimientos-lista
+                [movimientos]="movimientos()"
+                [cargando]="cargandoMovimientos()"
+                [error]="errorMovimientos()"
+                [hayMas]="hayMas()"
+                (cargarMas)="cargarMasMovimientos()"
+                (reintentar)="reintentarMovimientos()"
+              />
+            </div>
+          </z-tab>
+        </z-tab-group>
+
+        <app-pago-dialogo
+          [(abierto)]="dialogoAbierto"
+          [numero]="numeroPorPagar()"
+          [valor]="valorPorPagar()"
+          [enviando]="pagando()"
+          [error]="errorDeConexion()"
+          (confirmar)="confirmarPago()"
+        />
+      } @else if (cargando()) {
+        <div class="flex flex-col gap-4" role="status" aria-busy="true">
+          <span class="sr-only">Cargando el crédito…</span>
+          <z-skeleton class="h-32 w-full" />
+          <z-skeleton class="h-72 w-full" />
+        </div>
+      }
+    }
+  `,
+})
+export class CreditoDetallePage {
+  /** Identificador del crédito (parámetro `:id` de la ruta, entregado por `withComponentInputBinding`). */
+  readonly id = input.required<string>();
+
+  private readonly api = inject(CreditosApi);
+  private readonly sonner = inject(ZardSonnerService);
+  private readonly reloj = inject(RELOJ);
+  private readonly destroyRef = inject(DestroyRef);
+
+  // --- el crédito ---------------------------------------------------------------------------------------
+
+  /** El día de hoy en Bogotá; se refresca con cada carga para que una pantalla abierta toda la noche no quede vieja. */
+  private readonly hoyActual = signal(hoyEnBogota(this.reloj()));
+  protected readonly hoy = this.hoyActual.asReadonly();
+
+  private readonly carga = crearCargaRemota(() =>
+    this.api.obtener(this.id()).pipe(tap(() => this.hoyActual.set(hoyEnBogota(this.reloj())))),
+  );
+
+  /** El crédito cargado, solo si corresponde al `id` actual (evita mostrar el anterior al cambiar de ruta). */
+  protected readonly credito = computed(() => {
+    const datos = this.carga.datos();
+    return datos !== null && datos.id === this.id() ? datos : null;
+  });
+  protected readonly cargando = this.carga.cargando;
+  protected readonly error = computed(() => (this.noEncontrado() ? null : this.carga.error()));
+  protected readonly noEncontrado = computed(
+    () => this.carga.error()?.codigo === CODIGO_CREDITO_NO_ENCONTRADO,
+  );
+  protected readonly pagado = computed(() => this.credito()?.estado === ESTADO_CREDITO.PAGADO);
+
+  // --- movimientos --------------------------------------------------------------------------------------
+
+  /** Movimientos acumulados de todas las páginas cargadas; `null` hasta que llega la primera. */
+  protected readonly movimientos = signal<readonly Movimiento[] | null>(null);
+  private readonly cursor = signal<string | null>(null);
+  protected readonly hayMas = computed(() => this.cursor() !== null);
+  /** Cursor de la página que se está pidiendo; `null` es la primera. Se conserva para reintentar la misma. */
+  private antesDe: string | null = null;
+  private movimientosPedidos = false;
+
+  private readonly cargaMovimientos = crearCargaRemota(() => {
+    const id = this.id();
+    const antesDe = this.antesDe;
+    return this.api.movimientos(id, antesDe).pipe(
+      tap((pagina) => {
+        if (id !== this.id()) {
+          return; // respuesta tardía de otro crédito
+        }
+        // La primera página reemplaza lo acumulado (también al recargar tras un pago); las demás se agregan.
+        this.movimientos.update((actuales) =>
+          antesDe === null ? pagina.items : [...(actuales ?? []), ...pagina.items],
+        );
+        this.cursor.set(pagina.siguienteCursor);
+      }),
+    );
+  });
+  protected readonly cargandoMovimientos = this.cargaMovimientos.cargando;
+  protected readonly errorMovimientos = this.cargaMovimientos.error;
+
+  // --- pago ---------------------------------------------------------------------------------------------
+
+  protected readonly dialogoAbierto = signal(false);
+  protected readonly pagando = signal(false);
+  /** Error de conexión del intento en curso: mantiene abierto el diálogo con "Reintentar pago". */
+  protected readonly errorDeConexion = signal<string | null>(null);
+  /** Error de negocio o inesperado del último intento, mostrado como alerta de la página. */
+  protected readonly alertaPago = signal<string | null>(null);
+  private readonly cuotaPorPagar = signal<Cuota | null>(null);
+  protected readonly numeroPorPagar = computed(() => this.cuotaPorPagar()?.numero ?? 0);
+  protected readonly valorPorPagar = computed(() => this.cuotaPorPagar()?.valor ?? 0);
+  /** `Idempotency-Key` del intento actual; `null` cuando no hay un intento que reintentar. */
+  private llave: string | null = null;
+
+  constructor() {
+    // Se carga (y se reinicia todo) cada vez que cambia el `id`; los `input()` ya están asignados en un effect.
+    effect(() => {
+      this.id();
+      untracked(() => {
+        this.movimientos.set(null);
+        this.cursor.set(null);
+        this.antesDe = null;
+        this.movimientosPedidos = false;
+        this.alertaPago.set(null);
+        this.carga.cargar();
+      });
+    });
+  }
+
+  protected cargar(): void {
+    this.carga.cargar();
+  }
+
+  // --- pestañas y movimientos ---------------------------------------------------------------------------
+
+  /** La primera vez que se abre "Movimientos" se pide su primera página. */
+  protected alCambiarPestana(indice: number): void {
+    if (indice === PESTANA_MOVIMIENTOS && !this.movimientosPedidos) {
+      this.movimientosPedidos = true;
+      this.cargarPrimeraPaginaDeMovimientos();
+    }
+  }
+
+  protected cargarMasMovimientos(): void {
+    this.antesDe = this.cursor();
+    this.cargaMovimientos.cargar();
+  }
+
+  /** Repite la última página que falló (la misma `antesDe`). */
+  protected reintentarMovimientos(): void {
+    this.cargaMovimientos.cargar();
+  }
+
+  private cargarPrimeraPaginaDeMovimientos(): void {
+    this.antesDe = null;
+    this.cargaMovimientos.cargar();
+  }
+
+  // --- pago ---------------------------------------------------------------------------------------------
+
+  /** El cliente pulsó "Pagar cuota": abre el diálogo y empieza un intento nuevo (sin llave todavía). */
+  protected solicitarPago(numero: number): void {
+    const cuota = this.credito()?.cuotas.find((c) => c.numero === numero);
+    if (!cuota || this.pagando()) {
+      return;
+    }
+    this.cuotaPorPagar.set(cuota);
+    this.llave = null;
+    this.errorDeConexion.set(null);
+    this.alertaPago.set(null);
+    this.dialogoAbierto.set(true);
+  }
+
+  /** El cliente confirmó (o reintentó) el pago. */
+  protected confirmarPago(): void {
+    const cuota = this.cuotaPorPagar();
+    if (!cuota || this.pagando()) {
+      return;
+    }
+    // Una llave por intento: se crea en la primera confirmación y solo sobrevive a un error de conexión.
+    this.llave ??= crypto.randomUUID();
+    this.pagando.set(true);
+    this.errorDeConexion.set(null);
+
+    this.api
+      .pagar(this.id(), cuota.numero, this.llave)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: () => {
+          this.terminarIntento();
+          this.sonner.success(mensajePagoRegistrado(cuota.numero));
+          this.recargar();
+        },
+        error: (fallo: unknown) => this.alFallarElPago(fallo),
+      });
+  }
+
+  /**
+   * - Error de conexión (estado 0 o `SIN_CONEXION`): no se sabe si el pago llegó. Se conserva la llave y el
+   *   diálogo sigue abierto para reintentar el mismo intento.
+   * - 409 `PAGO_DUPLICADO`: ese intento ya estaba aplicado; se avisa y se recarga para ver el resultado.
+   * - Cualquier otro error (422 `CUOTA_FUERA_DE_ORDEN`, 404, 500...): se muestra el mensaje del backend y se
+   *   recarga, porque el calendario que ve el cliente pudo quedar viejo.
+   */
+  private alFallarElPago(fallo: unknown): void {
+    this.pagando.set(false);
+    if (esApiError(fallo) && esErrorDeConexion(fallo)) {
+      this.errorDeConexion.set(fallo.mensaje);
+      return;
+    }
+    this.terminarIntento();
+    if (esApiError(fallo) && fallo.codigo === CODIGO_PAGO_DUPLICADO) {
+      this.sonner.info(MENSAJE_PAGO_DUPLICADO);
+    } else {
+      this.alertaPago.set(esApiError(fallo) ? fallo.mensaje : MENSAJE_ERROR_INESPERADO);
+    }
+    this.recargar();
+  }
+
+  /** Cierra el intento: descarta la llave y el diálogo. */
+  private terminarIntento(): void {
+    this.llave = null;
+    this.pagando.set(false);
+    this.errorDeConexion.set(null);
+    this.dialogoAbierto.set(false);
+  }
+
+  /** Vuelve a pedir el crédito y, si ya se habían cargado, los movimientos (empezando por la primera página). */
+  private recargar(): void {
+    this.carga.cargar();
+    if (this.movimientos() !== null) {
+      this.cargarPrimeraPaginaDeMovimientos();
+    }
+  }
+}
+
+/** Un error de conexión: no hubo respuesta (estado 0) o un proxy reportó el servicio caído. */
+function esErrorDeConexion(fallo: ApiError): boolean {
+  return fallo.status === 0 || fallo.codigo === CODIGO_SIN_CONEXION;
+}
