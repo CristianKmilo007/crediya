@@ -66,7 +66,10 @@ describe('ShellComponent', () => {
   it('cerrar sesión desde /solicitudes termina en / con el layout público y sin peticiones sin token', async () => {
     await harness.navigateByUrl('/solicitudes');
     expect(hayBarraLateral()).toBe(true);
-    // Lo que la pantalla pidió con sesión no cuenta: interesa lo que salga a partir de ahora.
+    // Con sesión, la pantalla pide su lista una vez y con el token.
+    const iniciales = backend.match('/api/solicitudes/mias');
+    expect(iniciales).toHaveLength(1);
+    expect(iniciales[0].request.headers.get('Authorization')).toMatch(/^Bearer /);
     backend.match(() => true);
 
     cerrarSesionDesdeElMenu();
@@ -77,7 +80,7 @@ describe('ShellComponent', () => {
     expect(sesion.isAuthenticated()).toBe(false);
     expect(hayBarraLateral()).toBe(false);
     expect(texto()).toContain('Ingresar');
-    expect(sinToken().filter((r) => r.request.url.startsWith('/api/solicitudes'))).toHaveLength(0);
+    expect(sinToken()).toHaveLength(0);
     expect(sonner.error).not.toHaveBeenCalled();
   });
 

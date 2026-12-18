@@ -3,6 +3,7 @@ import localeEsCo from '@angular/common/locales/es-CO';
 
 import { RespuestaLogin, Rol } from '@/core/auth/sesion.model';
 import { Notificacion } from '@/features/notificaciones/models/notificacion.model';
+import { Solicitud } from '@/features/solicitudes/models/solicitud.model';
 
 // La aplicación registra los datos regionales de Colombia en `app.config.ts`; las pruebas de componentes
 // no cargan ese archivo, así que se registran aquí (cualquier prueba que importe este módulo los tiene).
@@ -35,6 +36,27 @@ export function respuestaLogin(rol: Rol = 'CLIENTE', segundos = 7200): Respuesta
     nombre: rol === 'CLIENTE' ? 'Ana Gómez' : 'Marta Ríos',
     rol,
     clienteId: rol === 'CLIENTE' ? 'CLI-001' : null,
+  };
+}
+
+/**
+ * Solicitud de ejemplo con cifras realistas: 10.000.000 a 24 meses al 24,50 % E.A. (cuota 519.348,94, la que
+ * calcula el backend). Cada prueba cambia solo lo que le interesa con `parcial`.
+ */
+export function solicitudDePrueba(parcial: Partial<Solicitud> = {}): Solicitud {
+  return {
+    id: '7d6a1c0e-3b52-4a53-9d0f-0a2f6f6a1b11',
+    clienteId: 'CLI-001',
+    monto: 10_000_000,
+    plazoMeses: 24,
+    ingresosMensuales: 3_000_000,
+    tasaEfectivaAnual: 24.5,
+    cuotaMensual: 519_348.94,
+    estado: 'PENDIENTE',
+    motivoRechazo: null,
+    creadaEn: '2026-12-18T14:30:00.123456Z',
+    resueltaEn: null,
+    ...parcial,
   };
 }
 

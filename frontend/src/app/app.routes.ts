@@ -48,10 +48,18 @@ export const routes: Routes = [
       },
       {
         path: 'solicitudes',
-        title: 'Mis solicitudes',
         canActivate: [rolGuard(ROL.CLIENTE)],
-        loadComponent: pendiente,
-        data: { miga: 'Mis solicitudes', titulo: 'Mis solicitudes' },
+        data: { miga: 'Mis solicitudes' },
+        children: [
+          {
+            path: '',
+            title: 'Mis solicitudes',
+            loadComponent: () =>
+              import('./features/solicitudes/containers/solicitudes-page').then(
+                (m) => m.SolicitudesPage,
+              ),
+          },
+        ],
       },
       {
         path: 'creditos',
