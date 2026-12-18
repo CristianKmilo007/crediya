@@ -187,6 +187,15 @@ describe('SolicitudNuevaPage', () => {
       expect(backend.expectOne('/api/solicitudes').request.body.ingresosMensuales).toBe(1_500_000);
     });
 
+    it('la advertencia se anuncia una sola vez: la alerta la lleva y la región polite solo anuncia la cuota', () => {
+      abrirConCuota('1500000');
+      const apariciones = (texto().match(/supera el 30 % de sus ingresos mensuales/g) ?? []).length;
+      expect(apariciones).toBe(1);
+      expect(raiz().querySelector('[aria-live=polite]')?.textContent).toBe(
+        'Cuota estimada de $519.348,94 durante 24 meses.',
+      );
+    });
+
     it('la advertencia desaparece al subir los ingresos', () => {
       abrirConCuota('1500000');
       escribir('solicitud-ingresos', '2000000');

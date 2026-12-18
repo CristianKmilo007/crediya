@@ -103,7 +103,7 @@ export const AVISO_CAPACIDAD_DE_PAGO =
         </p>
       }
 
-      <!-- Región "polite": un lector de pantalla anuncia la cuota y la advertencia cuando cambian. -->
+      <!-- Región "polite": un lector de pantalla anuncia la cuota cuando cambia (la advertencia, su alerta). -->
       <p class="sr-only" aria-live="polite" aria-atomic="true">{{ anuncio() }}</p>
     </section>
   `,
@@ -140,7 +140,8 @@ export class EstimacionCuotaComponent {
     if (!s) {
       return '';
     }
-    const base = `Cuota estimada de ${formatearDinero(s.cuotaMensual)} durante ${s.plazoMeses} meses.`;
-    return this.excede() ? `${base} ${AVISO_CAPACIDAD_DE_PAGO}` : base;
+    // Solo la cuota: la advertencia ya la anuncia su propia alerta (`role="status"`), y repetirla aquí
+    // haría que un lector de pantalla la leyera dos veces.
+    return `Cuota estimada de ${formatearDinero(s.cuotaMensual)} durante ${s.plazoMeses} meses.`;
   });
 }
