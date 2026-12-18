@@ -35,9 +35,15 @@ describe('ShellComponent', () => {
     (layout().componentInstance as LayoutComponent).cerrarSesion.emit();
   }
 
-  /** Peticiones a la API que salieron sin la cabecera `Authorization`. */
+  /** Rutas de la API que se llaman legítimamente sin token (el simulador público y el login). */
+  const esPublica = (url: string) =>
+    url.startsWith('/api/simulaciones') || url.startsWith('/api/auth/');
+
+  /** Peticiones a rutas no públicas de la API que salieron sin la cabecera `Authorization`. */
   const sinToken = () =>
-    backend.match((r) => r.url.startsWith('/api/') && !r.headers.has('Authorization'));
+    backend.match(
+      (r) => r.url.startsWith('/api/') && !esPublica(r.url) && !r.headers.has('Authorization'),
+    );
 
   beforeEach(async () => {
     sessionStorage.clear();
@@ -63,7 +69,7 @@ describe('ShellComponent', () => {
     backend.match(() => true);
   });
 
-  it('cerrar sesión desde /solicitudes termina en / con el layout público y sin peticiones sin token', async () => {
+  it('cerrar sesión desde /solicitudes termina en / con el layout público y sin repetir peticiones privadas', async () => {
     await harness.navigateByUrl('/solicitudes');
     expect(hayBarraLateral()).toBe(true);
     // Con sesión, la pantalla pide su lista una vez y con el token.
@@ -80,6 +86,9 @@ describe('ShellComponent', () => {
     expect(sesion.isAuthenticated()).toBe(false);
     expect(hayBarraLateral()).toBe(false);
     expect(texto()).toContain('Ingresar');
+    // El simulador público sí pide `/api/simulaciones` sin token, y eso es correcto. Lo que no debe pasar
+    // es que la pantalla de solicitudes se vuelva a activar y repita su petición sin sesión.
+    expect(backend.match('/api/solicitudes/mias')).toHaveLength(0);
     expect(sinToken()).toHaveLength(0);
     expect(sonner.error).not.toHaveBeenCalled();
   });
