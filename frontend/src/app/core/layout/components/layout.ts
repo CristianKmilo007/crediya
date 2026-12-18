@@ -67,8 +67,9 @@ import { DatosUsuario, ItemNavegacion, Miga } from '../models/layout.model';
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <!--
-      El enlace no usa un ancla "#contenido": con <base href="/"> esa dirección se resuelve contra la raíz
-      y el router navegaría a "/". El clic mueve el foco al <main> directamente.
+      El enlace conserva href="#contenido" (así es un enlace válido y se ve el destino), pero el clic no
+      sigue esa dirección: con <base href="/"> se resolvería contra la raíz y el router navegaría a "/".
+      El manejador cancela la navegación y mueve el foco al <main> directamente.
     -->
     <a
       href="#contenido"
