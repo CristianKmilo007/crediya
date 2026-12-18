@@ -59,6 +59,15 @@ export const routes: Routes = [
                 (m) => m.SolicitudesPage,
               ),
           },
+          {
+            path: 'nueva',
+            title: 'Nueva solicitud',
+            loadComponent: () =>
+              import('./features/solicitudes/containers/solicitud-nueva-page').then(
+                (m) => m.SolicitudNuevaPage,
+              ),
+            data: { miga: 'Nueva solicitud' },
+          },
         ],
       },
       {
