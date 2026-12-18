@@ -1,3 +1,96 @@
 import { Routes } from '@angular/router';
 
-export const routes: Routes = [];
+import { rolGuard, soloInvitadoGuard } from './core/auth/guards';
+import { ROL } from './core/auth/sesion.model';
+import { ShellComponent } from './core/layout/containers/shell';
+
+/**
+ * Tabla de rutas de la aplicación.
+ *
+ * Todas las pantallas cuelgan del `ShellComponent`, que elige el layout (público o con barra lateral)
+ * y aloja el `<router-outlet>` donde se dibuja cada página.
+ *
+ * Conceptos para quien viene de React Router:
+ *  - `loadComponent` carga la pantalla bajo demanda (code splitting): equivale a `React.lazy`;
+ *  - `canActivate` recibe guards: equivale a envolver la ruta en un componente `<RutaProtegida>`;
+ *  - `data` son datos estáticos de la ruta; con `withComponentInputBinding()` llegan como `input()`;
+ *  - `title` fija el título de la pestaña; `data.miga` alimenta las migas de pan.
+ *
+ * Roles: CLIENTE usa solicitudes, créditos y notificaciones; ANALISTA usa la bandeja. Las pantallas
+ * "pendientes" se reemplazarán en las tareas siguientes.
+ */
+const pendiente = () =>
+  import('./features/pantallas-provisionales/containers/pagina-pendiente').then(
+    (m) => m.PaginaPendiente,
+  );
+
+export const routes: Routes = [
+  {
+    path: '',
+    component: ShellComponent,
+    children: [
+      {
+        path: '',
+        title: 'Simulador',
+        loadComponent: () =>
+          import('./features/simulador/containers/simulador-page').then((m) => m.SimuladorPage),
+        data: { miga: 'Simulador' },
+      },
+      {
+        path: 'ingresar',
+        title: 'Ingresar',
+        canActivate: [soloInvitadoGuard],
+        loadComponent: () =>
+          import('./features/login/containers/login-page').then((m) => m.LoginPage),
+      },
+      {
+        path: 'solicitudes',
+        title: 'Mis solicitudes',
+        canActivate: [rolGuard(ROL.CLIENTE)],
+        loadComponent: pendiente,
+        data: { miga: 'Mis solicitudes', titulo: 'Mis solicitudes' },
+      },
+      {
+        path: 'creditos',
+        canActivate: [rolGuard(ROL.CLIENTE)],
+        data: { miga: 'Mis créditos' },
+        children: [
+          {
+            path: '',
+            title: 'Mis créditos',
+            loadComponent: pendiente,
+            data: { titulo: 'Mis créditos' },
+          },
+          {
+            path: ':id',
+            title: 'Detalle del crédito',
+            loadComponent: pendiente,
+            data: { miga: 'Detalle del crédito', titulo: 'Detalle del crédito' },
+          },
+        ],
+      },
+      {
+        path: 'notificaciones',
+        title: 'Notificaciones',
+        canActivate: [rolGuard(ROL.CLIENTE)],
+        loadComponent: pendiente,
+        data: { miga: 'Notificaciones', titulo: 'Notificaciones' },
+      },
+      {
+        path: 'analista',
+        title: 'Bandeja de solicitudes',
+        canActivate: [rolGuard(ROL.ANALISTA)],
+        loadComponent: pendiente,
+        data: { miga: 'Bandeja de solicitudes', titulo: 'Bandeja de solicitudes' },
+      },
+      {
+        path: '**',
+        title: 'Página no encontrada',
+        loadComponent: () =>
+          import('./features/pantallas-provisionales/containers/no-encontrada').then(
+            (m) => m.NoEncontrada,
+          ),
+      },
+    ],
+  },
+];
