@@ -7,13 +7,14 @@ import { ZardSonnerService } from '@/shared/components/sonner';
 import { URL_LOGIN } from '../auth/login.service';
 import { SessionStore } from '../auth/session.store';
 import { aApiError, CODIGO_ERROR_INTERNO, MENSAJE_ERROR_INESPERADO } from './api-error';
-import { rutaMismoOrigen } from './url-api';
+import { esLlamadaApi, rutaMismoOrigen } from './url-api';
 
 /**
  * Interceptor de errores: convierte cualquier `HttpErrorResponse` en un `ApiError` tipado y aplica
  * las reglas transversales, para que cada pantalla solo se ocupe de su propio caso.
  *
- *  - 401 en cualquier llamada menos el login → la sesión ya no vale: se cierra y se lleva al ingreso
+ *  - 401 en una llamada a la API propia (`/api/` del mismo origen) menos el login → la sesión ya no vale: se
+ *    cierra y se lleva al ingreso
  *    (`/ingresar?returnUrl=...`). El 401 `CREDENCIALES_INVALIDAS` del login NO cierra nada: el
  *    formulario lo muestra. Solo cierra si la petición salió con el token que sigue vigente: el 401
  *    tardío de una sesión anterior no cierra la nueva.
@@ -38,9 +39,16 @@ export const errorInterceptor: HttpInterceptorFn = (req, next) => {
       const apiError = aApiError(error);
       const esLogin = rutaMismoOrigen(req.url) === URL_LOGIN;
 
-      // Un 401 tardío de una petición enviada con el token A no debe cerrar la sesión B si el usuario
-      // salió y volvió a entrar mientras tanto: solo cuenta si la petición llevaba el token vigente.
-      if (apiError.status === 401 && !esLogin && sesion.token() === tokenAlEnviar) {
+      // Solo un 401 de la API propia (mismo origen, ruta `/api/`) dice algo sobre la sesión: el 401 de un
+      // tercero o de un recurso estático no debe cerrarla. Además, un 401 tardío de una petición enviada
+      // con el token A no debe cerrar la sesión B si el usuario salió y volvió a entrar mientras tanto:
+      // solo cuenta si la petición llevaba el token vigente.
+      if (
+        apiError.status === 401 &&
+        esLlamadaApi(req.url) &&
+        !esLogin &&
+        sesion.token() === tokenAlEnviar
+      ) {
         sesion.expirar();
       }
       if (apiError.status === 500 && apiError.codigo === CODIGO_ERROR_INTERNO) {

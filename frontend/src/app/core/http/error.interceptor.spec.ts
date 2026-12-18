@@ -135,6 +135,49 @@ describe('errorInterceptor', () => {
     expect(sonner.error).not.toHaveBeenCalled();
   });
 
+  it('un 401 de una URL que no es de la API propia no cierra la sesión', () => {
+    sesion.iniciar(respuestaLogin());
+    // Un tercero (otro origen) y un recurso del mismo origen fuera de /api/.
+    for (const url of ['https://terceros.example.com/api/datos', '/assets/config.json']) {
+      const { error } = pedir(url);
+      backend.expectOne(url).flush('no', { status: 401, statusText: 'Unauthorized' });
+      expect(error()?.status).toBe(401); // la pantalla igual recibe el error
+    }
+
+    expect(sesion.isAuthenticated()).toBe(true);
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(sonner.error).not.toHaveBeenCalled();
+  });
+
+  it('un 401 cuando la sesión ya terminó no hace nada: ni aviso ni navegación', () => {
+    sesion.iniciar(respuestaLogin());
+    const { error } = pedir('/api/creditos');
+    const peticion = backend.expectOne('/api/creditos');
+
+    // La sesión termina (por ejemplo, el usuario salió) mientras la petición sigue en vuelo.
+    sesion.cerrar();
+    peticion.flush(
+      { codigo: 'NO_AUTENTICADO', mensaje: 'Debe ingresar.' },
+      { status: 401, statusText: 'Unauthorized' },
+    );
+
+    expect(error()?.codigo).toBe('NO_AUTENTICADO');
+    expect(sesion.isAuthenticated()).toBe(false);
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(sonner.error).not.toHaveBeenCalled();
+  });
+
+  it('un 401 sin ninguna sesión abierta tampoco avisa ni navega', () => {
+    const { error } = pedir('/api/creditos');
+    backend
+      .expectOne('/api/creditos')
+      .flush({ codigo: 'NO_AUTENTICADO', mensaje: 'x' }, { status: 401, statusText: 'x' });
+
+    expect(error()?.status).toBe(401);
+    expect(router.navigate).not.toHaveBeenCalled();
+    expect(sonner.error).not.toHaveBeenCalled();
+  });
+
   it('un 401 CREDENCIALES_INVALIDAS del login no cierra nada: se queda en el formulario', () => {
     sesion.iniciar(respuestaLogin());
     const { error } = pedir('/api/auth/login', 'post');
