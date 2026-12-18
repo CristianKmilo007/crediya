@@ -9,7 +9,7 @@ import { CLAVE_SESION, MENSAJE_SESION_EXPIRADA, SessionStore } from './session.s
 
 describe('jwt', () => {
   it('lee el payload y convierte exp a milisegundos', () => {
-    const token = crearJwt({ sub: 'cliente1', nombre: 'Ana Gómez', exp: 1_900_000_000 });
+    const token = crearJwt({ sub: 'usuario-prueba', nombre: 'Ana Gómez', exp: 1_900_000_000 });
     expect(leerPayloadJwt(token)).toMatchObject({ exp: 1_900_000_000 });
     expect(vencimientoDeJwt(token)).toBe(1_900_000_000_000);
   });
@@ -67,7 +67,7 @@ describe('SessionStore', () => {
 
   it('persiste en sessionStorage y la recupera al crear otro store (recarga de la página)', () => {
     crearStore().iniciar(respuestaLogin('ANALISTA'));
-    expect(sessionStorage.getItem(CLAVE_SESION)).toContain('analista1');
+    expect(sessionStorage.getItem(CLAVE_SESION)).toContain('analista-prueba');
 
     const recargado = crearStore();
     expect(recargado.isAuthenticated()).toBe(true);
@@ -144,5 +144,16 @@ describe('SessionStore', () => {
     store.expirar();
     expect(sonner.error).not.toHaveBeenCalled();
     expect(router.navigate).not.toHaveBeenCalled();
+  });
+
+  it('iniciar dos veces cancela el temporizador de la primera sesión', () => {
+    const store = crearStore();
+    store.iniciar(respuestaLogin('CLIENTE', 60));
+    store.iniciar(respuestaLogin('CLIENTE', 3600)); // reemplaza la sesión y su temporizador
+
+    vi.advanceTimersByTime(61_000); // pasó el vencimiento de la primera, no el de la segunda
+    expect(store.isAuthenticated()).toBe(true);
+    expect(sonner.error).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(1);
   });
 });

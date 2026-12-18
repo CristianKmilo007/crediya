@@ -18,8 +18,12 @@ export function crearJwt(payload: Record<string, unknown>): string {
 export function respuestaLogin(rol: Rol = 'CLIENTE', segundos = 7200): RespuestaLogin {
   const exp = Math.floor(Date.now() / 1000) + segundos;
   return {
-    token: crearJwt({ sub: rol === 'CLIENTE' ? 'cliente1' : 'analista1', roles: [rol], exp }),
-    usuario: rol === 'CLIENTE' ? 'cliente1' : 'analista1',
+    token: crearJwt({
+      sub: rol === 'CLIENTE' ? 'usuario-prueba' : 'analista-prueba',
+      roles: [rol],
+      exp,
+    }),
+    usuario: rol === 'CLIENTE' ? 'usuario-prueba' : 'analista-prueba',
     nombre: rol === 'CLIENTE' ? 'Ana Gómez' : 'Marta Ríos',
     rol,
     clienteId: rol === 'CLIENTE' ? 'CLI-001' : null,

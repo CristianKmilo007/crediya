@@ -175,16 +175,14 @@ describe('errorInterceptor', () => {
 
   it('un Retry-After que no es un entero válido se ignora', () => {
     const { error } = pedir('/api/simulaciones');
-    backend
-      .expectOne('/api/simulaciones')
-      .flush(
-        { codigo: 'LIMITE_EXCEDIDO', mensaje: 'Demasiadas simulaciones.' },
-        {
-          status: 429,
-          statusText: 'x',
-          headers: { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' },
-        },
-      );
+    backend.expectOne('/api/simulaciones').flush(
+      { codigo: 'LIMITE_EXCEDIDO', mensaje: 'Demasiadas simulaciones.' },
+      {
+        status: 429,
+        statusText: 'x',
+        headers: { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' },
+      },
+    );
     expect(error()).toMatchObject({ codigo: 'LIMITE_EXCEDIDO', retryAfterSeconds: null });
   });
 });

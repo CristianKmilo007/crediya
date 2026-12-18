@@ -1,4 +1,4 @@
-import { HttpErrorResponse, provideHttpClient, withInterceptors } from '@angular/common/http';
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { Router } from '@angular/router';
@@ -64,18 +64,18 @@ describe('LoginPage', () => {
   });
 
   it('un CLIENTE aterriza en /solicitudes', () => {
-    escribir(' cliente1 ', 'cliente123');
+    escribir(' usuario-prueba ', 'clave-prueba');
     enviar();
 
     const peticion = backend.expectOne('/api/auth/login');
-    expect(peticion.request.body).toEqual({ usuario: 'cliente1', clave: 'cliente123' });
+    expect(peticion.request.body).toEqual({ usuario: 'usuario-prueba', clave: 'clave-prueba' });
     peticion.flush(respuestaLogin('CLIENTE'));
 
     expect(router.navigateByUrl).toHaveBeenCalledWith('/solicitudes');
   });
 
   it('un ANALISTA aterriza en /analista', () => {
-    escribir('analista1', 'analista123');
+    escribir('analista-prueba', 'clave-analista-prueba');
     enviar();
     backend.expectOne('/api/auth/login').flush(respuestaLogin('ANALISTA'));
     expect(router.navigateByUrl).toHaveBeenCalledWith('/analista');
@@ -83,7 +83,7 @@ describe('LoginPage', () => {
 
   it('respeta el returnUrl cuando es una ruta interna', () => {
     fixture.componentRef.setInput('returnUrl', '/solicitudes?monto=5000000&plazo=12');
-    escribir('cliente1', 'cliente123');
+    escribir('usuario-prueba', 'clave-prueba');
     enviar();
     backend.expectOne('/api/auth/login').flush(respuestaLogin('CLIENTE'));
     expect(router.navigateByUrl).toHaveBeenCalledWith('/solicitudes?monto=5000000&plazo=12');
@@ -91,14 +91,14 @@ describe('LoginPage', () => {
 
   it('ignora un returnUrl externo y usa el inicio del rol', () => {
     fixture.componentRef.setInput('returnUrl', 'https://sitio-malo.com');
-    escribir('cliente1', 'cliente123');
+    escribir('usuario-prueba', 'clave-prueba');
     enviar();
     backend.expectOne('/api/auth/login').flush(respuestaLogin('CLIENTE'));
     expect(router.navigateByUrl).toHaveBeenCalledWith('/solicitudes');
   });
 
   it('muestra en una alerta el mensaje de CREDENCIALES_INVALIDAS y deja volver a intentar', () => {
-    escribir('cliente1', 'incorrecta');
+    escribir('usuario-prueba', 'incorrecta');
     enviar();
     backend
       .expectOne('/api/auth/login')
@@ -116,7 +116,7 @@ describe('LoginPage', () => {
   });
 
   it('ignora un segundo envío mientras el primero está en curso', () => {
-    escribir('cliente1', 'cliente123');
+    escribir('usuario-prueba', 'clave-prueba');
     enviar();
     enviar();
     expect(backend.match('/api/auth/login')).toHaveLength(1);
@@ -124,13 +124,12 @@ describe('LoginPage', () => {
   });
 
   it('un error de red también se muestra como mensaje', () => {
-    escribir('cliente1', 'cliente123');
+    escribir('usuario-prueba', 'clave-prueba');
     enviar();
     backend.expectOne('/api/auth/login').error(new ProgressEvent('error'), { status: 0 });
     fixture.detectChanges();
     expect(raiz().querySelector('z-alert')?.textContent).toContain(
       'No fue posible conectar con el servidor.',
     );
-    expect(HttpErrorResponse).toBeDefined();
   });
 });
