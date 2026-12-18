@@ -32,6 +32,14 @@ describe('formatearMillones', () => {
     expect(formatearMillones(10_000_000)).toBe('$10 M');
     expect(formatearMillones(0)).toBe('$0');
   });
+
+  it('por debajo del millón muestra miles en vez de redondear a $0,3 M', () => {
+    expect(formatearMillones(250_000)).toBe('$250 mil');
+    expect(formatearMillones(750_000)).toBe('$750 mil');
+    expect(formatearMillones(1_500_000)).toBe('$1,5 M');
+    expect(formatearMillones(999_600)).toBe('$1 M');
+    expect(formatearMillones(400)).toBe('$400');
+  });
 });
 
 describe('formatearTasa', () => {

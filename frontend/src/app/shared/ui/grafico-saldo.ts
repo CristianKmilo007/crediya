@@ -37,7 +37,7 @@ interface MarcaEje {
   template: `
     <figure class="m-0">
       <div class="grid grid-cols-[auto_1fr] gap-x-2">
-        <div class="relative h-56 w-14 text-xs text-muted-foreground" aria-hidden="true">
+        <div class="relative h-56 w-16 text-xs text-muted-foreground" aria-hidden="true">
           @for (marca of marcas(); track marca.arriba) {
             <span
               class="cifras absolute right-0 -translate-y-1/2 whitespace-nowrap"

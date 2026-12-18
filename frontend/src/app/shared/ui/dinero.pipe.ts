@@ -14,7 +14,9 @@ export function formatearDinero(valor: number): string {
   if (!Number.isFinite(valor)) {
     return '';
   }
-  // Se redondea a centavos con enteros para evitar errores de coma flotante (1.005 → 1.01).
+  // Se redondea a centavos con `Math.round` sobre el valor por 100, no con `toFixed`. Es una aproximación:
+  // un valor cuyo doble queda apenas por debajo de la mitad (1.005 se guarda como 1.00499999…) baja a 1,00.
+  // Los montos de la API ya traen dos decimales, así que en la práctica no hay medios centavos.
   const centavos = Math.round(Math.abs(valor) * 100);
   const enteros = Math.floor(centavos / 100);
   const decimales = String(centavos % 100).padStart(2, '0');
@@ -23,10 +25,18 @@ export function formatearDinero(valor: number): string {
   return `${signo}$${conMiles},${decimales}`;
 }
 
-/** Versión corta para ejes de gráficos: `12500000` → `$12,5 M`, `800000` → `$0,8 M`, `0` → `$0`. */
+/**
+ * Versión corta para ejes de gráficos: `12500000` → `$12,5 M`, `250000` → `$250 mil`, `0` → `$0`.
+ * Por debajo del millón se muestran miles: redondear a una cifra decimal de millón daría `$0,3 M` para
+ * 250.000, y un eje con 750.000, 500.000 y 250.000 se leería como $0,8 M, $0,5 M y $0,3 M.
+ */
 export function formatearMillones(valor: number): string {
   if (valor === 0) {
     return '$0';
+  }
+  const miles = Math.round(valor / 1_000);
+  if (Math.abs(miles) < 1_000) {
+    return Math.abs(miles) === 0 ? `$${Math.round(valor)}` : `$${miles} mil`;
   }
   const millones = Math.round((valor / 1_000_000) * 10) / 10;
   return `$${String(millones).replace('.', ',')} M`;
