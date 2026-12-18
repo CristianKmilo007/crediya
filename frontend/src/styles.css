@@ -177,6 +177,52 @@
   outline-offset: 2px;
 }
 
+/*
+ * Animaciones de entrada. Se aplican con `animate.enter` de Angular (sin `@angular/animations` ni otra
+ * librería): Angular agrega la clase cuando el elemento nace y la quita al terminar la animación.
+ *
+ *  - `.anim-aparece`: el cupón del simulador la primera vez que hay resultado y cada notificación que llega
+ *    con "Actualizar". Sube 8 px mientras aparece.
+ *  - `.anim-sello`: el sello "Pagada" de la cuota que se acaba de pagar. Entra algo más grande y se asienta.
+ *    El sello vive girado -7° (ver `cupon-cuota.ts`), así que el giro va dentro de los fotogramas: si no, la
+ *    animación lo enderezaría mientras dura.
+ *
+ * Solo `transform` y `opacity` (no provocan reflujo), de 200 a 250 ms. `backwards` mantiene el elemento en el
+ * primer fotograma mientras no empieza. Todo vive dentro de `no-preference`: quien pide menos movimiento
+ * (`prefers-reduced-motion: reduce`) no recibe ninguna animación, no una versión acortada.
+ */
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes aparece {
+    from {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  @keyframes sello {
+    from {
+      opacity: 0;
+      transform: rotate(-7deg) scale(1.5);
+    }
+    to {
+      opacity: 1;
+      transform: rotate(-7deg) scale(1);
+    }
+  }
+
+  .anim-aparece {
+    animation: aparece 250ms ease-out backwards;
+  }
+
+  .anim-sello {
+    animation: sello 200ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+}
+
 /* Quien pide menos movimiento en su sistema no ve transiciones ni animaciones. */
 @media (prefers-reduced-motion: reduce) {
   *,

@@ -43,9 +43,14 @@ export interface AccionSolicitud {
       </h2>
 
       @if (simulacion(); as s) {
+        <!-- animate.enter corre cuando este div nace, es decir, cuando llega el PRIMER resultado. Los
+             recálculos solo cambian el valor de "s": el bloque @if conserva el mismo elemento y no vuelve a
+             animarlo (de lo contrario el cupón "saltaría" con cada movimiento de los deslizadores). -->
         <div
+          animate.enter="anim-aparece"
           [class.opacity-60]="cargando()"
           class="transition-opacity"
+          data-testid="resultado"
           [attr.aria-busy]="cargando()"
         >
           <p

@@ -15,8 +15,8 @@ import { Cuota, SITUACION_CUOTA, SituacionCuota } from '../models/credito.model'
  *  - `VENCIDA`: su fecha pasó y no se pagó; se marca "Vencida" en cereza;
  *  - `AL_DIA`: pendiente y aún dentro del plazo; solo muestra la fecha de vencimiento.
  *
- * El sello tiene el elemento estable `.sello-pagada` (atributo `data-sello="pagada"`): la tarea de animaciones
- * lo usará como ancla para su aparición, así que no cambia de nombre ni de lugar.
+ * El sello tiene el elemento estable `.sello-pagada` (atributo `data-sello="pagada"`). Si `selloNuevo` es
+ * `true` (la cuota recién pagada) entra con la animación `anim-sello`; en cualquier otro caso aparece quieto.
  *
  * El troquel (la línea punteada) es decorativo y va oculto para los lectores de pantalla; el resto es texto
  * normal: "Cuota 5", el valor, "Vence el ..." y el estado.
@@ -79,7 +79,16 @@ import { Cuota, SITUACION_CUOTA, SituacionCuota } from '../models/credito.model'
           <p class="cifras text-base font-bold">{{ cuota().valor | dinero }}</p>
           @if (situacion() === situaciones.PAGADA) {
             <p class="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">
-              <span class="sello-pagada text-xs" data-sello="pagada">Pagada</span>
+              <!-- Solo el sello de la cuota recién pagada entra con animación (se decide cuando el sello
+                   nace); los de cuotas ya pagadas aparecen quietos. data-sello-nuevo deja la decisión en
+                   el DOM, que es lo que revisan las pruebas (jsdom no ejecuta animaciones). -->
+              <span
+                class="sello-pagada text-xs"
+                data-sello="pagada"
+                [animate.enter]="selloNuevo() ? 'anim-sello' : ''"
+                [attr.data-sello-nuevo]="selloNuevo() ? '' : null"
+                >Pagada</span
+              >
               @if (pagadaEl(); as fecha) {
                 <time class="whitespace-nowrap" [attr.datetime]="cuota().pagadaEn">{{ fecha }}</time>
               }
@@ -105,6 +114,8 @@ import { Cuota, SITUACION_CUOTA, SituacionCuota } from '../models/credito.model'
 export class CuponCuotaComponent {
   readonly cuota = input.required<Cuota>();
   readonly situacion = input.required<SituacionCuota>();
+  /** `true` solo para la cuota que se acaba de pagar en esta sesión: su sello entra con animación. */
+  readonly selloNuevo = input(false);
 
   protected readonly situaciones = SITUACION_CUOTA;
   protected readonly vence = computed(() => fechaSolaCorta(this.cuota().fechaVencimiento));

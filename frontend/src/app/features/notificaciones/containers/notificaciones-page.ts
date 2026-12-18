@@ -1,5 +1,7 @@
 import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
 
+import { map } from 'rxjs';
+
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideRefreshCw } from '@ng-icons/lucide';
 
@@ -62,14 +64,14 @@ import { NotificacionesApi } from '../data-access/notificaciones.api';
       />
     }
 
-    @if (notificaciones(); as lista) {
-      @if (lista.length === 0) {
+    @if (recibidas(); as r) {
+      @if (r.lista.length === 0) {
         <z-empty
           zTitle="No tiene notificaciones."
           zDescription="Aquí verá los avisos sobre sus solicitudes, créditos y pagos."
         />
       } @else {
-        <app-notificaciones-lista [notificaciones]="lista" />
+        <app-notificaciones-lista [notificaciones]="r.lista" [nuevas]="r.nuevas" />
       }
     } @else if (cargando()) {
       <div class="flex flex-col gap-3" role="status" aria-busy="true">
@@ -83,9 +85,29 @@ import { NotificacionesApi } from '../data-access/notificaciones.api';
 })
 export class NotificacionesPage {
   private readonly api = inject(NotificacionesApi);
-  private readonly carga = crearCargaRemota(() => this.api.listar());
 
-  protected readonly notificaciones = this.carga.datos;
+  /** Ids ya mostrados; `null` hasta la primera respuesta (la primera carga no marca nada como nueva). */
+  private idsConocidos: ReadonlySet<string> | null = null;
+
+  /**
+   * La lista junto con los ids que llegaron en esta respuesta y no estaban en la anterior. Se calcula al
+   * recibir la respuesta (no en un `computed` ni en un `effect`) para que la marca ya esté lista cuando la
+   * lista dibuja sus elementos: `animate.enter` solo mira el valor en el instante en que el elemento nace.
+   * Una respuesta que falla o se cancela no toca `idsConocidos`.
+   */
+  private readonly carga = crearCargaRemota(() =>
+    this.api.listar().pipe(
+      map((lista) => {
+        const ids = new Set(lista.map((notificacion) => notificacion.id));
+        const previos = this.idsConocidos;
+        const nuevas = previos === null ? new Set<string>() : new Set([...ids].filter((id) => !previos.has(id)));
+        this.idsConocidos = ids;
+        return { lista, nuevas };
+      }),
+    ),
+  );
+
+  protected readonly recibidas = this.carga.datos;
   protected readonly cargando = this.carga.cargando;
   protected readonly error = this.carga.error;
   protected readonly esqueletos = [1, 2, 3, 4];

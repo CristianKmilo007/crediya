@@ -308,7 +308,9 @@ cada petición (incluida la `Idempotency-Key`), el talonario con un "hoy" fijo, 
 movimientos y el flujo de pago completo (éxito, 409, 422, reintento de red con la misma llave, diálogo que no se
 cierra mientras viaja el pago). La bandeja del analista cubre la forma de cada petición, el filtro (incluida la
 carrera entre dos cambios), el orden, el límite del 30 % (exactamente 30 % sí, 30,01 % no), aprobar (éxito, 422,
-409), rechazar (motivo vacío, 501 caracteres, éxito, 400) y los diálogos que no se cierran mientras se envían. Las pruebas HTTP usan
+409), rechazar (motivo vacío, 501 caracteres, éxito, 400) y los diálogos que no se cierran mientras se envían.
+Las animaciones se prueban por la decisión de qué es nuevo, y los cambios locales a Zard (rol del botón, foco de
+las pestañas) tienen su propia prueba. Las pruebas HTTP usan
 `provideHttpClientTesting()`: no hay red real.
 
 ## Diseño
@@ -319,3 +321,27 @@ Paleta de la marca aplicada con los tokens de Zard en `src/styles.css`: tinta `#
 montos, con cifras tabulares) y Atkinson Hyperlegible Next (texto). El elemento distintivo es el **cupón** con
 borde perforado (`shared/ui/cupon.ts`). Foco visible por teclado en todo elemento interactivo, adaptado desde
 360 px de ancho y con `prefers-reduced-motion` respetado. El modo oscuro está fuera de alcance.
+
+### Animaciones
+
+Solo entra con animación lo que **es nuevo**, y con la `animate.enter` nativa de Angular (sin
+`@angular/animations` ni librerías de movimiento): Angular agrega la clase CSS cuando el elemento nace y la
+quita al terminar. Los fotogramas están en `src/styles.css` y solo usan `transform` y `opacity`, en 200–250 ms.
+
+| Dónde | Clase | Cuándo anima |
+|---|---|---|
+| Cupón del simulador (`resultado-cupon.ts`) | `anim-aparece` | Solo la primera vez que hay resultado; mover los deslizadores recalcula, pero el bloque `@if` conserva su elemento y no vuelve a animarlo. |
+| Notificaciones (`notificaciones-lista.ts`) | `anim-aparece` | Solo las que llegan con "Actualizar" y no estaban en la lista anterior. La primera carga no anima nada, y una actualización fallida no consume las novedades. |
+| Sello "Pagada" (`cupon-cuota.ts`) | `anim-sello` | Solo el de la cuota que se acaba de pagar en esta sesión (`recienPagada` en el detalle del crédito). El sello vive girado -7°, así que el giro va dentro de los fotogramas. |
+
+Todo está dentro de `@media (prefers-reduced-motion: no-preference)`: con `reduce` no hay animación alguna (no una
+versión acortada), y además la regla global de la misma hoja anula transiciones y animaciones restantes. jsdom no
+ejecuta animaciones, así que las pruebas revisan la **decisión** que queda en el DOM (`data-nueva`,
+`data-sello-nuevo`, y que el elemento del cupón se reutiliza), no la clase que agrega Angular.
+
+### De dónde salen `animate-in`, `fade-in-0` y `zoom-in-95`
+
+Las clases `animate-in`, `fade-in-0`, `zoom-in-95` y los `@keyframes enter`/`exit` que usan los componentes de Zard
+(diálogos, menús, avisos) los define el plugin `tailwindcss-animate`, cargado con `@plugin "tailwindcss-animate";`
+en `src/styles.css` y declarado en `devDependencies` de `package.json` (no es una dependencia transitiva sin declarar).
+Si se quitara el plugin, los diálogos y los menús seguirían funcionando pero aparecerían sin transición.

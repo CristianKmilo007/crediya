@@ -34,7 +34,14 @@ import { Notificacion, presentarTipo, TIPO_NOTIFICACION } from '../models/notifi
     >
       @for (notificacion of notificaciones(); track notificacion.id) {
         @let presentacion = presentar(notificacion.tipo);
-        <li class="flex gap-3 rounded-lg border border-border bg-card p-4">
+        <!-- animate.enter se evalúa cuando el <li> nace: solo las notificaciones que llegan con "Actualizar"
+             (ids que no estaban en la lista anterior) entran con animación. data-nueva deja la decisión
+             visible en el DOM (y es lo que revisan las pruebas, porque jsdom no ejecuta animaciones). -->
+        <li
+          class="flex gap-3 rounded-lg border border-border bg-card p-4"
+          [animate.enter]="nuevas().has(notificacion.id) ? 'anim-aparece' : ''"
+          [attr.data-nueva]="nuevas().has(notificacion.id) ? '' : null"
+        >
           <span [class]="clasesIcono(notificacion.tipo)" aria-hidden="true">
             <ng-icon [name]="presentacion.icono" size="20" />
           </span>
@@ -56,6 +63,11 @@ import { Notificacion, presentarTipo, TIPO_NOTIFICACION } from '../models/notifi
 })
 export class NotificacionesListaComponent {
   readonly notificaciones = input.required<readonly Notificacion[]>();
+  /**
+   * Ids de las notificaciones que llegaron en la última actualización y no estaban antes. Vacío en la primera
+   * carga: lo que ya estaba al abrir la pantalla no se anima, solo lo que aparece después.
+   */
+  readonly nuevas = input<ReadonlySet<string>>(new Set());
 
   protected readonly presentar = presentarTipo;
 

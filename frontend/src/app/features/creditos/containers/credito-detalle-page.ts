@@ -147,6 +147,7 @@ export const mensajePagoRegistrado = (numero: number) =>
                 [hoy]="hoy()"
                 [puedePagar]="!pagado()"
                 [pagoEnCurso]="pagando()"
+                [recienPagada]="recienPagada()"
                 (pagar)="solicitarPago($event)"
               />
             </div>
@@ -262,6 +263,13 @@ export class CreditoDetallePage {
   protected readonly errorDeConexion = signal<string | null>(null);
   /** Error de negocio o inesperado del último intento, mostrado como alerta de la página. */
   protected readonly alertaPago = signal<string | null>(null);
+  /**
+   * Cuota que se pagó con éxito en esta sesión: su sello "Pagada" entra con animación. Se fija antes de
+   * recargar, así que el cupón compacto de esa cuota nace ya sabiendo que es nuevo. Los demás sellos, y los
+   * de un crédito que se abre ya pagado, aparecen quietos. Las pestañas no se destruyen al cambiar, así que
+   * volver a "Cuotas" no repite la animación.
+   */
+  protected readonly recienPagada = signal<number | null>(null);
   private readonly cuotaPorPagar = signal<Cuota | null>(null);
   protected readonly numeroPorPagar = computed(() => this.cuotaPorPagar()?.numero ?? 0);
   protected readonly valorPorPagar = computed(() => this.cuotaPorPagar()?.valor ?? 0);
@@ -284,6 +292,7 @@ export class CreditoDetallePage {
         this.antesDe = null;
         this.movimientosPedidos = false;
         this.alertaPago.set(null);
+        this.recienPagada.set(null);
         // Otro crédito: una llave pendiente del anterior no vale.
         this.llave = null;
         this.llaveCuota = null;
@@ -363,6 +372,7 @@ export class CreditoDetallePage {
         next: () => {
           this.terminarIntento();
           this.sonner.success(mensajePagoRegistrado(cuota.numero));
+          this.recienPagada.set(cuota.numero);
           this.recargar();
         },
         error: (fallo: unknown) => this.alFallarElPago(fallo),

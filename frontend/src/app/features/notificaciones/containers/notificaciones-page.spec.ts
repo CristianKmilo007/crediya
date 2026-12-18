@@ -140,6 +140,76 @@ describe('NotificacionesPage', () => {
     expect(boton().getAttribute('aria-busy')).toBe('false');
   });
 
+  describe('animación de las notificaciones que llegan', () => {
+    const marcadas = () =>
+      [...raiz().querySelectorAll('li[data-nueva]')].map(
+        (li) => li.querySelector('[data-testid=mensaje]')?.textContent?.trim(),
+      );
+
+    it('la primera carga no anima nada: lo que ya estaba al abrir la pantalla aparece quieto', () => {
+      peticion().flush([
+        notificacionDePrueba({ id: '1', mensaje: 'Primera.' }),
+        notificacionDePrueba({ id: '2', mensaje: 'Segunda.' }),
+      ]);
+      fixture.detectChanges();
+
+      expect(raiz().querySelectorAll('li')).toHaveLength(2);
+      expect(marcadas()).toEqual([]);
+    });
+
+    it('"Actualizar" anima solo las notificaciones que no estaban en la lista anterior', () => {
+      peticion().flush([
+        notificacionDePrueba({ id: '1', mensaje: 'Primera.' }),
+        notificacionDePrueba({ id: '2', mensaje: 'Segunda.' }),
+      ]);
+      fixture.detectChanges();
+
+      boton().click();
+      fixture.detectChanges();
+      peticion().flush([
+        notificacionDePrueba({ id: '3', mensaje: 'Tercera.' }),
+        notificacionDePrueba({ id: '1', mensaje: 'Primera.' }),
+        notificacionDePrueba({ id: '2', mensaje: 'Segunda.' }),
+      ]);
+      fixture.detectChanges();
+
+      expect(raiz().querySelectorAll('li')).toHaveLength(3);
+      expect(marcadas()).toEqual(['Tercera.']);
+    });
+
+    it('una actualización sin novedades no anima nada', () => {
+      peticion().flush([notificacionDePrueba({ id: '1', mensaje: 'Primera.' })]);
+      fixture.detectChanges();
+
+      boton().click();
+      fixture.detectChanges();
+      peticion().flush([notificacionDePrueba({ id: '1', mensaje: 'Primera.' })]);
+      fixture.detectChanges();
+
+      expect(marcadas()).toEqual([]);
+    });
+
+    it('una actualización fallida no consume las novedades: la siguiente sí marca lo que llegó', () => {
+      peticion().flush([notificacionDePrueba({ id: '1', mensaje: 'Primera.' })]);
+      fixture.detectChanges();
+
+      boton().click();
+      fixture.detectChanges();
+      peticion().flush('x', { status: 503, statusText: 'x' });
+      fixture.detectChanges();
+
+      boton().click();
+      fixture.detectChanges();
+      peticion().flush([
+        notificacionDePrueba({ id: '2', mensaje: 'Nueva.' }),
+        notificacionDePrueba({ id: '1', mensaje: 'Primera.' }),
+      ]);
+      fixture.detectChanges();
+
+      expect(marcadas()).toEqual(['Nueva.']);
+    });
+  });
+
   it('un error muestra la alerta y "Actualizar" permite reintentar', () => {
     peticion().flush('x', { status: 503, statusText: 'x' });
     fixture.detectChanges();

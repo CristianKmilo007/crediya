@@ -87,7 +87,11 @@ import { CuponCuotaComponent } from './cupon-cuota';
       >
         @for (cuota of otras(); track cuota.numero) {
           <li class="h-full">
-            <app-cupon-cuota [cuota]="cuota" [situacion]="situacionDe(cuota)" />
+            <app-cupon-cuota
+              [cuota]="cuota"
+              [situacion]="situacionDe(cuota)"
+              [selloNuevo]="cuota.numero === recienPagada()"
+            />
           </li>
         }
       </ul>
@@ -102,6 +106,8 @@ export class TalonarioComponent {
   readonly puedePagar = input(true);
   /** `true` mientras un pago está en curso: el botón queda deshabilitado. */
   readonly pagoEnCurso = input(false);
+  /** Número de la cuota que se acaba de pagar en esta sesión (su sello se anima), o `null`. */
+  readonly recienPagada = input<number | null>(null);
   /** El cliente pidió pagar la cuota con este número. */
   readonly pagar = output<number>();
 

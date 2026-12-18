@@ -116,6 +116,8 @@ describe('CreditoDetallePage', () => {
       expect(sellos).toHaveLength(2);
       expect(sellos[0].textContent?.trim()).toBe('Pagada');
       expect(sellos[0].getAttribute('data-sello')).toBe('pagada');
+      // Al abrir el crédito ningún sello es nuevo: no se anima nada que ya estaba pagado.
+      expect(raiz().querySelectorAll('[data-sello-nuevo]')).toHaveLength(0);
 
       const compactas = [...raiz().querySelectorAll('app-cupon-cuota')].map((c) => plano(c));
       expect(compactas[0]).toContain('18 ene 2027'); // pagada el 18 de enero (10 a. m. en Bogotá)
@@ -434,6 +436,27 @@ describe('CreditoDetallePage', () => {
       expect(raiz().querySelector('[data-testid=cupon-proxima]')?.textContent).toContain(
         'Próxima cuota: 3 de 6',
       );
+      // Solo el sello de la cuota recién pagada (la 2) entra con animación; el de la 1 ya estaba.
+      const nuevos = raiz().querySelectorAll('.sello-pagada[data-sello-nuevo]');
+      expect(nuevos).toHaveLength(1);
+      expect(nuevos[0].closest('app-cupon-cuota')?.textContent).toContain('Cuota');
+      expect(nuevos[0].closest('app-cupon-cuota')?.querySelector('.cifras.text-2xl')?.textContent).toBe(
+        '2',
+      );
+    });
+
+    it('un pago rechazado por el servidor no marca ningún sello como nuevo', async () => {
+      const peticion = await confirmar_();
+      peticion.flush(
+        { codigo: 'CUOTA_YA_PAGADA', mensaje: 'x', detalles: [] },
+        { status: 409, statusText: 'x' },
+      );
+      await asentar();
+      pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      fixture.detectChanges();
+
+      expect(raiz().querySelectorAll('.sello-pagada')).toHaveLength(2);
+      expect(raiz().querySelectorAll('.sello-pagada[data-sello-nuevo]')).toHaveLength(0);
     });
 
     it('si los movimientos ya estaban cargados, también se recargan desde la primera página', async () => {
