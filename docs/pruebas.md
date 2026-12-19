@@ -72,7 +72,8 @@ Clases como `FlujoHttpIT` (login → solicitar → aprobar por HTTP), `OutboxRel
 `DesembolsoPorEventoIT` (un evento crea el crédito y el repetido se ignora),
 `PagoHttpIT` y `LiberacionDeLlaveIT` (la llave de idempotencia y su liberación),
 `EventosIT` y `ApiHttpIT` (notificaciones). Levantan el servicio completo con
-**Testcontainers**: PostgreSQL 17, Redis 7.4 y RabbitMQ 4, en contenedores propios y
+**Testcontainers**: PostgreSQL 17, Redis 7.4 y RabbitMQ 4 (notificaciones, que no
+usa Redis, levanta solo PostgreSQL y RabbitMQ), en contenedores propios y
 efímeros (no tocan los de Compose). Cubren migraciones de Flyway, transacciones,
 el outbox real, los oyentes reales, el límite de peticiones y los errores que solo
 aparecen con el servidor real (por ejemplo, una URL rechazada por el cortafuegos de
@@ -167,7 +168,7 @@ rg --files frontend/src -g '*.spec.ts'
 rg -c '^\s*(it|test)\(' frontend/src -g '*.spec.ts'
 ```
 
-| Servicio | `@Test` en `*Test` | `@Test` en `*IT` | Reglas `@ArchTest` |
+| Servicio | `@Test` y `@ParameterizedTest` en `*Test` | `@Test` y `@ParameterizedTest` en `*IT` | Reglas `@ArchTest` |
 |---|---|---|---|
 | solicitudes | 123 | 16 | 8 |
 | cartera | 88 | 25 | 9 |

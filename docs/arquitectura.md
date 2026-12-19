@@ -92,7 +92,7 @@ flowchart TB
 
 - **Una instancia de PostgreSQL, tres bases** (`infra/docker/postgres/init/01-crear-bases.sql`):
   cada servicio es dueño de sus datos y nadie más los consulta. Se eligió una sola
-  instancia para ahorrar memoria (la máquina de desarrollo tiene 16 GB); con
+  instancia para ahorrar memoria; con
   presupuesto serían tres instancias o servicios gestionados.
 - **Redis** lo usan solicitudes y cartera. notificaciones no lo usa.
 - **El navegador solo conoce un origen.** `web` (nginx, `frontend/nginx/default.conf.template`)
