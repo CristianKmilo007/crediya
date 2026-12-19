@@ -183,8 +183,8 @@ adaptadores) con paquetes que "gritan" el negocio (*screaming architecture*).
 ```mermaid
 flowchart TB
     subgraph infra["infrastructure"]
-        in["adapter/in/web: controladores REST y filtro de limite"]
-        out["adapter/out: persistence, messaging, cache"]
+        entrada["adapter/in/web: controladores REST y filtro de limite"]
+        salida["adapter/out: persistence, messaging, cache"]
         cfg["config: UseCaseConfig, SecurityConfig, JwtConfig"]
     end
     subgraph app["application"]
@@ -195,11 +195,11 @@ flowchart TB
     subgraph dom["domain: Java puro"]
         agg["Solicitud, Dinero, PlazoMeses, TasaInteres, PoliticaCredito, eventos"]
     end
-    in --> pin
+    entrada --> pin
     pin --- uc
     uc --> pout
     uc --> agg
-    out -.->|"implementa"| pout
+    salida -.->|"implementa"| pout
     cfg -.->|"cablea con @Bean"| uc
 ```
 

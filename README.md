@@ -23,7 +23,7 @@ JMeter.
 | 3 | **Angular 21** | `frontend/` | SPA con componentes standalone, *signals*, rutas perezosas, guards e interceptors |
 | 4 | **Spring Boot 4.2** | `services/solicitudes`, `services/cartera`, `services/notificaciones` | API REST, seguridad (OAuth2 resource server), JPA, mensajería, Actuator |
 | 5 | **PostgreSQL 17** | `services/*/src/main/resources/db/migration` (Flyway), `infra/docker/postgres/init` | Una base por servicio: `solicitudes_db`, `cartera_db`, `notificaciones_db` |
-| 6 | **Redis 7.4** | `services/solicitudes/.../adapter/in/web/LimiteSimulacionInterceptor.java`, `.../adapter/out/cache/TasaVigenteLector.java`, `services/cartera/.../adapter/out/cache/IdempotenciaPagoRedisAdapter.java` | Límite de peticiones, caché de la tasa vigente e idempotencia de pagos |
+| 6 | **Redis 7.4** | `services/solicitudes/src/main/java/co/crediya/solicitudes/infrastructure/adapter/in/web/LimiteSimulacionInterceptor.java`, `services/solicitudes/src/main/java/co/crediya/solicitudes/infrastructure/adapter/out/cache/TasaVigenteLector.java`, `services/cartera/src/main/java/co/crediya/cartera/infrastructure/adapter/out/cache/IdempotenciaPagoRedisAdapter.java` | Límite de peticiones, caché de la tasa vigente e idempotencia de pagos |
 | 7 | **RabbitMQ 4** | `services/*/.../RabbitConfig.java`, `.../adapter/out/messaging/OutboxRelay.java`, los `*Listener.java` | Eventos entre servicios con *outbox*, confirmaciones, reintentos y colas de mensajes muertos |
 | 8 | **Amazon EC2** | `infra/ec2/bootstrap.sh`, `docs/ec2.md`, `.github/workflows/deploy.yml` | Una instancia con k3s donde se despliega la pila |
 | 9 | **Docker** | `services/*/Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml` | Imágenes multietapa y la pila local completa |
