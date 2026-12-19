@@ -1,0 +1,46 @@
+# =====================================================================
+# Overlay "local": Docker Desktop con Kubernetes activado.
+#
+# Usa las imágenes que construye Docker Compose (crediya/<nombre>:local), que
+# Kubernetes de Docker Desktop encuentra sin descargarlas, y publica la web en
+# http://localhost:30080 con un NodePort.
+#
+#   kubectl apply -k infra/k8s/overlays/local
+# =====================================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../base
+
+# Cambia la etiqueta de cada imagen de la base. Con imagePullPolicy
+# IfNotPresent (definida en la base), Kubernetes usa la imagen local y no
+# intenta descargarla de ningún registro.
+images:
+  - name: crediya/solicitudes
+    newTag: local
+  - name: crediya/cartera
+    newTag: local
+  - name: crediya/notificaciones
+    newTag: local
+  - name: crediya/web
+    newTag: local
+
+patches:
+  # La web se expone fuera del cluster en el puerto 30080 de esta máquina.
+  # Un NodePort abre ese puerto en el nodo (en Docker Desktop, localhost).
+  - target:
+      kind: Service
+      name: web
+    patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: web
+      spec:
+        type: NodePort
+        ports:
+          - name: http
+            port: 8080
+            targetPort: http
+            nodePort: 30080

@@ -1,0 +1,127 @@
+# -----------------------------------------------------------------------------
+# Configuración del servicio de cartera.
+#
+# Es el equivalente al .env + ConfigModule de NestJS, en un solo archivo. Spring lee este YAML y
+# permite sobrescribir cualquier valor con variables de entorno. La sintaxis ${VARIABLE:valor}
+# significa "usa la variable de entorno VARIABLE; si no existe, usa valor".
+#
+# Los valores por defecto coinciden con docker-compose.yml en la raíz del repositorio
+# (PostgreSQL publicado en el puerto 5440 del equipo). Dentro de la red de Docker, las
+# variables de entorno del contenedor reemplazan esos valores.
+# -----------------------------------------------------------------------------
+spring:
+  application:
+    name: cartera
+
+  config:
+    # Importa, si existe, el archivo .env de la raíz del repositorio (ignorado por Git).
+    # Las rutas son relativas a la carpeta desde la que se ejecuta el servicio
+    # (services/cartera), por eso sube dos niveles. "optional:" evita fallar si no existe
+    # (en Docker y Kubernetes las variables vienen del entorno, no de un archivo).
+    # Ese archivo solo contiene valores COMPARTIDOS por todos los servicios (JWT_SECRET y, si hace falta,
+    # DB_HOST, DB_USER, REDIS_*, RABBITMQ_*). Valores propios como DB_NAME o SERVER_PORT no van allí.
+    import: optional:file:../../.env[.properties]
+
+  # Hilos virtuales (Java 21, Project Loom): cada petición HTTP corre en un hilo virtual, barato
+  # y liviano, en lugar de uno de un conjunto fijo de hilos del sistema operativo. Cuando el código
+  # espera por una consulta SQL, Redis o RabbitMQ, el hilo virtual se libera y la CPU atiende otra
+  # petición. Se obtiene la escalabilidad de la programación asíncrona (como async/await en Node)
+  # escribiendo código secuencial y fácil de leer.
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5440}/${DB_NAME:cartera_db}
+    username: ${DB_USER:crediya}
+    password: ${DB_PASSWORD:crediya}
+
+  jpa:
+    hibernate:
+      # "validate": Hibernate solo comprueba que las entidades coincidan con las tablas.
+      # El esquema lo crea Flyway (src/main/resources/db/migration), nunca Hibernate.
+      ddl-auto: validate
+    # Evita mantener la sesión de base de datos abierta durante el renderizado de la respuesta.
+    open-in-view: false
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # Tiempos cortos: si Redis cae, el servicio debe degradarse rápido (aplicar el pago sin la
+      # llave de idempotencia) en lugar de dejar las peticiones colgadas.
+      timeout: 500ms
+      connect-timeout: 500ms
+
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:crediya}
+    password: ${RABBITMQ_PASSWORD:crediya}
+    # Publisher confirms: RabbitMQ avisa con un "ack" cuando recibió y guardó el mensaje.
+    publisher-confirm-type: correlated
+    # Publisher returns: RabbitMQ devuelve los mensajes que no llegaron a ninguna cola.
+    publisher-returns: true
+    template:
+      # "mandatory": sin esta bandera, un mensaje sin cola de destino se descartaría en silencio.
+      mandatory: true
+    listener:
+      simple:
+        # Un mensaje rechazado NO vuelve a la cola: RabbitMQ lo envía al exchange de mensajes muertos
+        # (x-dead-letter-exchange de la cola), donde queda en la DLQ para revisarlo.
+        default-requeue-rejected: false
+        retry:
+          # Reintentos del oyente: 3 intentos en total (el primero + 2 reintentos) con espera exponencial
+          # (1 s, 2 s...). Al agotarlos, el mensaje se rechaza sin reencolar y va a la DLQ.
+          enabled: true
+          max-retries: 2
+          # CARTERA_REINTENTO_INICIAL es una variable propia de este servicio (nunca va en el .env compartido de la
+          # raíz, que es solo para valores de la infraestructura compartida: RABBITMQ_*, DB_*, REDIS_*).
+          initial-interval: ${CARTERA_REINTENTO_INICIAL:1s}
+          multiplier: 2
+          max-interval: 10s
+
+server:
+  port: ${SERVER_PORT:8082}
+  # Cierre ordenado: termina las peticiones en curso antes de apagar (útil en Kubernetes).
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      # Habilita /actuator/health/liveness y /actuator/health/readiness (sondas de Kubernetes).
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    nombre: CrediYa - servicio de cartera
+    descripcion: Créditos desembolsados, calendario de cuotas, pagos y movimientos
+
+# Configuración propia de CrediYa (clases @ConfigurationProperties).
+crediya:
+  jwt:
+    # Secreto compartido para validar la firma de los tokens JWT (HS256), el mismo con el que los emite el servicio
+    # de solicitudes. SIN valor por defecto útil: el ":" vacío hace que, si falta la variable, JwtProperties falle con
+    # un mensaje claro (el servicio no arranca si el secreto falta o tiene menos de 32 caracteres). Se define en
+    # .env (local) o en un Secret (Kubernetes). Ver .env.example.
+    secret: ${JWT_SECRET:}
+  outbox:
+    # Relay que publica en RabbitMQ los eventos guardados en la bandeja de salida.
+    habilitado: true
+    intervalo-ms: 1000
+    lote: 50
+    espera-confirmacion: 5s
+    # Los eventos ya publicados se borran pasados 7 dias.
+    retencion: 7d
+  eventos-procesados:
+    # Registro de eventos entrantes ya procesados (idempotencia del consumidor): se borran los de más de 30 días.
+    # La restricción UNIQUE de creditos.solicitud_id sigue bloqueando una aprobación tardía repetida.
+    retencion: 30d

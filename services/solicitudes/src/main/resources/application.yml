@@ -1,0 +1,117 @@
+# -----------------------------------------------------------------------------
+# Configuración del servicio de solicitudes.
+#
+# Es el equivalente al .env + ConfigModule de NestJS, en un solo archivo. Spring lee este YAML y
+# permite sobrescribir cualquier valor con variables de entorno. La sintaxis ${VARIABLE:valor}
+# significa "usa la variable de entorno VARIABLE; si no existe, usa valor".
+#
+# Los valores por defecto coinciden con docker-compose.yml en la raíz del repositorio
+# (PostgreSQL publicado en el puerto 5440 del equipo). Dentro de la red de Docker, las
+# variables de entorno del contenedor reemplazan esos valores.
+# -----------------------------------------------------------------------------
+spring:
+  application:
+    name: solicitudes
+
+  config:
+    # Importa, si existe, el archivo .env de la raíz del repositorio (ignorado por Git).
+    # Las rutas son relativas a la carpeta desde la que se ejecuta el servicio
+    # (services/solicitudes), por eso sube dos niveles. "optional:" evita fallar si no existe
+    # (en Docker y Kubernetes las variables vienen del entorno, no de un archivo).
+    import: optional:file:../../.env[.properties]
+
+  # Hilos virtuales (Java 21, Project Loom): cada petición HTTP corre en un hilo virtual, barato
+  # y liviano, en lugar de uno de un conjunto fijo de hilos del sistema operativo. Cuando el código
+  # espera por una consulta SQL, Redis o RabbitMQ, el hilo virtual se libera y la CPU atiende otra
+  # petición. Se obtiene la escalabilidad de la programación asíncrona (como async/await en Node)
+  # escribiendo código secuencial y fácil de leer.
+  threads:
+    virtual:
+      enabled: true
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5440}/${DB_NAME:solicitudes_db}
+    username: ${DB_USER:crediya}
+    password: ${DB_PASSWORD:crediya}
+
+  jpa:
+    hibernate:
+      # "validate": Hibernate solo comprueba que las entidades coincidan con las tablas.
+      # El esquema lo crea Flyway (src/main/resources/db/migration), nunca Hibernate.
+      ddl-auto: validate
+    # Evita mantener la sesión de base de datos abierta durante el renderizado de la respuesta.
+    open-in-view: false
+
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # Tiempos cortos: si Redis cae, el servicio debe degradarse rápido (leer de PostgreSQL,
+      # dejar pasar el límite de tasa) en lugar de dejar las peticiones colgadas.
+      timeout: 500ms
+      connect-timeout: 500ms
+
+  cache:
+    type: redis
+    redis:
+      # Vida de cada entrada del caché (la tasa vigente se vuelve a leer de la base cada hora).
+      time-to-live: 1h
+
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:crediya}
+    password: ${RABBITMQ_PASSWORD:crediya}
+    # Publisher confirms: RabbitMQ avisa con un "ack" cuando recibió y guardó el mensaje.
+    publisher-confirm-type: correlated
+    # Publisher returns: RabbitMQ devuelve los mensajes que no llegaron a ninguna cola.
+    publisher-returns: true
+    template:
+      # "mandatory": sin esta bandera, un mensaje sin cola de destino se descartaría en silencio.
+      mandatory: true
+
+server:
+  port: ${SERVER_PORT:8081}
+  # Cierre ordenado: termina las peticiones en curso antes de apagar (útil en Kubernetes).
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      # Habilita /actuator/health/liveness y /actuator/health/readiness (sondas de Kubernetes).
+      probes:
+        enabled: true
+  info:
+    env:
+      enabled: true
+
+info:
+  app:
+    nombre: CrediYa - servicio de solicitudes
+    descripcion: Simulación, radicación y resolución de solicitudes de crédito
+
+# Configuración propia de CrediYa (clases @ConfigurationProperties).
+crediya:
+  jwt:
+    # Secreto compartido para firmar y validar los tokens JWT (HS256). SIN valor por defecto
+    # útil: el ":" vacío hace que, si falta la variable, JwtProperties falle con un mensaje claro
+    # (el servicio no arranca si el secreto falta o tiene menos de 32 caracteres). Se define en
+    # .env (local) o en un Secret (Kubernetes). Ver .env.example.
+    secret: ${JWT_SECRET:}
+    expiracion: 2h
+  simulacion:
+    # Peticiones por minuto y por IP permitidas en GET /api/simulaciones. 0 desactiva el límite
+    # (la prueba de carga con JMeter lo apaga).
+    limite-por-minuto: ${SIMULACION_LIMITE_POR_MINUTO:30}
+  outbox:
+    # Relay que publica en RabbitMQ los eventos guardados en la bandeja de salida.
+    habilitado: true
+    intervalo-ms: 1000
+    lote: 50
+    espera-confirmacion: 5s
+    # Los eventos ya publicados se borran pasados 7 días (limpieza cada hora).
+    retencion: 7d

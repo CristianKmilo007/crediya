@@ -1,0 +1,49 @@
+package co.crediya.solicitudes.infrastructure.adapter.in.web.auth;
+
+import java.util.Map;
+import java.util.Optional;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Component;
+
+/**
+ * Directorio en memoria de los tres usuarios de la demostración.
+ *
+ * <p>El login es un subdominio "genérico": no es el negocio del banco, así que vive solo en
+ * infraestructura, sin dominio ni casos de uso. En producción se reemplaza por un proveedor de
+ * identidad (Keycloak o Microsoft Entra ID) y este directorio, el controlador de login y el emisor de
+ * tokens desaparecen: el servicio solo valida los tokens que otro emite.
+ *
+ * <p>Las claves se guardan como hashes BCrypt precalculados (BCrypt incluye una sal aleatoria y es
+ * deliberadamente lento, para que un hash filtrado sea costoso de romper). Credenciales de la demo,
+ * documentadas en el README: cliente1 / cliente123, cliente2 / cliente123, analista1 / analista123.
+ */
+@Component
+class DirectorioUsuariosDemo {
+
+    private static final String HASH_CLIENTE =
+            "$2a$10$S.FjOYR6730VSQ6J2zf9Zuk/rqHAiP/xiUwVLoi9W4yYo.cdS7MWK";
+    private static final String HASH_ANALISTA =
+            "$2a$10$s8XslSXPhYkzs3XHL1/BA.HPHdjPkaIx/A5APXm/fvoSLMHJXoEqW";
+
+    private final Map<String, UsuarioDemo> usuarios = Map.of(
+            "cliente1", new UsuarioDemo("cliente1", HASH_CLIENTE, "Ana Gómez", "CLIENTE", "CLI-001"),
+            "cliente2", new UsuarioDemo("cliente2", HASH_CLIENTE, "Luis Pérez", "CLIENTE", "CLI-002"),
+            "analista1", new UsuarioDemo("analista1", HASH_ANALISTA, "Marta Ríos", "ANALISTA", null));
+
+    private final PasswordEncoder codificador;
+
+    DirectorioUsuariosDemo(PasswordEncoder codificador) {
+        this.codificador = codificador;
+    }
+
+    /**
+     * Devuelve el usuario si el nombre existe y la clave coincide. Cuando el usuario no existe se compara
+     * igual contra un hash, para que la respuesta tarde lo mismo y no revele qué usuarios existen.
+     */
+    Optional<UsuarioDemo> autenticar(String usuario, String clave) {
+        UsuarioDemo encontrado = usuarios.get(usuario);
+        String hash = encontrado != null ? encontrado.claveHash() : HASH_CLIENTE;
+        boolean coincide = codificador.matches(clave, hash);
+        return coincide && encontrado != null ? Optional.of(encontrado) : Optional.empty();
+    }
+}

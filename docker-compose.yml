@@ -1,0 +1,240 @@
+# =====================================================================
+# CrediYa: entorno local con Docker Compose
+# ---------------------------------------------------------------------
+# Este archivo levanta la infraestructura que necesitan los servicios:
+#
+#   - PostgreSQL: guarda lo que no se puede perder (solicitudes,
+#     créditos, pagos). Es una sola instancia con una base de datos por
+#     servicio: ahorra memoria y respeta la regla de DDD de que cada
+#     contexto es dueño de sus datos.
+#   - Redis: caché de la tasa del día, límite de intentos y claves de
+#     idempotencia. Son datos rápidos que pueden desaparecer.
+#   - RabbitMQ: lleva los eventos de un servicio a otro.
+#
+# Uso:
+#   docker compose up -d       levanta la infraestructura en segundo plano
+#   docker compose ps          muestra el estado y la salud
+#   docker compose --profile app up -d --build   levanta además la aplicación
+#   docker compose down        apaga (los datos quedan en el volumen)
+#   docker compose down -v     apaga y borra los datos
+#
+# Las credenciales de este archivo son solo para desarrollo local.
+# En Kubernetes salen de un Secret (ver infra/k8s).
+# =====================================================================
+name: crediya
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: crediya
+      POSTGRES_PASSWORD: crediya
+      POSTGRES_DB: postgres
+    ports:
+      # "127.0.0.1:" publica el puerto solo para esta máquina: nadie más
+      # en la red puede conectarse a la base de datos.
+      # Se usa el puerto 5440 de la máquina porque del 5432 al 5435 ya los
+      # ocupan un PostgreSQL instalado en Windows y otros proyectos en
+      # Docker. Dentro de la red de Docker los servicios siguen usando
+      # postgres:5432.
+      - "127.0.0.1:5440:5432"
+    volumes:
+      # Datos persistentes: sobreviven a "docker compose down".
+      - postgres-data:/var/lib/postgresql/data
+      # Scripts que PostgreSQL ejecuta solo la primera vez (volumen vacío).
+      - ./infra/docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Compose marca el contenedor como "healthy" cuando esta prueba pasa.
+      test: ["CMD-SHELL", "pg_isready -U crediya -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7.4-alpine
+    # Límite de memoria y política de expulsión: si la memoria se llena,
+    # Redis borra primero las claves con vencimiento menos usadas.
+    # Todas las claves de CrediYa tienen vencimiento (TTL).
+    command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    # La variante "management" incluye la consola web en http://localhost:15672
+    image: rabbitmq:4-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: crediya
+      RABBITMQ_DEFAULT_PASS: crediya
+    ports:
+      - "127.0.0.1:5672:5672"     # protocolo AMQP: el que usan los servicios
+      - "127.0.0.1:15672:15672"   # consola web de administración
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+
+  # ===================================================================
+  # Aplicación (perfil "app")
+  # -------------------------------------------------------------------
+  # Estos cuatro contenedores solo arrancan con el perfil "app":
+  #   docker compose --profile app up -d --build
+  # Un "docker compose up -d" a secas sigue levantando únicamente la
+  # infraestructura de arriba, para trabajar con los servicios desde el IDE.
+  #
+  # Los servicios leen estas variables de entorno (ver application.yml de
+  # cada uno). Dentro de la red de Docker usan los nombres de contenedor
+  # (postgres, redis, rabbitmq) y los puertos internos, no los publicados.
+  # Las credenciales son las mismas de los contenedores de infraestructura.
+  # JWT_SECRET sale del archivo .env de la raíz (Compose lo lee solo para
+  # interpolar); nunca se escribe aquí ni queda dentro de una imagen.
+  # Se escribe ${JWT_SECRET:-} (vacío si falta) y no ${JWT_SECRET:?...}: Compose
+  # interpola también los servicios de perfiles inactivos, así que con ":?" un
+  # "docker compose up -d" de solo la infraestructura fallaría sin .env.
+  # No se pierde la protección: cada servicio se niega a arrancar si el secreto
+  # está vacío o tiene menos de 32 caracteres (JwtProperties).
+  # ===================================================================
+  solicitudes:
+    profiles: ["app"]
+    build: ./services/solicitudes
+    image: crediya/solicitudes:local
+    restart: unless-stopped
+    # La JVM usa el 60 % como heap (MaxRAMPercentage); el resto es metaspace, hilos y buffers.
+    mem_limit: 1g
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: solicitudes_db
+      DB_USER: crediya
+      DB_PASSWORD: crediya
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: crediya
+      RABBITMQ_PASSWORD: crediya
+      JWT_SECRET: ${JWT_SECRET:-}
+      SERVER_PORT: "8081"
+      # Detrás de nginx, la IP del cliente llega en X-Forwarded-For (nginx la
+      # sobrescribe). Con "native" Tomcat la usa, y el límite de simulaciones
+      # por IP cuenta por cliente real y no por la IP de nginx.
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+      # Peticiones por minuto y por IP permitidas en GET /api/simulaciones (0 = sin
+      # límite). Se puede subir para una prueba de carga con JMeter:
+      #   $env:SIMULACION_LIMITE_POR_MINUTO = 100000   (PowerShell)
+      # Ver load-tests/README.md.
+      SIMULACION_LIMITE_POR_MINUTO: ${SIMULACION_LIMITE_POR_MINUTO:-30}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      # La imagen JRE no trae curl ni wget: la prueba abre un socket TCP con
+      # bash y pide la sonda de disponibilidad de Actuator.
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8081 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  cartera:
+    profiles: ["app"]
+    build: ./services/cartera
+    image: crediya/cartera:local
+    restart: unless-stopped
+    # La JVM usa el 60 % como heap (MaxRAMPercentage); el resto es metaspace, hilos y buffers.
+    mem_limit: 1g
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: cartera_db
+      DB_USER: crediya
+      DB_PASSWORD: crediya
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: crediya
+      RABBITMQ_PASSWORD: crediya
+      JWT_SECRET: ${JWT_SECRET:-}
+      SERVER_PORT: "8082"
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8082 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  notificaciones:
+    profiles: ["app"]
+    build: ./services/notificaciones
+    image: crediya/notificaciones:local
+    restart: unless-stopped
+    # La JVM usa el 60 % como heap (MaxRAMPercentage); el resto es metaspace, hilos y buffers.
+    mem_limit: 1g
+    # Este servicio no usa Redis.
+    environment:
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: notificaciones_db
+      DB_USER: crediya
+      DB_PASSWORD: crediya
+      RABBITMQ_HOST: rabbitmq
+      RABBITMQ_PORT: "5672"
+      RABBITMQ_USER: crediya
+      RABBITMQ_PASSWORD: crediya
+      JWT_SECRET: ${JWT_SECRET:-}
+      SERVER_PORT: "8083"
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8083 && printf 'GET /actuator/health/readiness HTTP/1.0\\r\\n\\r\\n' >&3 && head -n 1 <&3 | grep -q ' 200'"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 40s
+
+  web:
+    profiles: ["app"]
+    build: ./frontend
+    image: crediya/web:local
+    restart: unless-stopped
+    mem_limit: 128m
+    # Único contenedor con puerto publicado, solo para esta máquina. Cambie el
+    # puerto con CREDIYA_WEB_PORT si el 8080 está ocupado. nginx resuelve los
+    # servicios al recibir cada petición, por eso no depende de ellos.
+    ports:
+      - "127.0.0.1:${CREDIYA_WEB_PORT:-8080}:8080"
+    # Los hosts de los servicios y el resolutor DNS salen de las variables que
+    # fija el Dockerfile (solicitudes:8081, cartera:8082, notificaciones:8083 y
+    # el DNS de Docker), así que Compose no necesita pasar ninguna.
+    healthcheck:
+      # /healthz lo responde el propio nginx; la imagen trae wget (BusyBox).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  postgres-data:

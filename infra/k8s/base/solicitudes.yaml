@@ -1,0 +1,184 @@
+# =====================================================================
+# Servicio solicitudes (puerto 8081).
+# Simulación pública, solicitudes de crédito, aprobación o rechazo y emisión de tokens (login).
+#
+# Un Deployment mantiene los pods en marcha y hace las actualizaciones
+# sin interrupción (RollingUpdate). El Service del final le da un nombre
+# estable dentro del cluster: "solicitudes".
+# (Equivalente en NestJS/React: el contenedor del servicio en Docker Compose.)
+# =====================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: solicitudes
+  labels:
+    app.kubernetes.io/name: solicitudes
+    app.kubernetes.io/component: servicio
+spec:
+  # No se fija "replicas": las controla el HorizontalPodAutoscaler del final
+  # de este archivo (1 a 3). Si se fijara aquí, cada "kubectl apply" lo
+  # devolvería a ese número.
+  # Actualización sin caída: primero se crea un pod nuevo (maxSurge 1) y solo
+  # cuando está listo se retira uno viejo (maxUnavailable 0).
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: solicitudes
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: solicitudes
+        app.kubernetes.io/component: servicio
+    spec:
+      # Sin esto Kubernetes inyecta variables como REDIS_PORT=tcp://10.0.0.5:6379
+      # por cada Service del namespace. Pisarían REDIS_PORT y RABBITMQ_PORT, que
+      # la aplicación espera como número de puerto.
+      enableServiceLinks: false
+      # Seguridad del pod: la imagen crea el usuario 10001 (ver el Dockerfile).
+      # runAsNonRoot exige un identificador numérico para poder comprobarlo.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      # Espera a la infraestructura antes de arrancar la JVM, para que el pod no
+      # se reinicie en bucle mientras PostgreSQL, RabbitMQ y Redis
+      # todavía arrancan. Reutiliza la imagen del propio servicio (trae bash) y
+      # abre un socket TCP con /dev/tcp cada 2 segundos hasta que responde.
+      initContainers:
+        - name: esperar-infraestructura
+          image: crediya/solicitudes
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: crediya-config
+          command:
+            - bash
+            - -c
+            - |
+              for destino in "$DB_HOST $DB_PORT" "$RABBITMQ_HOST $RABBITMQ_PORT" "$REDIS_HOST $REDIS_PORT"; do
+                set -- $destino
+                until (echo > /dev/tcp/$1/$2) 2>/dev/null; do
+                  echo "Esperando a $1:$2..."
+                  sleep 2
+                done
+              done
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+      containers:
+        - name: solicitudes
+          # El nombre de la imagen lo ajusta cada overlay (kustomize "images").
+          image: crediya/solicitudes
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8081
+          # Configuración compartida (hosts, puertos) y secretos (claves y JWT).
+          envFrom:
+            - configMapRef:
+                name: crediya-config
+            - secretRef:
+                name: crediya-secrets
+          # Valores propios de este servicio.
+          env:
+            - name: DB_NAME
+              value: solicitudes_db
+            - name: SERVER_PORT
+              value: "8081"
+          # Sondas de Spring Boot Actuator (ver application.yml).
+          #  - startupProbe: da tiempo a que la JVM arranque (hasta 5 s x 60 = 5 min)
+          #    antes de que empiecen las otras dos.
+          #  - readinessProbe: si falla, el pod sale del Service (no recibe tráfico).
+          #  - livenessProbe: si falla varias veces, Kubernetes reinicia el contenedor.
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          # Recursos para un nodo de 2 vCPU y 8 GB. Sin límite de CPU: la JVM usa
+          # mucha CPU al arrancar y un tope la haría tardar el doble. El límite de
+          # memoria (1Gi) coincide con el de Compose; la JVM usa el 60 % como heap
+          # (unos 600 MB) y el resto queda para metaspace, hilos y buffers.
+          resources:
+            requests:
+              cpu: 150m
+              memory: 512Mi
+            limits:
+              memory: 1Gi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            # readOnlyRootFilesystem queda como mejora documentada: Tomcat y la
+            # JVM escriben en /tmp y habría que montar un volumen para ello.
+---
+# Service: nombre estable "solicitudes" dentro del cluster (igual que en Compose).
+apiVersion: v1
+kind: Service
+metadata:
+  name: solicitudes
+  labels:
+    app.kubernetes.io/name: solicitudes
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: solicitudes
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+# HorizontalPodAutoscaler: si el uso medio de CPU supera el 70 % de lo
+# solicitado (150m), agrega réplicas hasta 3; cuando baja, las retira.
+# solicitudes es el servicio que recibe la simulación pública, el más expuesto
+# a picos. Necesita metrics-server: k3s lo trae; en Docker Desktop hay que
+# instalarlo (ver infra/k8s/README.md).
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: solicitudes
+  labels:
+    app.kubernetes.io/name: solicitudes
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: solicitudes
+  minReplicas: 1
+  maxReplicas: 3
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

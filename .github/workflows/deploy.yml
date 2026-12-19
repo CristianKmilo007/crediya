@@ -1,0 +1,218 @@
+# =====================================================================
+# Despliegue manual de CrediYa a la instancia EC2 (k3s).
+#
+# Solo se lanza a mano (Actions > Deploy EC2 > Run workflow) e indica la
+# etiqueta (SHA corto) de unas imágenes que cd.yml ya publicó en Artifactory.
+#
+# Qué hace:
+#   1. Ajusta el overlay "ec2" para usar esas imágenes (kustomize edit set image).
+#   2. Renderiza los manifiestos en el runner (kubectl kustomize).
+#   3. Los aplica en la instancia por SSH (kubectl apply) y espera a que cada
+#      Deployment y StatefulSet termine de actualizarse.
+#
+# Requisitos previos: haber ejecutado infra/ec2/bootstrap.sh en la instancia y
+# configurado los secretos y variables de docs/ec2.md y docs/artifactory.md.
+#
+# Solo corre desde main: el entorno "ec2" admite únicamente esa rama (política
+# de ramas de despliegue) y el primer paso rechaza cualquier otra referencia.
+# EC2_SSH_KEY, EC2_HOST_KEY, EC2_HOST y EC2_USER pertenecen al entorno "ec2", no
+# al repositorio: ninguna otra rama o flujo puede leerlos.
+#
+# Seguridad: los runners de GitHub no tienen IP fija, así que mientras se
+# despliega el puerto 22 de la instancia debe aceptar conexiones de cualquier
+# origen (solo con llave, sin contraseña). El entorno "ec2" permite exigir una
+# aprobación manual. La alternativa de producción es AWS SSM con OIDC.
+# =====================================================================
+name: Deploy EC2
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta de las imágenes (SHA corto publicado por cd.yml)"
+        required: true
+        type: string
+      host:
+        description: "IP o nombre de la instancia (vacío = variable EC2_HOST)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Un solo despliegue a la vez, y nunca se cancela uno que ya empezó.
+concurrency:
+  group: deploy-ec2
+  cancel-in-progress: false
+
+jobs:
+  desplegar:
+    name: Desplegar en EC2
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Entorno de GitHub: allí viven los secretos de despliegue, solo main puede
+    # usarlo y exige la aprobación de un revisor antes de ejecutar.
+    environment: ec2
+    env:
+      # Todo lo que llega de fuera pasa por el entorno: nunca se interpola
+      # directamente dentro de un script (evita la inyección de comandos).
+      TAG: ${{ inputs.tag }}
+      HOST: ${{ inputs.host || vars.EC2_HOST }}
+      EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
+      REPOSITORIO: ${{ vars.ARTIFACTORY_REPOSITORY || 'crediya-docker' }}
+      REGISTRO: ${{ secrets.ARTIFACTORY_REGISTRY }}
+      # La llave privada (EC2_SSH_KEY) NO está aquí: solo la reciben los dos pasos
+      # que la necesitan (comprobar que existe y escribirla), cada uno en su "env".
+      # Línea de la llave pública del servidor (la imprime bootstrap.sh).
+      HOST_KEY: ${{ secrets.EC2_HOST_KEY }}
+    steps:
+      # Primera barrera: solo se despliega desde main.
+      - name: Rechazar ramas que no sean main
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::Solo se despliega desde main (referencia actual: $GITHUB_REF)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+
+      - name: Comprobar datos de entrada y secretos
+        env:
+          # Solo se comprueba que no esté vacía; nunca se imprime.
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          fallo=0
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+            echo "::error::La etiqueta (tag) está vacía o tiene caracteres no permitidos."; fallo=1
+          fi
+          # El host debe empezar por letra o dígito (nunca por "-", que ssh leería
+          # como una opción) y no puede llevar espacios ni otros caracteres.
+          if ! [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]; then
+            echo "::error::Indique el host (entrada 'host' o variable EC2_HOST): una IP o un nombre sin espacios."; fallo=1
+          fi
+          if ! [[ "$EC2_USER" =~ ^[a-z_][a-z0-9_-]*$ ]]; then
+            echo "::error::La variable EC2_USER tiene caracteres no permitidos."; fallo=1
+          fi
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::Falta el secreto EC2_SSH_KEY. Vea docs/ec2.md."; fallo=1
+          fi
+          if [ -z "$HOST_KEY" ]; then
+            echo "::warning::No hay secreto EC2_HOST_KEY: se usará ssh-keyscan (confianza en el primer uso). Vea docs/ec2.md."
+          fi
+          if [ -z "$REGISTRO" ]; then
+            echo "::error::Falta el secreto ARTIFACTORY_REGISTRY. Vea docs/artifactory.md."; fallo=1
+          fi
+          exit "$fallo"
+
+      # La llave privada se escribe con permisos 600 (SSH la rechaza si otros
+      # usuarios pueden leerla) y se borra con el runner al terminar. Se quitan
+      # los retornos de carro (\r) por si el secreto se pegó desde Windows.
+      #
+      # known_hosts se arma con la IP o el nombre ACTUAL y la llave pública fija del
+      # servidor: la IP cambia en cada encendido, la llave del servidor no (vive
+      # en el disco raíz). Con StrictHostKeyChecking=yes, SSH se niega a conectar
+      # si el servidor presenta otra llave.
+      #
+      # Se crea ~/.ssh/config con el alias "crediya-ec2": todas las llamadas
+      # posteriores usan ese alias y comparten las mismas opciones. HOST y
+      # EC2_USER ya se validaron, así que no pueden inyectar líneas.
+      #
+      # Primera conexión sin EC2_HOST_KEY: justo después de encender la instancia,
+      # sshd puede tardar en responder y ssh-keyscan devolvería un archivo vacío.
+      # Por eso el escaneo se repite hasta 6 veces, separadas por 10 segundos.
+      - name: Preparar SSH
+        env:
+          # Solo este paso recibe la llave privada.
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/ec2_key
+          chmod 600 ~/.ssh/ec2_key
+          if [ -n "$HOST_KEY" ]; then
+            # Se conservan solo el tipo y la llave (se descarta un comentario final).
+            llave="$(printf '%s' "$HOST_KEY" | tr -d '\r' | awk 'NR==1 {print $1, $2}')"
+            printf '%s %s\n' "$HOST" "$llave" > ~/.ssh/known_hosts
+          else
+            echo "::warning::No hay secreto EC2_HOST_KEY: se confía en la llave que entregue el servidor ahora (confianza en el primer uso). Guárdela en el secreto para detectar suplantaciones."
+            for intento in 1 2 3 4 5 6; do
+              ssh-keyscan -T 10 -- "$HOST" > ~/.ssh/known_hosts 2>/dev/null || true
+              if [ -s ~/.ssh/known_hosts ]; then break; fi
+              echo "ssh-keyscan aún no obtiene la llave (intento $intento de 6)."
+              if [ "$intento" -lt 6 ]; then sleep 10; fi
+            done
+          fi
+          if ! [ -s ~/.ssh/known_hosts ]; then
+            echo "::error::No fue posible obtener la llave del servidor. Revise que la instancia esté encendida y el puerto 22 abierto."
+            exit 1
+          fi
+          {
+            echo "Host crediya-ec2"
+            echo "  HostName $HOST"
+            echo "  User $EC2_USER"
+            echo "  IdentityFile $HOME/.ssh/ec2_key"
+            echo "  IdentitiesOnly yes"
+            echo "  UserKnownHostsFile $HOME/.ssh/known_hosts"
+            echo "  StrictHostKeyChecking yes"
+            echo "  BatchMode yes"
+            echo "  ConnectTimeout 10"
+          } > ~/.ssh/config
+
+      # Tras encender la instancia, sshd puede tardar un poco en responder:
+      # hasta 6 intentos, separados por 10 segundos.
+      - name: Esperar a que SSH responda
+        run: |
+          for intento in 1 2 3 4 5 6; do
+            if ssh crediya-ec2 true; then
+              echo "SSH responde (intento $intento)."
+              exit 0
+            fi
+            echo "SSH aún no responde (intento $intento de 6)."
+            sleep 10
+          done
+          echo "::error::No fue posible conectar por SSH. Revise que la instancia esté encendida, el puerto 22 abierto y el host correcto."
+          exit 1
+
+      # kustomize "edit set image" reescribe la sección images: del overlay, solo
+      # en la copia del runner (no se sube nada al repositorio).
+      - name: Fijar las imágenes del overlay
+        working-directory: infra/k8s/overlays/ec2
+        run: |
+          for nombre in solicitudes cartera notificaciones web; do
+            kustomize edit set image "crediya/${nombre}=${REGISTRO}/${REPOSITORIO}/${nombre}:${TAG}"
+          done
+
+      - name: Renderizar los manifiestos
+        run: |
+          kubectl kustomize infra/k8s/overlays/ec2 > "$RUNNER_TEMP/manifiestos.yaml"
+          echo "Imágenes que se desplegarán:"
+          # Acepta "image: x" y "- image: x" (initContainers y contenedores).
+          # GitHub ya enmascara el valor de los secretos en el registro: no hace
+          # falta ocultarlo a mano.
+          awk '/^[[:space:]]*(-[[:space:]]+)?image:/ {print $NF}' "$RUNNER_TEMP/manifiestos.yaml" | sort -u
+
+      # En una sesión SSH no interactiva no se carga .bashrc, así que
+      # KUBECONFIG se fija a mano. El YAML viaja por la entrada estándar.
+      - name: Aplicar en la instancia
+        run: |
+          ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; kubectl apply -f -' < infra/k8s/namespace.yaml
+          ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; kubectl apply -f -' < "$RUNNER_TEMP/manifiestos.yaml"
+
+      # Espera hasta 5 minutos por cada pieza. Si alguna falla, muestra el
+      # estado de los pods para ver el motivo (ImagePullBackOff, CrashLoop...).
+      - name: Esperar a que termine el despliegue
+        run: |
+          ssh crediya-ec2 'bash -s' <<'REMOTO'
+          export KUBECONFIG=$HOME/.kube/config
+          fallo=0
+          for obj in statefulset/postgres statefulset/redis statefulset/rabbitmq \
+                     deployment/solicitudes deployment/cartera deployment/notificaciones deployment/web; do
+            kubectl -n crediya rollout status "$obj" --timeout=300s || fallo=1
+          done
+          if [ "$fallo" -ne 0 ]; then
+            echo "--- Estado de los pods ---"
+            kubectl -n crediya get pods -o wide
+            kubectl -n crediya describe pods | tail -n 80
+          fi
+          exit "$fallo"
+          REMOTO

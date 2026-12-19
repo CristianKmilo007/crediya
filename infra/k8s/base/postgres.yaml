@@ -1,0 +1,128 @@
+# =====================================================================
+# PostgreSQL: una instancia con una base de datos por servicio.
+#
+# StatefulSet de una réplica: a diferencia de un Deployment, conserva la
+# identidad del pod (postgres-0) y su volumen entre reinicios. El
+# volumeClaimTemplates crea el PersistentVolumeClaim "datos-postgres-0".
+# (Equivalente en Compose: el volumen postgres-data.)
+#
+# Seguridad: se mantiene el usuario de la imagen oficial. Su entrypoint
+# arranca como root solo para ajustar los permisos del volumen y luego
+# baja a "postgres" con gosu; por eso NO se usa runAsNonRoot ni se
+# eliminan todas las capacidades aquí. Es una limitación documentada
+# (ver infra/k8s/README.md); lo ideal en producción es un servicio de base de
+# datos administrado.
+# =====================================================================
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+    app.kubernetes.io/component: infraestructura
+spec:
+  serviceName: postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: postgres
+        app.kubernetes.io/component: infraestructura
+    spec:
+      # Sin esto Kubernetes inyecta variables como REDIS_PORT=tcp://... por cada
+      # Service del namespace y pisarían las variables de configuración.
+      enableServiceLinks: false
+      containers:
+        - name: postgres
+          image: postgres:17-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: postgres
+              containerPort: 5432
+          env:
+            # Usuario y clave vienen del Secret crediya-secrets.
+            - name: POSTGRES_USER
+              valueFrom:
+                secretKeyRef:
+                  name: crediya-secrets
+                  key: DB_USER
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: crediya-secrets
+                  key: DB_PASSWORD
+            - name: POSTGRES_DB
+              value: postgres
+            # El volumen se monta en /var/lib/postgresql/data y PostgreSQL se niega
+            # a iniciar si ve archivos extraños en la raíz del montaje (por ejemplo
+            # "lost+found"). Con un subdirectorio propio se evita el problema.
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          volumeMounts:
+            - name: datos
+              mountPath: /var/lib/postgresql/data
+            # Scripts de /docker-entrypoint-initdb.d: se ejecutan solo la primera vez
+            # (volumen vacío) y crean las tres bases de datos.
+            - name: init
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+          # Las pruebas son las del healthcheck de Compose. Se ejecutan con "sh -c"
+          # para leer POSTGRES_USER del entorno del contenedor. Llevan "-h 127.0.0.1"
+          # (TCP) a propósito: el servidor temporal que el entrypoint usa para correr
+          # los scripts de inicio escucha solo en el socket Unix, así que la sonda
+          # falla mientras dura y el pod no recibe tráfico antes de tiempo.
+          startupProbe:
+            exec:
+              command: ["sh", "-c", 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres']
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres']
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["sh", "-c", 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres']
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 512Mi
+      volumes:
+        - name: init
+          configMap:
+            name: postgres-init
+  volumeClaimTemplates:
+    - metadata:
+        name: datos
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        # Sin storageClassName se usa la clase por defecto del cluster
+        # (hostpath en Docker Desktop, local-path en k3s).
+        resources:
+          requests:
+            storage: 2Gi
+---
+# Service: el nombre "postgres" es el host que usan los servicios (DB_HOST).
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  labels:
+    app.kubernetes.io/name: postgres
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: postgres

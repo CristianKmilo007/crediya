@@ -1,0 +1,68 @@
+# =====================================================================
+# Overlay "ec2": k3s en una instancia EC2, con las imágenes en Artifactory.
+#
+# Diferencias con la base:
+#   - Las imágenes salen de JFrog Artifactory (registro privado), con el
+#     Secret de descarga "artifactory-pull".
+#   - Un Ingress de Traefik (el que trae k3s) publica la web en el puerto 80.
+#   - nginx confía en X-Forwarded-For solo si viene de un pod de k3s.
+#   - El límite de simulaciones por minuto es más alto.
+#
+# El CD (GitHub Actions) reemplaza el registro y la etiqueta con:
+#   kustomize edit set image crediya/solicitudes=<registro>/crediya-docker/solicitudes:<sha>
+# =====================================================================
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+# El namespace de la base no alcanza a los recursos que agrega este overlay
+# (el Ingress): se repite aquí para que también lo reciban.
+namespace: crediya
+
+resources:
+  - ../../base
+  - ingress.yaml
+
+# Valores de relleno: "registry.example.com" no existe. El CD los sustituye por
+# el registro real y por la etiqueta del commit (nunca "latest" en producción).
+images:
+  - name: crediya/solicitudes
+    newName: registry.example.com/crediya-docker/solicitudes
+    newTag: latest
+  - name: crediya/cartera
+    newName: registry.example.com/crediya-docker/cartera
+    newTag: latest
+  - name: crediya/notificaciones
+    newName: registry.example.com/crediya-docker/notificaciones
+    newTag: latest
+  - name: crediya/web
+    newName: registry.example.com/crediya-docker/web
+    newTag: latest
+
+configMapGenerator:
+  # "merge" agrega o reemplaza claves del ConfigMap crediya-config de la base.
+  - name: crediya-config
+    behavior: merge
+    literals:
+      # Detrás de Traefik, y según cómo k3s entregue el tráfico, nginx puede ver
+      # una IP interna en vez de la del cliente. Si todos los usuarios comparten
+      # una IP, el límite de 30 simulaciones por minuto los cuenta como uno solo
+      # y bloquea a todos. Se sube a 120 como margen de seguridad; con la IP real
+      # (Traefik con externalTrafficPolicy Local) cada cliente sigue limitado.
+      - SIMULACION_LIMITE_POR_MINUTO=120
+      # Rango de pods de k3s (donde corre Traefik): nginx acepta X-Forwarded-For
+      # solo si la conexión viene de ahí. Un cliente no puede falsificar su IP:
+      # se toma la primera dirección no confiable contando desde la derecha.
+      - CREDIYA_REAL_IP_FROM=10.42.0.0/16
+
+patches:
+  # Credencial para descargar las imágenes privadas de Artifactory. El Secret
+  # "artifactory-pull" lo crea el script de arranque de la instancia (T8).
+  # Se agrega a todos los Deployment (los de infraestructura usan imágenes
+  # públicas y no lo necesitan).
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/imagePullSecrets
+        value:
+          - name: artifactory-pull

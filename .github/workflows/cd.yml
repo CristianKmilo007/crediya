@@ -1,0 +1,138 @@
+# =====================================================================
+# CD de CrediYa: entrega continua de imágenes.
+#
+# Cuando el CI termina en verde para un push a la rama main (o se lanza a mano
+# desde main), construye las cuatro imágenes de Docker y las publica en JFrog
+# Artifactory con el SHA corto del commit como etiqueta. NO despliega: el
+# despliegue es manual (deploy.yml).
+#
+# Por qué "workflow_run" y no "push": así nunca se publica un commit cuyo CI
+# falló. Atención: GitHub solo dispara un workflow_run si este archivo ya está
+# en la rama por defecto del repositorio (main).
+#
+# Si faltan los secretos de Artifactory, el flujo termina bien con un aviso
+# que apunta a docs/artifactory.md. Así un repositorio recién subido no se
+# llena de ejecuciones en rojo antes de crear la cuenta.
+#
+# Secretos: ARTIFACTORY_REGISTRY, ARTIFACTORY_USER, ARTIFACTORY_TOKEN.
+# Variable opcional: ARTIFACTORY_REPOSITORY (por defecto crediya-docker).
+# =====================================================================
+name: CD
+
+on:
+  workflow_run:
+    workflows: ["CI"]        # el "name:" exacto de ci.yml
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Dos publicaciones a la vez podrían pisarse: se hacen en fila, sin cancelar.
+concurrency:
+  group: cd-publicar
+  cancel-in-progress: false
+
+jobs:
+  # -------------------------------------------------------------------
+  # Comprueba que Artifactory esté configurado. Los secretos se pasan por
+  # entorno y solo se comprueba que no estén vacíos: nunca se imprimen.
+  # -------------------------------------------------------------------
+  verificar:
+    name: Comprobar configuración de Artifactory
+    # Solo se publica si el CI terminó bien, fue un push y fue a main de ESTE
+    # repositorio (no de un fork con otra "main"); o a mano desde main. Cualquier
+    # otro caso (CI en rojo, pull request, otra rama) omite todo el flujo.
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
+       github.event.workflow_run.event == 'push') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      configurado: ${{ steps.revisar.outputs.configurado }}
+    env:
+      ARTIFACTORY_REGISTRY: ${{ secrets.ARTIFACTORY_REGISTRY }}
+      ARTIFACTORY_USER: ${{ secrets.ARTIFACTORY_USER }}
+      ARTIFACTORY_TOKEN: ${{ secrets.ARTIFACTORY_TOKEN }}
+    steps:
+      - id: revisar
+        run: |
+          if [ -n "$ARTIFACTORY_REGISTRY" ] && [ -n "$ARTIFACTORY_USER" ] && [ -n "$ARTIFACTORY_TOKEN" ]; then
+            echo "configurado=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configurado=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Faltan secretos de Artifactory (ARTIFACTORY_REGISTRY, ARTIFACTORY_USER, ARTIFACTORY_TOKEN). No se publican imágenes. Vea docs/artifactory.md."
+          fi
+
+  # -------------------------------------------------------------------
+  # Construye y publica una imagen por cada elemento de la matriz.
+  # -------------------------------------------------------------------
+  imagenes:
+    name: Imagen ${{ matrix.nombre }}
+    needs: verificar
+    if: needs.verificar.outputs.configurado == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nombre: solicitudes
+            contexto: services/solicitudes
+          - nombre: cartera
+            contexto: services/cartera
+          - nombre: notificaciones
+            contexto: services/notificaciones
+          - nombre: web
+            contexto: frontend
+    env:
+      # Nombre completo sin etiqueta: <registro>/<repositorio>/<nombre>.
+      IMAGEN: ${{ secrets.ARTIFACTORY_REGISTRY }}/${{ vars.ARTIFACTORY_REPOSITORY || 'crediya-docker' }}/${{ matrix.nombre }}
+    steps:
+      # En workflow_run, GITHUB_SHA es el último commit de main, que puede ser
+      # posterior al que probó el CI: se usa explícitamente el SHA de esa
+      # ejecución. En una ejecución manual se usa el SHA de la ejecución.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      # Etiqueta de la imagen: los 7 primeros caracteres de ese commit.
+      - id: sha
+        env:
+          SHA_COMPLETO: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: echo "corto=${SHA_COMPLETO::7}" >> "$GITHUB_OUTPUT"
+
+      # Buildx es el constructor moderno de Docker (caché de GitHub, plataformas).
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ${{ secrets.ARTIFACTORY_REGISTRY }}
+          username: ${{ secrets.ARTIFACTORY_USER }}
+          password: ${{ secrets.ARTIFACTORY_TOKEN }}
+
+      # Genera las etiquetas OCI (origen, revisión, fecha) y la etiqueta de la imagen.
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGEN }}
+          tags: type=raw,value=${{ steps.sha.outputs.corto }}
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.contexto }}
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          # La instancia EC2 (m7i-flex) es x86: no hace falta construir para ARM.
+          platforms: linux/amd64
+          # Una caché de GitHub por imagen: las capas de Maven y npm se reutilizan.
+          cache-from: type=gha,scope=${{ matrix.nombre }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.nombre }}
+
+      - name: Resumen
+        run: echo "Publicada ${IMAGEN}:${{ steps.sha.outputs.corto }}" >> "$GITHUB_STEP_SUMMARY"

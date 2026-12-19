@@ -1,0 +1,20 @@
+# Lo que NO viaja al contexto de construcción de Docker.
+
+# Dependencias y resultados: la imagen los regenera con "npm ci" y "ng build".
+node_modules/
+dist/
+.angular/
+coverage/
+
+# Secretos y configuración local: nunca entran a una imagen.
+.env
+.env.*
+*.env
+
+# Editores e IDEs
+.idea/
+.vscode/
+
+# Git y registros
+.git/
+*.log
