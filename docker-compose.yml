@@ -124,6 +124,11 @@ services:
       # sobrescribe). Con "native" Tomcat la usa, y el límite de simulaciones
       # por IP cuenta por cliente real y no por la IP de nginx.
       SERVER_FORWARD_HEADERS_STRATEGY: native
+      # Peticiones por minuto y por IP permitidas en GET /api/simulaciones (0 = sin
+      # límite). Se puede subir para una prueba de carga con JMeter:
+      #   $env:SIMULACION_LIMITE_POR_MINUTO = 100000   (PowerShell)
+      # Ver load-tests/README.md.
+      SIMULACION_LIMITE_POR_MINUTO: ${SIMULACION_LIMITE_POR_MINUTO:-30}
     depends_on:
       postgres:
         condition: service_healthy

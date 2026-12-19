@@ -96,6 +96,11 @@ servidor").
 
 ### Límite de simulaciones en Docker Desktop
 
+Compose pasa la variable `SIMULACION_LIMITE_POR_MINUTO` a solicitudes (30 por
+defecto, `0` lo desactiva). Para una prueba de carga súbala antes de levantar la
+pila, por ejemplo `$env:SIMULACION_LIMITE_POR_MINUTO = 100000` en PowerShell o una
+línea en `.env`; ver `load-tests/README.md`. Vuelva al valor normal al terminar.
+
 El límite es de 30 simulaciones por minuto y por IP. En Docker Desktop todo el
 tráfico del navegador llega a nginx desde la IP de la puerta de enlace del
 puente de Docker, así que **el navegador y la prueba de humo comparten un solo
