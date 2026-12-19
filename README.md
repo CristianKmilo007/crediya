@@ -78,12 +78,18 @@ Más detalle, con diagramas de secuencia y las decisiones: [`docs/arquitectura.m
 ### Paso común: el archivo `.env`
 
 Los servicios necesitan `JWT_SECRET` (mínimo 32 caracteres). Cree el archivo `.env`
-de la raíz (Git lo ignora; la plantilla es `.env.example`) con un valor aleatorio:
+de la raíz (Git lo ignora; la plantilla es `.env.example`) con un valor aleatorio.
+El comando **solo lo crea si no existe**: si ya tiene un `.env` (con sus propios
+valores, por ejemplo `CREDIYA_WEB_PORT`), lo deja intacto.
 
 ```powershell
-$bytes = New-Object byte[] 32
-[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
-"JWT_SECRET=" + (($bytes | ForEach-Object { $_.ToString('x2') }) -join '') | Set-Content -Encoding ascii .env
+if (Test-Path .env) {
+    Write-Host '.env ya existe y se dejó sin cambios. Verifique que tenga JWT_SECRET de 32 o más caracteres.'
+} else {
+    $bytes = New-Object byte[] 32
+    [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    "JWT_SECRET=" + (($bytes | ForEach-Object { $_.ToString('x2') }) -join '') | Set-Content -Encoding ascii .env
+}
 ```
 
 ### Opción A: infraestructura en Docker, servicios desde el IDE y `ng serve`
