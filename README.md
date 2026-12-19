@@ -1,0 +1,235 @@
+# CrediYa
+
+CrediYa es una aplicación de demostración de **crédito bancario**: un cliente
+simula un crédito y lo solicita; un analista lo aprueba o lo rechaza; el crédito
+aprobado se **desembolsa** y entra a la cartera; el cliente **paga sus cuotas**, y
+cada paso deja una **notificación**. Está construida para usar, de forma real y
+explicable, las 14 tecnologías de la vacante: tres servicios Spring Boot con su
+propia base de datos, un frontend Angular, eventos por RabbitMQ, Redis,
+contenedores, Kubernetes, CI/CD hacia Artifactory y EC2, y una prueba de carga con
+JMeter.
+
+> Estado honesto: el código, las pruebas, Docker Compose y la prueba de humo se
+> ejecutaron en esta máquina. **Nunca se ejecutaron** los flujos de GitHub
+> Actions, Artifactory, EC2 ni JMeter, y Kubernetes solo se renderizó. Vea
+> [Estado](#estado).
+
+## Las 14 tecnologías de la vacante
+
+| # | Tecnología | Dónde se usa | Para qué |
+|---|---|---|---|
+| 1 | **Java 21** | `services/*/src/main/java` | Los tres servicios: `record`, interfaces `sealed`, `switch` con patrones |
+| 2 | **JavaScript** | `frontend/src` (TypeScript, que compila a JavaScript) y `frontend/proxy.conf.mjs` (JavaScript puro) | Toda la lógica del navegador; el proxy de desarrollo |
+| 3 | **Angular 21** | `frontend/` | SPA con componentes standalone, *signals*, rutas perezosas, guards e interceptors |
+| 4 | **Spring Boot 4.2** | `services/solicitudes`, `services/cartera`, `services/notificaciones` | API REST, seguridad (OAuth2 resource server), JPA, mensajería, Actuator |
+| 5 | **PostgreSQL 17** | `services/*/src/main/resources/db/migration` (Flyway), `infra/docker/postgres/init` | Una base por servicio: `solicitudes_db`, `cartera_db`, `notificaciones_db` |
+| 6 | **Redis 7.4** | `services/solicitudes/.../adapter/in/web/LimiteSimulacionInterceptor.java`, `.../adapter/out/cache/TasaVigenteLector.java`, `services/cartera/.../adapter/out/cache/IdempotenciaPagoRedisAdapter.java` | Límite de peticiones, caché de la tasa vigente e idempotencia de pagos |
+| 7 | **RabbitMQ 4** | `services/*/.../RabbitConfig.java`, `.../adapter/out/messaging/OutboxRelay.java`, los `*Listener.java` | Eventos entre servicios con *outbox*, confirmaciones, reintentos y colas de mensajes muertos |
+| 8 | **Amazon EC2** | `infra/ec2/bootstrap.sh`, `docs/ec2.md`, `.github/workflows/deploy.yml` | Una instancia con k3s donde se despliega la pila |
+| 9 | **Docker** | `services/*/Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml` | Imágenes multietapa y la pila local completa |
+| 10 | **Kubernetes** | `infra/k8s/base`, `infra/k8s/overlays/local`, `infra/k8s/overlays/ec2` | Manifiestos con kustomize, sondas, HPA, Ingress de Traefik |
+| 11 | **Git** | rama `feat/crediya-demo`, `.gitattributes`, `.gitignore` | Commits convencionales pequeños, uno por unidad de trabajo |
+| 12 | **JMeter 5.6** | `load-tests/simulaciones.jmx`, `load-tests/ejecutar.ps1` | Prueba de carga de `GET /api/simulaciones` con informe HTML |
+| 13 | **Artifactory** | `.github/workflows/cd.yml`, `docs/artifactory.md` | Registro de las imágenes (y espejo opcional de Maven) |
+| 14 | **DDD** | `services/*/src/main/java/co/crediya/*/domain` | Contextos delimitados, agregados, objetos de valor y eventos de dominio |
+
+Además: GitHub Actions (`.github/workflows/`), Flyway, Testcontainers, ArchUnit,
+Vitest y Tailwind con la biblioteca de componentes Zard UI.
+
+## La arquitectura en breve
+
+Tres **contextos delimitados**, cada uno un servicio Spring Boot con su propia base
+de datos (una instancia de PostgreSQL con tres bases). Cada servicio usa
+**arquitectura hexagonal** (`domain` ← `application` ← `infrastructure`, vigilada
+por ArchUnit). Los servicios **no se llaman por HTTP**: se comunican solo con
+**eventos** por RabbitMQ, publicados con el patrón *transactional outbox*. Redis
+sirve de caché, límite de peticiones e idempotencia. El navegador habla con un
+solo origen: nginx (contenedor `web`) sirve la SPA Angular y reenvía `/api` al
+servicio correcto.
+
+```mermaid
+flowchart LR
+    nav["Navegador"] --> web["web: nginx + Angular"]
+    web -->|"/api/auth, /api/simulaciones, /api/solicitudes"| sol["solicitudes :8081"]
+    web -->|"/api/creditos"| car["cartera :8082"]
+    web -->|"/api/notificaciones"| not["notificaciones :8083"]
+    sol --> pg[("PostgreSQL: 3 bases")]
+    car --> pg
+    not --> pg
+    sol --> rd[("Redis")]
+    car --> rd
+    sol -->|"solicitud.aprobada, solicitud.rechazada"| mq{{"RabbitMQ: crediya.eventos"}}
+    car -->|"credito.desembolsado, pago.aplicado"| mq
+    mq --> car
+    mq --> not
+```
+
+Más detalle, con diagramas de secuencia y las decisiones: [`docs/arquitectura.md`](docs/arquitectura.md).
+
+## Inicio rápido
+
+### Requisitos
+
+- **Java 21** (con `JAVA_HOME`), **Node 22** (con npm 10) y **Docker Desktop**.
+- Opcionales: **JMeter** (prueba de carga) y **Kubernetes** de Docker Desktop
+  (overlay local).
+- Los comandos de abajo son de **PowerShell**, desde la raíz del repositorio.
+
+### Paso común: el archivo `.env`
+
+Los servicios necesitan `JWT_SECRET` (mínimo 32 caracteres). Cree el archivo `.env`
+de la raíz (Git lo ignora; la plantilla es `.env.example`) con un valor aleatorio:
+
+```powershell
+$bytes = New-Object byte[] 32
+[Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+"JWT_SECRET=" + (($bytes | ForEach-Object { $_.ToString('x2') }) -join '') | Set-Content -Encoding ascii .env
+```
+
+### Opción A: infraestructura en Docker, servicios desde el IDE y `ng serve`
+
+Para desarrollar. Ver también el README de cada servicio.
+
+```powershell
+docker compose up -d --wait            # PostgreSQL (127.0.0.1:5440), Redis, RabbitMQ
+```
+
+En tres terminales, cada una abierta en la raíz del repositorio (o tres configuraciones de ejecución del IDE):
+
+```powershell
+cd services\solicitudes;    .\mvnw.cmd spring-boot:run     # terminal 1, puerto 8081
+cd services\cartera;        .\mvnw.cmd spring-boot:run     # terminal 2, puerto 8082
+cd services\notificaciones; .\mvnw.cmd spring-boot:run     # terminal 3, puerto 8083
+```
+
+Y el frontend:
+
+```powershell
+cd frontend
+npm ci
+npm start                                                  # http://localhost:4200
+```
+
+`npm start` reenvía `/api/...` a los tres puertos (`frontend/proxy.conf.mjs`).
+Guía del frontend: [`frontend/README.md`](frontend/README.md).
+
+### Opción B: todo en Docker Compose
+
+```powershell
+docker compose --profile app up -d --build --wait
+```
+
+La primera construcción tarda varios minutos. Abra <http://localhost:8080>. La
+consola de RabbitMQ está en <http://localhost:15672> (usuario y clave `crediya`).
+Detenga antes los servicios que tenga abiertos en el IDE: compartirían las colas.
+Luego la prueba de humo (recorre el flujo completo y falla en el primer error):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test.ps1
+```
+
+Guía: [`infra/docker/README.md`](infra/docker/README.md).
+
+### Opción C: Kubernetes local (Docker Desktop)
+
+Requiere activar Kubernetes en Docker Desktop (*Settings > Kubernetes*). Detenga
+antes los contenedores de la aplicación de Compose.
+
+```powershell
+docker compose --profile app build                       # construye las imágenes crediya/*:local
+kubectl apply -f infra/k8s/namespace.yaml
+Copy-Item infra/k8s/secrets.env.example infra/k8s/secrets.env   # edite los valores (JWT_SECRET de 32+ caracteres)
+kubectl create secret generic crediya-secrets --from-env-file=infra/k8s/secrets.env -n crediya
+kubectl apply -k infra/k8s/overlays/local
+kubectl get pods -n crediya -w                           # espere a que todo quede 1/1 Running
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test.ps1 -BaseUrl http://localhost:30080
+```
+
+La aplicación queda en <http://localhost:30080>. Para solo ver los manifiestos
+sin cluster: `kubectl kustomize infra/k8s/overlays/local`. Guía:
+[`infra/k8s/README.md`](infra/k8s/README.md).
+
+### Usuarios de demostración
+
+| Usuario | Clave | Rol | Nombre |
+|---|---|---|---|
+| `cliente1` | `cliente123` | CLIENTE (`CLI-001`) | Ana Gómez |
+| `cliente2` | `cliente123` | CLIENTE (`CLI-002`) | Luis Pérez |
+| `analista1` | `analista123` | ANALISTA | Marta Ríos |
+
+Son solo de demostración (en memoria, con clave BCrypt). Un cliente simula (sin
+ingresar), solicita y paga; el analista aprueba o rechaza desde `/analista`.
+
+## Pruebas
+
+```powershell
+Push-Location services\solicitudes; .\mvnw.cmd -B test; Pop-Location     # unitarias, MockMvc y ArchUnit (sin Docker)
+Push-Location services\solicitudes; .\mvnw.cmd -B verify; Pop-Location   # además las de integración *IT (Testcontainers, con Docker)
+Push-Location frontend; npm test; Pop-Location                            # Vitest, una sola ejecución
+```
+
+Niveles, qué prueba cada uno y cómo correrlo: [`docs/pruebas.md`](docs/pruebas.md).
+
+## CI/CD, Artifactory, EC2 y prueba de carga
+
+- **CI/CD** (GitHub Actions): `ci.yml` prueba cada cambio, `cd.yml` publica las
+  imágenes desde `main`, `deploy.yml` despliega a mano a EC2. Guía:
+  [`docs/ci-cd.md`](docs/ci-cd.md).
+- **Artifactory**: cuenta, repositorio Docker, token y secretos:
+  [`docs/artifactory.md`](docs/artifactory.md).
+- **EC2**: instancia, k3s, secretos y despliegue paso a paso:
+  [`docs/ec2.md`](docs/ec2.md).
+- **Prueba de carga** con JMeter (`GET /api/simulaciones`, informe HTML y resumen
+  con código de salida): [`load-tests/README.md`](load-tests/README.md).
+
+## Estructura del proyecto
+
+| Carpeta | Contenido |
+|---|---|
+| `.github/workflows/` | Flujos de GitHub Actions: `ci.yml`, `cd.yml`, `deploy.yml` |
+| `docs/` | Arquitectura, pruebas, entrevista, CI/CD, Artifactory y EC2 |
+| `frontend/` | La SPA Angular 21 (`src/app`, `nginx`, `Dockerfile`) |
+| `infra/docker/` | Guía de Compose y scripts SQL de inicio de PostgreSQL |
+| `infra/ec2/` | `bootstrap.sh`: prepara k3s en la instancia |
+| `infra/k8s/` | Manifiestos kustomize: `base` y overlays `local` y `ec2` |
+| `load-tests/` | Plan de JMeter, datos CSV y el ejecutor `ejecutar.ps1` |
+| `odd/tasks/` | Plan de trabajo de la construcción (tareas y evidencias) |
+| `scripts/` | `smoke-test.ps1`, la prueba de humo de punta a punta |
+| `services/solicitudes/` | Contexto de solicitudes: simulación, solicitud, aprobación, login (emisor del JWT) |
+| `services/cartera/` | Contexto de cartera: créditos, cuotas, pagos, movimientos |
+| `services/notificaciones/` | Contexto de notificaciones: consume eventos y envía SMS simulados |
+| `docker-compose.yml` | Infraestructura y, con el perfil `app`, la aplicación |
+| `.env.example` | Plantilla de las variables compartidas (`.env` real, ignorado por Git) |
+
+## Estado
+
+**Verificado en esta máquina:** las pruebas de los tres servicios y del frontend,
+la construcción de las imágenes, la pila completa en Docker Compose con la prueba
+de humo (10 pasos, en Windows PowerShell 5.1 y PowerShell 7), y la comprobación
+manual en el navegador de los flujos del cliente y del analista.
+
+**Nunca se ejecutó:**
+
+- Los flujos de **GitHub Actions** (`ci.yml`, `cd.yml`, `deploy.yml`): solo se
+  analizó su sintaxis y se probaron sus scripts por separado.
+- **Artifactory**: no hay cuenta; la publicación de imágenes no se probó.
+- **EC2**: no hay instancia; `infra/ec2/bootstrap.sh` y el despliegue por SSH no
+  se probaron.
+- **JMeter**: no está instalado; el plan se revisó leyéndolo, y el resumen de
+  resultados de `ejecutar.ps1` se probó solo con archivos JTL hechos a mano.
+- **Kubernetes**: los manifiestos se **renderizaron** con `kubectl kustomize`, pero
+  no se aplicaron a ningún cluster.
+
+Los límites aceptados y lo que faltaría para producción están en
+[`docs/entrevista.md`](docs/entrevista.md).
+
+## Siguientes pasos que solo usted puede dar
+
+1. **Crear el repositorio en GitHub y subir el código** (recomendado: público;
+   vea `docs/ec2.md`, paso 6).
+2. **Crear la cuenta de JFrog y el token** de acceso, y cargar los secretos en
+   GitHub (`docs/artifactory.md`).
+3. **Lanzar la instancia EC2 y ejecutar el script de preparación**
+   `infra/ec2/bootstrap.sh` (`docs/ec2.md`).
+4. **Instalar JMeter** (`load-tests/README.md`, paso 1).
+5. **Activar Kubernetes en Docker Desktop** para probar el overlay local.
