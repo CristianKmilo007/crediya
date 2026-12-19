@@ -1,8 +1,9 @@
 # Despliegue en AWS EC2 (paso a paso)
 
 Esta guía lleva CrediYa a una instancia **EC2** con **k3s** (Kubernetes ligero).
-Todo lo que se hace en la consola de AWS lo hace usted; Claude no tiene ni debe
-recibir sus claves de AWS. Reserve unos 45 minutos la primera vez.
+Todo lo que se hace en la consola de AWS lo hace usted con su propia cuenta; el
+despliegue no usa claves de acceso de AWS, solo SSH. Reserve unos 45 minutos la
+primera vez.
 
 Antes de empezar necesita: una cuenta de AWS (plan gratuito), el repositorio en
 GitHub y las imágenes publicadas en Artifactory (ver `docs/artifactory.md`).

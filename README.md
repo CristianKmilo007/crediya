@@ -193,13 +193,12 @@ Niveles, qué prueba cada uno y cómo correrlo: [`docs/pruebas.md`](docs/pruebas
 | Carpeta | Contenido |
 |---|---|
 | `.github/workflows/` | Flujos de GitHub Actions: `ci.yml`, `cd.yml`, `deploy.yml` |
-| `docs/` | Arquitectura, pruebas, entrevista, CI/CD, Artifactory y EC2 |
+| `docs/` | Arquitectura, pruebas, CI/CD, Artifactory y EC2 |
 | `frontend/` | La SPA Angular 21 (`src/app`, `nginx`, `Dockerfile`) |
 | `infra/docker/` | Guía de Compose y scripts SQL de inicio de PostgreSQL |
 | `infra/ec2/` | `bootstrap.sh`: prepara k3s en la instancia |
 | `infra/k8s/` | Manifiestos kustomize: `base` y overlays `local` y `ec2` |
 | `load-tests/` | Plan de JMeter, datos CSV y el ejecutor `ejecutar.ps1` |
-| `odd/tasks/` | Plan de trabajo de la construcción (tareas y evidencias) |
 | `scripts/` | `smoke-test.ps1`, la prueba de humo de punta a punta |
 | `services/solicitudes/` | Contexto de solicitudes: simulación, solicitud, aprobación, login (emisor del JWT) |
 | `services/cartera/` | Contexto de cartera: créditos, cuotas, pagos, movimientos |
@@ -225,9 +224,6 @@ manual en el navegador de los flujos del cliente y del analista.
   resultados de `ejecutar.ps1` se probó solo con archivos JTL hechos a mano.
 - **Kubernetes**: los manifiestos se **renderizaron** con `kubectl kustomize`, pero
   no se aplicaron a ningún cluster.
-
-Los límites aceptados y lo que faltaría para producción están en
-[`docs/entrevista.md`](docs/entrevista.md).
 
 ## Siguientes pasos que solo usted puede dar
 

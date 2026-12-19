@@ -2,8 +2,7 @@
 
 Este documento explica cómo está armado CrediYa y **por qué**. Cada afirmación
 apunta a un archivo del repositorio. Para ejecutar el sistema, vea el
-[`README.md`](../README.md); para defender estas decisiones en una entrevista,
-[`entrevista.md`](entrevista.md).
+[`README.md`](../README.md).
 
 ## 1. Mapa de contextos
 

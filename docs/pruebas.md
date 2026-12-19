@@ -6,7 +6,7 @@ repositorio (en Linux o macOS use `./mvnw` en lugar de `.\mvnw.cmd`).
 
 > **Sobre TDD.** El proyecto **no se hizo con TDD**: fue una decisión (se construyó
 > el código y, junto con él, sus pruebas, pero no se escribió primero la prueba
-> que falla). Es honesto decirlo en una entrevista: las pruebas se escribieron
+> que falla). Conviene decirlo con claridad: las pruebas se escribieron
 > **con** el código, no **antes**, y varios defectos que encontraron las revisiones
 > posteriores se corrigieron reproduciéndolos primero con una prueba.
 
