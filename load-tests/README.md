@@ -89,15 +89,51 @@ Parámetros (todos opcionales):
 | `-Rampa` | 30 | Segundos en que se incorporan todos los usuarios |
 | `-Duracion` | 120 | Duración total, en segundos |
 | `-PausaMs` | 200 | Pausa aleatoria máxima entre peticiones de un usuario, en ms (0 = sin pausa) |
-| `-SoloMostrar` | | Imprime el comando de JMeter sin ejecutarlo |
+| `-SoloMostrar` | | Imprime el comando de JMeter sin ejecutarlo (busca JMeter solo para avisar si falta) |
+| `-ResumirJtl <ruta>` | | Solo resume un archivo JTL que ya existe, sin buscar ni ejecutar JMeter |
 
 Ejemplo, con carga mayor: `... ejecutar.ps1 -Usuarios 50 -Rampa 60 -Duracion 300`.
-Al terminar, el script imprime la ruta del informe y termina con el mismo
-código de salida que JMeter. Los archivos quedan en
+Al terminar, el script imprime la ruta del informe, el resumen de las muestras y
+el código de salida (vea más abajo). Los archivos quedan en
 `load-tests/resultados/<aaaaMMdd-HHmmss>/`:
 
 - `resultados.jtl`: una fila por petición (datos crudos).
 - `reporte/index.html`: el informe HTML. Ábralo con el navegador.
+
+### Resumen y código de salida
+
+JMeter en modo CLI **termina con código 0 aunque las muestras fallen sus
+aserciones**. Por eso, al terminar, `ejecutar.ps1` lee `resultados.jtl` (el CSV por
+defecto, con encabezado; usa las columnas `success` y `label`) y muestra:
+
+| Línea | Qué cuenta |
+|---|---|
+| Muestras totales | Todas las filas del JTL |
+| Correctas (OK) | Respuestas 200 validadas |
+| Límite (429) | Filas cuya etiqueta contiene `(429 límite)`: las rechazadas por el límite por IP. Son esperadas y **no son fallos** |
+| Fallidas | Muestras con `success` distinto de `true` que no son 429 |
+| Tasa de error | Fallidas dividido por las totales, en porcentaje |
+
+Código de salida del script:
+
+| Código | Significado |
+|---|---|
+| 1 | Hubo al menos una muestra fallida distinta del 429 |
+| el de JMeter | No hubo fallos: se devuelve el código propio de JMeter (normalmente 0) |
+| 2 | `-BaseUrl` no es una dirección http o https válida |
+| 3 | No se encontró JMeter |
+| 4 | Con `-ResumirJtl`, el archivo indicado no existe |
+
+Si el JTL está vacío o no trae las columnas `success` y `label` (por ejemplo, si se
+configuró otro formato de salida), el script avisa y omite el resumen: el código de
+salida es entonces el de JMeter.
+
+Para revisar una corrida anterior sin volver a ejecutarla (no necesita JMeter):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File load-tests/ejecutar.ps1 `
+  -ResumirJtl load-tests/resultados/<aaaaMMdd-HHmmss>/resultados.jtl
+```
 
 ## 4. Leer el informe
 
