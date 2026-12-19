@@ -1,0 +1,193 @@
+# CrediYa en Kubernetes
+
+Manifiestos de Kubernetes con **kustomize**: una base común y dos overlays
+(variantes por entorno).
+
+| Overlay | Dónde corre | Cómo se entra | Imágenes |
+|---|---|---|---|
+| `overlays/local` | Kubernetes de Docker Desktop | <http://localhost:30080> (NodePort) | `crediya/<nombre>:local`, las que construye Compose |
+| `overlays/ec2` | k3s en una instancia EC2 | puerto 80 de la instancia, por un Ingress de Traefik | JFrog Artifactory (`registry.example.com/crediya-docker/<nombre>`, el CD pone el registro real y la etiqueta) |
+
+Todo vive en el namespace `crediya`. Dentro del cluster cada pieza se llama como
+en Compose (`postgres`, `redis`, `rabbitmq`, `solicitudes`, `cartera`,
+`notificaciones`, `web`).
+
+> En este repositorio no hay un cluster de pruebas: los manifiestos se validan
+> con `kubectl kustomize` (que los renderiza). La primera aplicación real es la
+> del flujo local de abajo.
+
+## Flujo local (Docker Desktop)
+
+1. **Active Kubernetes** en Docker Desktop: *Settings → Kubernetes → Enable
+   Kubernetes* (el modo `kubeadm` sirve) y espere a que el indicador quede en
+   verde. Compruebe el contexto: `kubectl config current-context` debe mostrar
+   `docker-desktop`. Los contenedores de Compose y el cluster consumen memoria a
+   la vez: detenga antes la aplicación de Compose
+   (`docker compose --profile app stop solicitudes cartera notificaciones web`).
+2. **Construya las imágenes** con Compose (el cluster de Docker Desktop las ve
+   sin subirlas a ningún registro):
+
+   ```bash
+   docker compose --profile app build
+   ```
+
+3. **Cree el namespace y el Secret.** Copie la plantilla, reemplace los valores
+   (la clave JWT debe tener al menos 32 caracteres) y cree el Secret:
+
+   ```bash
+   kubectl apply -f infra/k8s/namespace.yaml
+   cp infra/k8s/secrets.env.example infra/k8s/secrets.env   # edite los valores
+   kubectl create secret generic crediya-secrets \
+     --from-env-file=infra/k8s/secrets.env -n crediya
+   ```
+
+   `infra/k8s/secrets.env` lo ignora Git (`*.env`). Las claves son `DB_USER`,
+   `DB_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` y `JWT_SECRET`.
+4. **Aplique los manifiestos y observe los pods:**
+
+   ```bash
+   kubectl apply -k infra/k8s/overlays/local
+   kubectl get pods -n crediya -w
+   ```
+
+   Orden esperado: primero `postgres-0`, `redis-0` y `rabbitmq-0`; los
+   servicios pasan por `Init:0/1` (esperan a la infraestructura) y luego quedan
+   `1/1 Running`. La JVM tarda un minuto o más en estar lista. Si un pod queda
+   en `CreateContainerConfigError`, falta el Secret del paso 3.
+5. **Abra <http://localhost:30080>.**
+6. **Ejecute la prueba de humo** contra el cluster:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test.ps1 -BaseUrl http://localhost:30080
+   ```
+
+7. **Limpie.**
+
+   ```bash
+   kubectl delete -k infra/k8s/overlays/local     # borra los objetos, NO los datos
+   kubectl delete pvc --all -n crediya            # borra los volúmenes (bases de datos y colas)
+   kubectl delete secret crediya-secrets -n crediya
+   kubectl delete namespace crediya               # o todo de una vez: borra el namespace entero
+   ```
+
+   Los volúmenes de los StatefulSet (`datos-postgres-0`, `datos-redis-0`,
+   `datos-rabbitmq-0`) no pertenecen a la kustomization: sobreviven a
+   `kubectl delete -k` para no perder datos por accidente. Por la misma razón el
+   namespace está fuera de ella.
+
+Comandos útiles:
+
+```bash
+kubectl logs -n crediya deploy/solicitudes            # registro de un servicio
+kubectl describe pod -n crediya <pod>                  # por qué un pod no arranca
+kubectl port-forward -n crediya svc/rabbitmq 15672:15672   # consola de RabbitMQ
+kubectl kustomize infra/k8s/overlays/local             # ver el YAML final sin aplicar
+```
+
+### Autoescalado en Docker Desktop (metrics-server)
+
+El HorizontalPodAutoscaler de `solicitudes` lee el uso de CPU de *metrics-server*.
+k3s lo trae instalado; Docker Desktop **no**. Sin él, `kubectl get hpa -n crediya`
+muestra `<unknown>` y no escala (el resto funciona igual). Para probarlo en local,
+instale metrics-server y, como el certificado del nodo de Docker Desktop no es
+válido, agregue el argumento `--kubelet-insecure-tls` a su Deployment
+(solo para desarrollo local):
+
+```bash
+kubectl apply -f https://github.com/kubernetes-sigs/metrics-server/releases/latest/download/components.yaml
+kubectl patch deployment metrics-server -n kube-system --type=json \
+  -p '[{"op":"add","path":"/spec/template/spec/containers/0/args/-","value":"--kubelet-insecure-tls"}]'
+```
+
+## EC2 (k3s)
+
+El despliegue en EC2 se automatiza en la tarea T8 (`infra/ec2/bootstrap.sh`, el
+flujo de GitHub Actions y `docs/ec2.md`). Lo que ya está listo en este overlay:
+
+- `images:` con el registro de relleno `registry.example.com/crediya-docker/...`
+  y la etiqueta `latest`. El CD los reemplaza con
+  `kustomize edit set image crediya/solicitudes=<registro>/crediya-docker/solicitudes:<sha>`
+  (y lo mismo para las otras tres) antes de aplicar.
+- Un parche agrega `imagePullSecrets: [artifactory-pull]` a todos los
+  Deployment. Ese Secret (tipo `docker-registry`) debe existir en el namespace.
+- `ingress.yaml`: Ingress con `ingressClassName: traefik`, ruta `/` hacia
+  `web:8080`.
+- `CREDIYA_REAL_IP_FROM=10.42.0.0/16` (rango de pods de k3s): nginx acepta
+  `X-Forwarded-For` solo de Traefik. Para que Traefik vea la IP real del
+  cliente, el Service de Traefik debe tener `externalTrafficPolicy: Local`
+  (lo configura el script de arranque con un `HelmChartConfig`).
+- `SIMULACION_LIMITE_POR_MINUTO=120`: si el balanceador de k3s ocultara las IP
+  de los clientes, todos compartirían un solo cupo de 30 por minuto.
+
+Lo que el despliegue debe crear antes de `kubectl apply -k infra/k8s/overlays/ec2`:
+el namespace (`infra/k8s/namespace.yaml`), `crediya-secrets` y `artifactory-pull`.
+Sin ellos los pods quedan en `CreateContainerConfigError` o `ImagePullBackOff`.
+
+## Cómo está armado
+
+Estos conceptos tienen un equivalente en lo que ya conoce de NestJS y React:
+
+| Concepto | Qué hace aquí |
+|---|---|
+| **Deployment** | Mantiene los pods de `solicitudes`, `cartera`, `notificaciones` y `web`. `RollingUpdate` con `maxUnavailable: 0` y `maxSurge: 1`: una versión nueva solo reemplaza a la vieja cuando ya está lista. |
+| **StatefulSet** | `postgres`, `redis` y `rabbitmq`: una réplica con identidad y volumen propio (`volumeClaimTemplates`). |
+| **Service (ClusterIP)** | Nombre estable dentro del cluster; reemplaza a los nombres de contenedor de Compose. |
+| **ConfigMap** | `crediya-config` (hosts, puertos, `SERVER_FORWARD_HEADERS_STRATEGY=native`, límite de simulaciones) y `postgres-init` (el SQL que crea las tres bases). Se generan con `configMapGenerator`, que agrega un hash al nombre: si cambia un valor, los pods se reinician con él. |
+| **Secret** | `crediya-secrets`: se referencia, nunca se genera ni se versiona. |
+| **Sondas** | `startupProbe` (da tiempo a la JVM), `readinessProbe` (¿recibe tráfico?) y `livenessProbe` (¿hay que reiniciarlo?), sobre `/actuator/health/{liveness,readiness}`; en `web`, sobre `/healthz`. |
+| **initContainer** | Cada servicio espera a PostgreSQL, RabbitMQ y (si la usa) Redis con un bucle `bash` sobre `/dev/tcp`, reutilizando su propia imagen. Evita reinicios en bucle mientras arranca la infraestructura. |
+| **HPA** | `solicitudes`: de 1 a 3 réplicas con CPU al 70 %. Su Deployment no fija `replicas`. |
+| **enableServiceLinks: false** | Sin esto Kubernetes inyecta `REDIS_PORT=tcp://...` y `RABBITMQ_PORT=tcp://...` en cada pod y pisan los números de puerto que espera la aplicación. |
+| **Recursos** | Pensados para un nodo de 2 vCPU y 8 GB que también corre los pods de k3s. Servicios: 150m de CPU y 384Mi solicitados, 768Mi de límite de memoria, sin límite de CPU (la JVM la usa al arrancar). La suma de lo solicitado deja espacio para un pod extra en una actualización y dos réplicas más de `solicitudes`. |
+
+### nginx como plantilla
+
+La imagen `web` genera su configuración al arrancar (mecanismo de plantillas de
+la imagen oficial de nginx): `frontend/nginx/default.conf.template` pasa por
+`envsubst`. Por eso el mismo contenedor sirve en Compose y en Kubernetes:
+
+- El DNS sale de `/etc/resolv.conf` (`127.0.0.11` en Compose, CoreDNS en
+  Kubernetes).
+- Los servicios son variables `CREDIYA_*_UPSTREAM`. En Kubernetes llevan el
+  nombre completo (`solicitudes.crediya.svc.cluster.local:8081`), porque el
+  resolutor de nginx ignora los dominios de búsqueda.
+- `CREDIYA_REAL_IP_FROM` limita de qué proxies se acepta `X-Forwarded-For`.
+
+### Seguridad
+
+- `solicitudes`, `cartera`, `notificaciones` y `web`: `runAsNonRoot`, usuario
+  numérico (10001 en los servicios, 101 en nginx), sin escalada de privilegios,
+  sin capacidades (`drop: [ALL]`) y perfil `seccomp` `RuntimeDefault`.
+- `postgres`, `redis` y `rabbitmq` **mantienen el usuario de su imagen**: sus
+  entrypoints arrancan como root para ajustar permisos del volumen y bajan
+  de privilegios con `gosu` o `su-exec`, y eso exige capacidades que `drop: [ALL]`
+  quitaría.
+
+## Limitaciones (aceptadas en la demostración)
+
+- **Sin TLS**: HTTP plano. En producción, certificados con cert-manager o un
+  balanceador con HTTPS.
+- **Sin NetworkPolicies**: cualquier pod del cluster puede hablar con
+  cualquier otro.
+- **Sin `readOnlyRootFilesystem`**: Tomcat, la JVM y nginx escriben en el
+  sistema de archivos del contenedor; habría que montar volúmenes `emptyDir`.
+  Es la siguiente mejora de seguridad.
+- **Bases de datos dentro del cluster**, de una sola réplica y sin copias de
+  seguridad: una alternativa son servicios administrados (RDS, ElastiCache,
+  Amazon MQ), omitidos por costo.
+- Un solo nodo: el HPA agrega réplicas, pero no hay alta disponibilidad.
+
+## Qué hace cada archivo
+
+| Archivo | Para qué sirve |
+|---|---|
+| `namespace.yaml` | Crea el namespace `crediya`. Se aplica aparte, fuera de kustomize. |
+| `secrets.env.example` | Plantilla de las cinco claves del Secret (el real, `secrets.env`, lo ignora Git). |
+| `base/kustomization.yaml` | Une los recursos, pone el namespace y las etiquetas, y genera los ConfigMap. |
+| `base/postgres.yaml`, `redis.yaml`, `rabbitmq.yaml` | StatefulSet y Service de cada pieza de infraestructura. |
+| `base/solicitudes.yaml`, `cartera.yaml`, `notificaciones.yaml` | Deployment y Service de cada servicio (el de solicitudes incluye el HPA). |
+| `base/web.yaml` | Deployment y Service del nginx con la aplicación Angular. |
+| `base/init/01-crear-bases.sql` | Copia de `infra/docker/postgres/init/01-crear-bases.sql` (kustomize solo lee archivos de su carpeta); crea las tres bases la primera vez. |
+| `overlays/local/kustomization.yaml` | Imágenes `:local` y NodePort 30080. |
+| `overlays/ec2/kustomization.yaml` | Imágenes de Artifactory, `imagePullSecrets`, límite de simulaciones y rango de proxies de confianza. |
+| `overlays/ec2/ingress.yaml` | Ingress de Traefik hacia `web`. |
