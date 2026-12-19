@@ -39,3 +39,6 @@ Thumbs.db
 
 # Archivos locales de herramientas de IA del desarrollador (no son parte de la demo)
 .atl/
+
+# Resultados de las pruebas de carga con JMeter (se generan en cada ejecución)
+load-tests/resultados/
