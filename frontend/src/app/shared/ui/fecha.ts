@@ -1,8 +1,18 @@
 import { formatDate } from '@angular/common';
 
-/** Idioma y zona horaria con que se muestran todas las fechas de la aplicación. */
+/** Idioma con que se muestran todas las fechas de la aplicación. */
 const LOCALE = 'es-CO';
-const ZONA_HORARIA = 'America/Bogota';
+
+/**
+ * Zona horaria de todas las fechas: la hora de Colombia (UTC−5).
+ *
+ * Se escribe como desfase (`-0500`) y no como nombre de zona (`America/Bogota`) porque `formatDate` de
+ * Angular solo interpreta desfases y algunas abreviaturas como `UTC`. Un nombre de zona no lo reconoce y,
+ * sin error ni aviso, formatea con la zona horaria del equipo: la pantalla mostraría la hora correcta solo
+ * en equipos configurados con la hora de Colombia. El desfase fijo es exacto porque Colombia no usa horario
+ * de verano.
+ */
+const ZONA_HORARIA = '-0500';
 
 /**
  * Fecha y hora completas en hora de Colombia: `2026-12-18T14:30:00Z` → `18 de diciembre de 2026, 9:30 a. m.`.
