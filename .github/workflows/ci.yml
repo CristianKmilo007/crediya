@@ -1,0 +1,216 @@
+# =====================================================================
+# CI de CrediYa: integración continua.
+#
+# Se ejecuta en cada push (a cualquier rama) y en cada pull request. Su
+# trabajo es avisar lo antes posible si algo se rompió:
+#
+#   servicios  Compila y prueba cada servicio Spring Boot (pruebas unitarias
+#              y de integración con Testcontainers). Una ejecución por servicio.
+#   frontend   Instala, prueba y compila la aplicación Angular.
+#   infra      Revisiones estáticas rápidas: Compose, Kubernetes, SQL, scripts.
+#   e2e        Levanta toda la pila con Docker Compose y corre la prueba de humo.
+#
+# No necesita ningún secreto para funcionar: las pruebas reciben su clave JWT
+# desde el pom.xml de cada servicio y el job e2e genera una al azar.
+# (Equivalente en NestJS/React: el pipeline que corre "npm test" y "npm run build".)
+# =====================================================================
+name: CI
+
+on:
+  push:            # todas las ramas
+  pull_request:
+
+# Permisos mínimos: el CI solo lee el código.
+permissions:
+  contents: read
+
+# Una ejecución por rama: si llega un push nuevo, se cancela la anterior
+# (ahorra minutos de GitHub Actions).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # -------------------------------------------------------------------
+  # Servicios Java: mvnw verify = compilar + pruebas unitarias (*Test) +
+  # pruebas de integración (*IT, con Testcontainers sobre el Docker del runner).
+  # -------------------------------------------------------------------
+  servicios:
+    name: Servicio ${{ matrix.servicio }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false      # si falla un servicio, los otros siguen para ver todos los errores
+      matrix:
+        servicio: [solicitudes, cartera, notificaciones]
+    defaults:
+      run:
+        working-directory: services/${{ matrix.servicio }}
+    env:
+      # Credenciales del espejo de Maven (opcionales). Se pasan por entorno para
+      # no escribirlas nunca en un comando. En un pull request de un fork los
+      # secretos llegan vacíos y el espejo se omite.
+      ARTIFACTORY_USER: ${{ secrets.ARTIFACTORY_USER }}
+      ARTIFACTORY_TOKEN: ${{ secrets.ARTIFACTORY_TOKEN }}
+      ARTIFACTORY_MAVEN_URL: ${{ vars.ARTIFACTORY_MAVEN_URL }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # El runner trae Java 17 por defecto: se instala Temurin 21 y se guarda en
+      # caché ~/.m2 (la clave depende del pom del servicio).
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: services/${{ matrix.servicio }}/pom.xml
+
+      # Espejo opcional: si el repositorio define la variable ARTIFACTORY_MAVEN_URL
+      # y los secretos de acceso, Maven descarga las dependencias a través de
+      # Artifactory. El settings.xml no lleva secretos: Maven reemplaza
+      # ${env.NOMBRE} al leerlo.
+      - name: Configurar el espejo de Maven en Artifactory (opcional)
+        run: |
+          if [ -z "$ARTIFACTORY_MAVEN_URL" ] || [ -z "$ARTIFACTORY_USER" ] || [ -z "$ARTIFACTORY_TOKEN" ]; then
+            echo "Sin espejo de Artifactory: Maven usará Maven Central."
+            exit 0
+          fi
+          mkdir -p ~/.m2
+          cat > ~/.m2/settings.xml <<'XML'
+          <settings>
+            <servers>
+              <server>
+                <id>artifactory</id>
+                <username>${env.ARTIFACTORY_USER}</username>
+                <password>${env.ARTIFACTORY_TOKEN}</password>
+              </server>
+            </servers>
+            <mirrors>
+              <mirror>
+                <id>artifactory</id>
+                <mirrorOf>*</mirrorOf>
+                <url>${env.ARTIFACTORY_MAVEN_URL}</url>
+              </mirror>
+            </mirrors>
+          </settings>
+          XML
+          echo "Maven usará el espejo de Artifactory."
+
+      - name: Compilar y probar (mvnw verify)
+        run: ./mvnw -B -ntp verify
+
+      # Si algo falla, se suben los informes de las pruebas para leerlos.
+      - name: Subir informes de pruebas
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: informes-${{ matrix.servicio }}
+          path: |
+            services/${{ matrix.servicio }}/target/surefire-reports
+            services/${{ matrix.servicio }}/target/failsafe-reports
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # -------------------------------------------------------------------
+  # Frontend Angular 21 (necesita Node ^20.19, ^22.12 o ^24: se usa la 22).
+  # -------------------------------------------------------------------
+  frontend:
+    name: Frontend Angular
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      # "npm ci" instala exactamente lo del package-lock.json.
+      - run: npm ci
+      # "npm test" ya es "ng test --watch=false": una sola pasada, sin terminal.
+      - run: npm test
+      - run: npm run build
+
+  # -------------------------------------------------------------------
+  # Revisiones estáticas: no levantan nada, tardan segundos.
+  # -------------------------------------------------------------------
+  infra:
+    name: Revisiones de infraestructura
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      # Compose debe validar con y sin el perfil "app". Sin .env, JWT_SECRET
+      # cae a su valor por defecto (vacío) y no debe salir ningún aviso de
+      # variable sin definir.
+      - name: Validar docker-compose.yml
+        run: |
+          docker compose config --quiet
+          docker compose --profile app config --quiet
+
+      # kubectl trae kustomize integrado: si un overlay no se puede renderizar,
+      # el paso falla.
+      - name: Renderizar los overlays de Kubernetes
+        run: |
+          kubectl kustomize infra/k8s/overlays/local > /dev/null
+          kubectl kustomize infra/k8s/overlays/ec2 > /dev/null
+
+      # El SQL de las bases existe dos veces (kustomize solo lee su carpeta).
+      # Se comparan las sentencias, sin comentarios ni líneas vacías.
+      - name: Comparar las dos copias del SQL de inicio
+        run: |
+          limpiar() { tr -d '\r' < "$1" | awk '!/^[[:space:]]*(--|$)/'; }
+          diff <(limpiar infra/docker/postgres/init/01-crear-bases.sql) \
+               <(limpiar infra/k8s/base/init/01-crear-bases.sql)
+          echo "Las dos copias del SQL coinciden."
+
+      - name: shellcheck de los scripts de EC2
+        run: shellcheck infra/ec2/*.sh
+
+      # Solo se analiza la sintaxis; no se ejecuta nada.
+      - name: Analizar la sintaxis de los scripts de PowerShell
+        shell: pwsh
+        run: |
+          $fallos = 0
+          foreach ($archivo in Get-ChildItem -Path scripts -Filter *.ps1) {
+            $errores = $null
+            [System.Management.Automation.Language.Parser]::ParseFile($archivo.FullName, [ref]$null, [ref]$errores) | Out-Null
+            foreach ($e in $errores) { Write-Host "$($archivo.Name): $($e.Message)"; $fallos++ }
+          }
+          if ($fallos -gt 0) { exit 1 }
+          Write-Host "Sintaxis correcta."
+
+  # -------------------------------------------------------------------
+  # Prueba de punta a punta: construye las imágenes, levanta toda la pila y
+  # recorre el flujo completo (ingreso, solicitud, aprobación, crédito, pago).
+  # -------------------------------------------------------------------
+  e2e:
+    name: Prueba de humo con Compose
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # No hay .env en CI (nunca se sube). La clave JWT se genera al azar, se
+      # enmascara en los registros y se pasa a Compose por el entorno del job.
+      - name: Generar JWT_SECRET
+        run: |
+          secreto=$(openssl rand -hex 32)
+          echo "::add-mask::$secreto"
+          echo "JWT_SECRET=$secreto" >> "$GITHUB_ENV"
+
+      # --wait espera a que todos los contenedores con healthcheck estén sanos.
+      - name: Construir y levantar la pila
+        run: docker compose --profile app up -d --build --wait
+
+      - name: Prueba de humo
+        shell: pwsh
+        run: ./scripts/smoke-test.ps1
+
+      - name: Registros de los contenedores (solo si falló)
+        if: failure()
+        run: docker compose --profile app logs --no-color --tail 200
