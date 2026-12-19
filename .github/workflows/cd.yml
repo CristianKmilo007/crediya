@@ -40,13 +40,14 @@ jobs:
   # -------------------------------------------------------------------
   verificar:
     name: Comprobar configuración de Artifactory
-    # Solo se publica si el CI terminó bien, fue un push y fue a main; o a mano
-    # desde main. Cualquier otro caso (CI en rojo, pull request, otra rama)
-    # omite todo el flujo.
+    # Solo se publica si el CI terminó bien, fue un push y fue a main de ESTE
+    # repositorio (no de un fork con otra "main"); o a mano desde main. Cualquier
+    # otro caso (CI en rojo, pull request, otra rama) omite todo el flujo.
     if: >-
       (github.event_name == 'workflow_run' &&
        github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository &&
        github.event.workflow_run.event == 'push') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest

@@ -61,7 +61,8 @@ jobs:
       EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
       REPOSITORIO: ${{ vars.ARTIFACTORY_REPOSITORY || 'crediya-docker' }}
       REGISTRO: ${{ secrets.ARTIFACTORY_REGISTRY }}
-      SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+      # La llave privada (EC2_SSH_KEY) NO está aquí: solo la reciben los dos pasos
+      # que la necesitan (comprobar que existe y escribirla), cada uno en su "env".
       # Línea de la llave pública del servidor (la imprime bootstrap.sh).
       HOST_KEY: ${{ secrets.EC2_HOST_KEY }}
     steps:
@@ -76,6 +77,9 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Comprobar datos de entrada y secretos
+        env:
+          # Solo se comprueba que no esté vacía; nunca se imprime.
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
         run: |
           fallo=0
           if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
@@ -112,7 +116,14 @@ jobs:
       # Se crea ~/.ssh/config con el alias "crediya-ec2": todas las llamadas
       # posteriores usan ese alias y comparten las mismas opciones. HOST y
       # EC2_USER ya se validaron, así que no pueden inyectar líneas.
+      #
+      # Primera conexión sin EC2_HOST_KEY: justo después de encender la instancia,
+      # sshd puede tardar en responder y ssh-keyscan devolvería un archivo vacío.
+      # Por eso el escaneo se repite hasta 6 veces, separadas por 10 segundos.
       - name: Preparar SSH
+        env:
+          # Solo este paso recibe la llave privada.
+          SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
         run: |
           install -d -m 700 ~/.ssh
           umask 077
@@ -124,9 +135,17 @@ jobs:
             printf '%s %s\n' "$HOST" "$llave" > ~/.ssh/known_hosts
           else
             echo "::warning::No hay secreto EC2_HOST_KEY: se confía en la llave que entregue el servidor ahora (confianza en el primer uso). Guárdela en el secreto para detectar suplantaciones."
-            ssh-keyscan -T 10 -- "$HOST" > ~/.ssh/known_hosts
+            for intento in 1 2 3 4 5 6; do
+              ssh-keyscan -T 10 -- "$HOST" > ~/.ssh/known_hosts 2>/dev/null || true
+              if [ -s ~/.ssh/known_hosts ]; then break; fi
+              echo "ssh-keyscan aún no obtiene la llave (intento $intento de 6)."
+              if [ "$intento" -lt 6 ]; then sleep 10; fi
+            done
           fi
-          test -s ~/.ssh/known_hosts
+          if ! [ -s ~/.ssh/known_hosts ]; then
+            echo "::error::No fue posible obtener la llave del servidor. Revise que la instancia esté encendida y el puerto 22 abierto."
+            exit 1
+          fi
           {
             echo "Host crediya-ec2"
             echo "  HostName $HOST"
@@ -167,7 +186,10 @@ jobs:
         run: |
           kubectl kustomize infra/k8s/overlays/ec2 > "$RUNNER_TEMP/manifiestos.yaml"
           echo "Imágenes que se desplegarán:"
-          awk '/^[[:space:]]*image:/ {print $2}' "$RUNNER_TEMP/manifiestos.yaml" | sort -u | sed "s#^${REGISTRO}#***#"
+          # Acepta "image: x" y "- image: x" (initContainers y contenedores).
+          # GitHub ya enmascara el valor de los secretos en el registro: no hace
+          # falta ocultarlo a mano.
+          awk '/^[[:space:]]*(-[[:space:]]+)?image:/ {print $NF}' "$RUNNER_TEMP/manifiestos.yaml" | sort -u
 
       # En una sesión SSH no interactiva no se carga .bashrc, así que
       # KUBECONFIG se fija a mano. El YAML viaja por la entrada estándar.
