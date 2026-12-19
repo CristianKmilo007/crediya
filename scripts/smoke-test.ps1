@@ -7,7 +7,9 @@
 #
 # Pasos (cada uno imprime una línea OK o FAIL; el script termina con
 # código 1 en el primer fallo):
-#   1. Espera a que la simulación responda 200.
+#   1. Espera a que el sistema responda: simulaciones 200 (solicitudes) y
+#      creditos y notificaciones 401 sin token. Un 401 prueba que nginx enruta
+#      la ruta y que el servicio ya está arriba (el token se valida antes).
 #   2. Ingreso de un cliente y del analista.
 #   3. Simulación.
 #   4. Solicitud que cumple la regla del 30 %.
@@ -19,8 +21,9 @@
 #   9. Segunda solicitud y su rechazo con motivo.
 #  10. Llegan las notificaciones esperadas de esta ejecución.
 #
-# Compatible con Windows PowerShell 5.1: sin operador ternario ni "??",
-# con -UseBasicParsing, y el código de estado se lee de la excepción.
+# Compatible con Windows PowerShell 5.1 y PowerShell 7: sin operador ternario
+# ni "??", con -UseBasicParsing, el código de estado se lee de la excepción
+# y el cuerpo de un error sale de ErrorDetails (7) o del flujo de la respuesta (5.1).
 # El archivo se guarda en UTF-8 con BOM porque 5.1 lee los archivos sin
 # BOM como ANSI y rompería las tildes.
 # =====================================================================
@@ -76,15 +79,24 @@ function Invocar([string]$metodo, [string]$ruta, $cuerpo = $null, [string]$token
         $texto = $r.Content
     }
     catch {
-        $resp = $_.Exception.Response
+        $falla = $_
+        $resp = $falla.Exception.Response
         if ($null -ne $resp) {
+            # En 5.1 y en 7 el estado es un valor enumerado: se convierte a número.
             $estado = [int]$resp.StatusCode
-            try {
-                $lector = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
-                $texto = $lector.ReadToEnd()
-                $lector.Close()
+            if ($null -ne $falla.ErrorDetails -and $falla.ErrorDetails.Message) {
+                # PowerShell 7 (y a veces 5.1) deja el cuerpo del error aquí.
+                $texto = $falla.ErrorDetails.Message
             }
-            catch { $texto = '' }
+            elseif ($resp -is [System.Net.HttpWebResponse]) {
+                # Windows PowerShell 5.1: el cuerpo se lee del flujo de la respuesta.
+                try {
+                    $lector = New-Object System.IO.StreamReader($resp.GetResponseStream(), [System.Text.Encoding]::UTF8)
+                    $texto = $lector.ReadToEnd()
+                    $lector.Close()
+                }
+                catch { $texto = '' }
+            }
         }
     }
     $json = $null
@@ -124,13 +136,23 @@ $marca = Get-Date -Format 'yyyyMMddHHmmss'
 # 1. Esperar a que el sistema responda
 # ---------------------------------------------------------------------
 $simulacionRuta = '/api/simulaciones?monto=5000000&plazo=12'
-$listo = Esperar {
-    $r = Invocar 'GET' $simulacionRuta
-    if ($r.Status -eq 200) { return $r }
-    return $null
+# Cada servicio se espera por separado: ruta y estado que prueban que está arriba.
+$comprobaciones = @(
+    @{ Ruta = $simulacionRuta; Esperado = 200 },
+    @{ Ruta = '/api/creditos'; Esperado = 401 },
+    @{ Ruta = '/api/notificaciones'; Esperado = 401 }
+)
+foreach ($c in $comprobaciones) {
+    $ruta = $c.Ruta
+    $esperado = $c.Esperado
+    $listo = Esperar {
+        $r = Invocar 'GET' $ruta
+        if ($r.Status -eq $esperado) { return $r }
+        return $null
+    }
+    if ($null -eq $listo) { Fallar "GET $ruta no respondió $esperado en $TimeoutSeconds s ($BaseUrl)" }
 }
-if ($null -eq $listo) { Fallar "GET $simulacionRuta no respondió 200 en $TimeoutSeconds s ($BaseUrl)" }
-Ok "el sistema responde 200 en $simulacionRuta"
+Ok 'el sistema responde: simulaciones 200, creditos 401 y notificaciones 401 (sin token)'
 
 # ---------------------------------------------------------------------
 # 2. Ingreso

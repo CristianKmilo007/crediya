@@ -93,6 +93,11 @@ services:
   # Las credenciales son las mismas de los contenedores de infraestructura.
   # JWT_SECRET sale del archivo .env de la raíz (Compose lo lee solo para
   # interpolar); nunca se escribe aquí ni queda dentro de una imagen.
+  # Se escribe ${JWT_SECRET:-} (vacío si falta) y no ${JWT_SECRET:?...}: Compose
+  # interpola también los servicios de perfiles inactivos, así que con ":?" un
+  # "docker compose up -d" de solo la infraestructura fallaría sin .env.
+  # No se pierde la protección: cada servicio se niega a arrancar si el secreto
+  # está vacío o tiene menos de 32 caracteres (JwtProperties).
   # ===================================================================
   solicitudes:
     profiles: ["app"]
@@ -112,7 +117,7 @@ services:
       RABBITMQ_PORT: "5672"
       RABBITMQ_USER: crediya
       RABBITMQ_PASSWORD: crediya
-      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET (mínimo 32 caracteres) en el archivo .env de la raíz}
+      JWT_SECRET: ${JWT_SECRET:-}
       SERVER_PORT: "8081"
       # Detrás de nginx, la IP del cliente llega en X-Forwarded-For (nginx la
       # sobrescribe). Con "native" Tomcat la usa, y el límite de simulaciones
@@ -152,7 +157,7 @@ services:
       RABBITMQ_PORT: "5672"
       RABBITMQ_USER: crediya
       RABBITMQ_PASSWORD: crediya
-      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET (mínimo 32 caracteres) en el archivo .env de la raíz}
+      JWT_SECRET: ${JWT_SECRET:-}
       SERVER_PORT: "8082"
       SERVER_FORWARD_HEADERS_STRATEGY: native
     depends_on:
@@ -186,7 +191,7 @@ services:
       RABBITMQ_PORT: "5672"
       RABBITMQ_USER: crediya
       RABBITMQ_PASSWORD: crediya
-      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET (mínimo 32 caracteres) en el archivo .env de la raíz}
+      JWT_SECRET: ${JWT_SECRET:-}
       SERVER_PORT: "8083"
       SERVER_FORWARD_HEADERS_STRATEGY: native
     depends_on:

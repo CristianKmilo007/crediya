@@ -16,7 +16,9 @@
 # ---------------------------------------------------------------------
 # Etapa 1: compilar y empaquetar
 # ---------------------------------------------------------------------
-FROM eclipse-temurin:21-jdk AS build
+# Se fija la variante del sistema operativo (noble = Ubuntu 24.04) para que un
+# cambio de la etiqueta "21-jdk" por defecto no altere la imagen sin avisar.
+FROM eclipse-temurin:21-jdk-noble AS build
 WORKDIR /build
 
 # Primero solo el wrapper y el pom: mientras no cambien, Docker reutiliza
@@ -45,12 +47,15 @@ RUN --mount=type=cache,target=/root/.m2 \
 # ---------------------------------------------------------------------
 # Etapa 2: imagen de ejecución
 # ---------------------------------------------------------------------
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:21-jre-noble
 WORKDIR /app
 
 # Usuario sin privilegios: si alguien vulnera la aplicación, no es root
-# dentro del contenedor.
-RUN groupadd --system crediya && useradd --system --gid crediya --no-create-home crediya
+# dentro del contenedor. Se fija un identificador NUMÉRICO (10001) porque
+# Kubernetes, con runAsNonRoot, no puede comprobar que un nombre de usuario
+# no sea root y se negaría a arrancar el contenedor.
+RUN groupadd --system --gid 10001 crediya \
+    && useradd --system --uid 10001 --gid 10001 --no-create-home crediya
 
 # Cada COPY es una capa: de la que menos cambia a la que más cambia. Al
 # reconstruir tras editar código solo se reemplaza la última (pocos KB).
@@ -59,7 +64,7 @@ COPY --from=build /build/extraido/spring-boot-loader/ ./
 COPY --from=build /build/extraido/snapshot-dependencies/ ./
 COPY --from=build /build/extraido/application/ ./
 
-USER crediya
+USER 10001:10001
 
 # La JVM toma la memoria del límite del contenedor: usa hasta el 75 % como
 # heap y deja el resto para metaspace, hilos y buffers. Sin esto, un
