@@ -1,8 +1,10 @@
 # =====================================================================
 # CI de CrediYa: integración continua.
 #
-# Se ejecuta en cada push (a cualquier rama) y en cada pull request. Su
-# trabajo es avisar lo antes posible si algo se rompió:
+# Se ejecuta en cada push (a cualquier rama) y en los pull requests que vienen
+# de un fork. Los pull requests de ramas del propio repositorio no se repiten:
+# el push de esa rama ya los cubre (ver la condición "if" de cada trabajo).
+# Su trabajo es avisar lo antes posible si algo se rompió:
 #
 #   servicios  Compila y prueba cada servicio Spring Boot (pruebas unitarias
 #              y de integración con Testcontainers). Una ejecución por servicio.
@@ -11,14 +13,15 @@
 #   e2e        Levanta toda la pila con Docker Compose y corre la prueba de humo.
 #
 # No necesita ningún secreto para funcionar: las pruebas reciben su clave JWT
-# desde el pom.xml de cada servicio y el job e2e genera una al azar.
+# desde el pom.xml de cada servicio y el job e2e genera una al azar. Solo el
+# espejo opcional de Maven usa secretos, y únicamente en eventos push.
 # (Equivalente en NestJS/React: el pipeline que corre "npm test" y "npm run build".)
 # =====================================================================
 name: CI
 
 on:
   push:            # todas las ramas
-  pull_request:
+  pull_request:    # los de ramas del mismo repositorio se omiten en cada trabajo
 
 # Permisos mínimos: el CI solo lee el código.
 permissions:
@@ -37,6 +40,9 @@ jobs:
   # -------------------------------------------------------------------
   servicios:
     name: Servicio ${{ matrix.servicio }}
+    # Evita la ejecución doble: un pull request de una rama de este mismo
+    # repositorio ya tiene su ejecución por el push. Los de forks sí corren.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 25
     strategy:
@@ -46,13 +52,6 @@ jobs:
     defaults:
       run:
         working-directory: services/${{ matrix.servicio }}
-    env:
-      # Credenciales del espejo de Maven (opcionales). Se pasan por entorno para
-      # no escribirlas nunca en un comando. En un pull request de un fork los
-      # secretos llegan vacíos y el espejo se omite.
-      ARTIFACTORY_USER: ${{ secrets.ARTIFACTORY_USER }}
-      ARTIFACTORY_TOKEN: ${{ secrets.ARTIFACTORY_TOKEN }}
-      ARTIFACTORY_MAVEN_URL: ${{ vars.ARTIFACTORY_MAVEN_URL }}
     steps:
       - uses: actions/checkout@v7
 
@@ -65,13 +64,20 @@ jobs:
           cache: maven
           cache-dependency-path: services/${{ matrix.servicio }}/pom.xml
 
-      # Espejo opcional: si el repositorio define la variable ARTIFACTORY_MAVEN_URL
-      # y los secretos de acceso, Maven descarga las dependencias a través de
-      # Artifactory. El settings.xml no lleva secretos: Maven reemplaza
-      # ${env.NOMBRE} al leerlo.
+      # Espejo opcional, SOLO en eventos push. Si el repositorio define la
+      # variable ARTIFACTORY_MAVEN_URL y los secretos de solo lectura
+      # ARTIFACTORY_MAVEN_USER y ARTIFACTORY_MAVEN_TOKEN, Maven descarga las
+      # dependencias a través de Artifactory. En un pull request nunca se usa:
+      # el código de un pull request podría leer el token. El settings.xml no
+      # lleva secretos: Maven reemplaza ${env.NOMBRE} al leerlo.
       - name: Configurar el espejo de Maven en Artifactory (opcional)
+        if: github.event_name == 'push'
+        env:
+          ARTIFACTORY_MAVEN_USER: ${{ secrets.ARTIFACTORY_MAVEN_USER }}
+          ARTIFACTORY_MAVEN_TOKEN: ${{ secrets.ARTIFACTORY_MAVEN_TOKEN }}
+          ARTIFACTORY_MAVEN_URL: ${{ vars.ARTIFACTORY_MAVEN_URL }}
         run: |
-          if [ -z "$ARTIFACTORY_MAVEN_URL" ] || [ -z "$ARTIFACTORY_USER" ] || [ -z "$ARTIFACTORY_TOKEN" ]; then
+          if [ -z "$ARTIFACTORY_MAVEN_URL" ] || [ -z "$ARTIFACTORY_MAVEN_USER" ] || [ -z "$ARTIFACTORY_MAVEN_TOKEN" ]; then
             echo "Sin espejo de Artifactory: Maven usará Maven Central."
             exit 0
           fi
@@ -81,8 +87,8 @@ jobs:
             <servers>
               <server>
                 <id>artifactory</id>
-                <username>${env.ARTIFACTORY_USER}</username>
-                <password>${env.ARTIFACTORY_TOKEN}</password>
+                <username>${env.ARTIFACTORY_MAVEN_USER}</username>
+                <password>${env.ARTIFACTORY_MAVEN_TOKEN}</password>
               </server>
             </servers>
             <mirrors>
@@ -96,7 +102,13 @@ jobs:
           XML
           echo "Maven usará el espejo de Artifactory."
 
+      # Las variables del espejo se pasan solo a este paso (Maven las lee al abrir
+      # el settings.xml) y solo en push; en un pull request llegan vacías.
       - name: Compilar y probar (mvnw verify)
+        env:
+          ARTIFACTORY_MAVEN_USER: ${{ github.event_name == 'push' && secrets.ARTIFACTORY_MAVEN_USER || '' }}
+          ARTIFACTORY_MAVEN_TOKEN: ${{ github.event_name == 'push' && secrets.ARTIFACTORY_MAVEN_TOKEN || '' }}
+          ARTIFACTORY_MAVEN_URL: ${{ github.event_name == 'push' && vars.ARTIFACTORY_MAVEN_URL || '' }}
         run: ./mvnw -B -ntp verify
 
       # Si algo falla, se suben los informes de las pruebas para leerlos.
@@ -116,6 +128,9 @@ jobs:
   # -------------------------------------------------------------------
   frontend:
     name: Frontend Angular
+    # Evita la ejecución doble: un pull request de una rama de este mismo
+    # repositorio ya tiene su ejecución por el push. Los de forks sí corren.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
@@ -139,6 +154,9 @@ jobs:
   # -------------------------------------------------------------------
   infra:
     name: Revisiones de infraestructura
+    # Evita la ejecución doble: un pull request de una rama de este mismo
+    # repositorio ya tiene su ejecución por el push. Los de forks sí corren.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -190,6 +208,9 @@ jobs:
   # -------------------------------------------------------------------
   e2e:
     name: Prueba de humo con Compose
+    # Evita la ejecución doble: un pull request de una rama de este mismo
+    # repositorio ya tiene su ejecución por el push. Los de forks sí corren.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
