@@ -1,0 +1,137 @@
+# =====================================================================
+# Despliegue manual de CrediYa a la instancia EC2 (k3s).
+#
+# Solo se lanza a mano (Actions > Deploy EC2 > Run workflow) e indica la
+# etiqueta (SHA corto) de unas imágenes que cd.yml ya publicó en Artifactory.
+#
+# Qué hace:
+#   1. Ajusta el overlay "ec2" para usar esas imágenes (kustomize edit set image).
+#   2. Renderiza los manifiestos en el runner (kubectl kustomize).
+#   3. Los aplica en la instancia por SSH (kubectl apply) y espera a que cada
+#      Deployment y StatefulSet termine de actualizarse.
+#
+# Requisitos previos: haber ejecutado infra/ec2/bootstrap.sh en la instancia y
+# configurado los secretos y variables de docs/ec2.md y docs/artifactory.md.
+#
+# Seguridad: los runners de GitHub no tienen IP fija, así que mientras se
+# despliega el puerto 22 de la instancia debe aceptar conexiones de cualquier
+# origen (solo con llave, sin contraseña). El entorno "ec2" permite exigir una
+# aprobación manual. La alternativa de producción es AWS SSM con OIDC.
+# =====================================================================
+name: Deploy EC2
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Etiqueta de las imágenes (SHA corto publicado por cd.yml)"
+        required: true
+        type: string
+      host:
+        description: "IP o nombre de la instancia (vacío = variable EC2_HOST)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+# Un solo despliegue a la vez, y nunca se cancela uno que ya empezó.
+concurrency:
+  group: deploy-ec2
+  cancel-in-progress: false
+
+jobs:
+  desplegar:
+    name: Desplegar en EC2
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Entorno de GitHub: allí se pueden exigir revisores antes de ejecutar.
+    environment: ec2
+    env:
+      # Todo lo que llega de fuera pasa por el entorno: nunca se interpola
+      # directamente dentro de un script (evita la inyección de comandos).
+      TAG: ${{ inputs.tag }}
+      HOST: ${{ inputs.host || vars.EC2_HOST }}
+      EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
+      REPOSITORIO: ${{ vars.ARTIFACTORY_REPOSITORY || 'crediya-docker' }}
+      REGISTRO: ${{ secrets.ARTIFACTORY_REGISTRY }}
+      SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+      KNOWN_HOSTS: ${{ secrets.EC2_KNOWN_HOSTS }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Comprobar datos de entrada y secretos
+        run: |
+          fallo=0
+          if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
+            echo "::error::La etiqueta (tag) está vacía o tiene caracteres no permitidos."; fallo=1
+          fi
+          if ! [[ "$HOST" =~ ^[A-Za-z0-9.-]+$ ]]; then
+            echo "::error::Indique el host (entrada 'host' o variable EC2_HOST): una IP o un nombre sin espacios."; fallo=1
+          fi
+          if [ -z "$SSH_KEY" ]; then
+            echo "::error::Falta el secreto EC2_SSH_KEY. Vea docs/ec2.md."; fallo=1
+          fi
+          if [ -z "$REGISTRO" ]; then
+            echo "::error::Falta el secreto ARTIFACTORY_REGISTRY. Vea docs/artifactory.md."; fallo=1
+          fi
+          exit "$fallo"
+
+      # La llave privada se escribe con permisos 600 (SSH la rechaza si otros
+      # usuarios pueden leerla) y se borra con el runner al terminar.
+      - name: Preparar SSH
+        run: |
+          install -d -m 700 ~/.ssh
+          umask 077
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/ec2_key
+          chmod 600 ~/.ssh/ec2_key
+          if [ -n "$KNOWN_HOSTS" ]; then
+            printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+          else
+            echo "::warning::No hay secreto EC2_KNOWN_HOSTS: se confía en la huella que entregue el servidor ahora (confianza en el primer uso). Guárdela en el secreto para detectar suplantaciones."
+            ssh-keyscan -T 10 -H "$HOST" > ~/.ssh/known_hosts
+          fi
+          test -s ~/.ssh/known_hosts
+
+      # kustomize "edit set image" reescribe la sección images: del overlay, solo
+      # en la copia del runner (no se sube nada al repositorio).
+      - name: Fijar las imágenes del overlay
+        working-directory: infra/k8s/overlays/ec2
+        run: |
+          for nombre in solicitudes cartera notificaciones web; do
+            kustomize edit set image "crediya/${nombre}=${REGISTRO}/${REPOSITORIO}/${nombre}:${TAG}"
+          done
+
+      - name: Renderizar los manifiestos
+        run: |
+          kubectl kustomize infra/k8s/overlays/ec2 > "$RUNNER_TEMP/manifiestos.yaml"
+          echo "Imágenes que se desplegarán:"
+          awk '/^[[:space:]]*image:/ {print $2}' "$RUNNER_TEMP/manifiestos.yaml" | sort -u | sed "s#^${REGISTRO}#***#"
+
+      # En una sesión SSH no interactiva no se carga .bashrc, así que
+      # KUBECONFIG se fija a mano. El YAML viaja por la entrada estándar.
+      - name: Aplicar en la instancia
+        run: |
+          SSH="ssh -i $HOME/.ssh/ec2_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 ${EC2_USER}@${HOST}"
+          $SSH 'export KUBECONFIG=$HOME/.kube/config; kubectl apply -f -' < infra/k8s/namespace.yaml
+          $SSH 'export KUBECONFIG=$HOME/.kube/config; kubectl apply -f -' < "$RUNNER_TEMP/manifiestos.yaml"
+
+      # Espera hasta 5 minutos por cada pieza. Si alguna falla, muestra el
+      # estado de los pods para ver el motivo (ImagePullBackOff, CrashLoop...).
+      - name: Esperar a que termine el despliegue
+        run: |
+          SSH="ssh -i $HOME/.ssh/ec2_key -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 ${EC2_USER}@${HOST}"
+          $SSH 'bash -s' <<'REMOTO'
+          export KUBECONFIG=$HOME/.kube/config
+          fallo=0
+          for obj in statefulset/postgres statefulset/redis statefulset/rabbitmq \
+                     deployment/solicitudes deployment/cartera deployment/notificaciones deployment/web; do
+            kubectl -n crediya rollout status "$obj" --timeout=300s || fallo=1
+          done
+          if [ "$fallo" -ne 0 ]; then
+            echo "--- Estado de los pods ---"
+            kubectl -n crediya get pods -o wide
+            kubectl -n crediya describe pods | tail -n 80
+          fi
+          exit "$fallo"
+          REMOTO
