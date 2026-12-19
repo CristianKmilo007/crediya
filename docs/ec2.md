@@ -1,0 +1,152 @@
+# Despliegue en AWS EC2 (paso a paso)
+
+Esta guía lleva CrediYa a una instancia **EC2** con **k3s** (Kubernetes ligero).
+Todo lo que se hace en la consola de AWS lo hace usted; Claude no tiene ni debe
+recibir sus claves de AWS. Reserve unos 45 minutos la primera vez.
+
+Antes de empezar necesita: una cuenta de AWS (plan gratuito), el repositorio en
+GitHub y las imágenes publicadas en Artifactory (ver `docs/artifactory.md`).
+
+> **Costo.** El plan gratuito da créditos (US$100 hasta el 17/06/2027). Una
+> instancia encendida gasta créditos cada hora. **Apáguela al terminar cada
+> demostración** (paso 9) y **nunca pulse "Upgrade plan"** si no quiere pasar a un
+> plan de pago.
+
+## 1. Región
+
+En la consola de AWS (arriba a la derecha) elija una región cercana, por ejemplo
+**N. Virginia (us-east-1)** u **Ohio (us-east-2)**. Use siempre la misma: las
+instancias, llaves y grupos de seguridad son propios de cada región.
+
+## 2. Lanzar la instancia
+
+EC2 > **Launch instance** y complete:
+
+| Campo | Valor |
+|---|---|
+| Name | `crediya` |
+| AMI | **Ubuntu Server 24.04 LTS**, arquitectura **64-bit (x86)** |
+| Instance type | **m7i-flex.large** (2 vCPU, 8 GB; apta para el plan gratuito) |
+| Key pair | Cree uno nuevo (paso 3) |
+| Network settings | Grupo de seguridad nuevo (paso 4) |
+| Storage | **20 GiB**, tipo **gp3** |
+
+Si `m7i-flex.large` no aparece como apta para el plan gratuito en su región,
+elija otra región.
+
+## 3. Par de llaves (key pair)
+
+1. En *Key pair* pulse **Create new key pair**: nombre `crediya`, tipo **RSA**,
+   formato **.pem**.
+2. Se descarga `crediya.pem`. **Solo se descarga una vez**: guárdelo en una
+   carpeta suya (por ejemplo `C:\Users\<usuario>\.ssh\crediya.pem`). Es la
+   llave privada: no la comparta ni la suba a Git.
+3. En **Windows**, OpenSSH rechaza una llave que otros usuarios puedan leer.
+   Restrinja los permisos en PowerShell (cambie la ruta):
+
+   ```powershell
+   $llave = "$env:USERPROFILE\.ssh\crediya.pem"
+   icacls $llave /inheritance:r
+   icacls $llave /grant:r "$($env:USERNAME):(R)"
+   ```
+
+## 4. Grupo de seguridad (firewall)
+
+| Puerto | Origen | Para qué |
+|---|---|---|
+| **22** (SSH) | Ver la nota | Conectarse y que GitHub despliegue |
+| **80** (HTTP) | **My IP**, o **Anywhere** durante una demostración compartida | Abrir la aplicación |
+
+**Nota sobre el puerto 22.** SSH acepta solo llave (sin contraseña). Los
+runners de GitHub no tienen IP fija, así que **durante un despliegue el puerto 22
+debe estar abierto a `0.0.0.0/0`**. El resto del tiempo restrínjalo a **My IP**
+(EC2 > Security Groups > Edit inbound rules). La alternativa de producción es
+**AWS Systems Manager (SSM) Run Command con OIDC de GitHub**: no abre ningún
+puerto, pero exige configurar roles de IAM y queda fuera de esta demostración.
+
+## 5. Conectarse y preparar la instancia
+
+Cuando el estado sea *Running*, copie la **IPv4 pública** de la instancia. En
+PowerShell:
+
+```powershell
+ssh -i $env:USERPROFILE\.ssh\crediya.pem ubuntu@<IP-publica>
+```
+
+La primera vez responda `yes` a la huella. Salga con `exit` y copie el script:
+
+```powershell
+scp -i $env:USERPROFILE\.ssh\crediya.pem infra\ec2\bootstrap.sh ubuntu@<IP-publica>:~
+ssh -i $env:USERPROFILE\.ssh\crediya.pem ubuntu@<IP-publica>
+sudo bash bootstrap.sh
+```
+
+El script pide el servidor del registro (por ejemplo `miempresa.jfrog.io`), el
+usuario y el token de Artifactory (el token no se muestra al escribirlo), instala
+k3s `v1.36.8+k3s1`, configura Traefik para conservar la IP del cliente y crea el
+namespace y los Secrets. Genera al azar las claves de PostgreSQL y RabbitMQ y la
+clave JWT. Es seguro ejecutarlo otra vez: no reemplaza `crediya-secrets`.
+
+Para volver a mirar un valor generado (opcional):
+
+```bash
+kubectl -n crediya get secret crediya-secrets -o jsonpath='{.data.DB_USER}' | base64 -d; echo
+```
+
+## 6. Secretos y variables en GitHub
+
+En el repositorio: *Settings > Secrets and variables > Actions*.
+
+| Tipo | Nombre | Valor |
+|---|---|---|
+| Secret | `EC2_SSH_KEY` | Todo el contenido de `crediya.pem`, con las líneas `BEGIN` y `END` |
+| Secret | `EC2_KNOWN_HOSTS` | (Opcional, recomendado) salida de `ssh-keyscan -H <IP>`; evita confiar a ciegas en el primer uso |
+| Secret | `ARTIFACTORY_REGISTRY`, `ARTIFACTORY_USER`, `ARTIFACTORY_TOKEN` | Ver `docs/artifactory.md` |
+| Variable | `EC2_HOST` | La IP pública (cambia en cada encendido; ver paso 9) |
+| Variable | `EC2_USER` | `ubuntu` (es el valor por defecto) |
+
+Cree también el entorno **ec2** (*Settings > Environments > New environment*) y
+agréguese como **Required reviewer**: cada despliegue pedirá su aprobación.
+
+## 7. Publicar las imágenes y desplegar
+
+1. Haga push a `main`: el flujo **CD** (`cd.yml`) construye y publica las cuatro
+   imágenes. Anote la etiqueta: son los 7 primeros caracteres del commit.
+2. *Actions > Deploy EC2 > Run workflow*: escriba la etiqueta (y el host si
+   `EC2_HOST` está vacío o cambió). Apruebe el entorno cuando se lo pida.
+3. El flujo aplica los manifiestos por SSH y espera a que cada pieza esté lista
+   (hasta 5 minutos por pieza; la primera vez la JVM tarda).
+
+## 8. Verificar
+
+- Abra `http://<IP-publica>/` en el navegador (ingrese como `cliente1`; los
+  usuarios de demostración están en el README).
+- Corra la prueba de humo desde su equipo:
+
+  ```powershell
+  powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test.ps1 -BaseUrl http://<IP-publica>
+  ```
+
+- **IP del cliente.** En la instancia: `kubectl -n crediya logs deploy/web`. La
+  dirección de cada petición debe ser la de su equipo, no una `10.42.x.x`. Si ve
+  `10.42.x.x`, Traefik no está conservando la IP (revise
+  `/var/lib/rancher/k3s/server/manifests/traefik-config.yaml`) y todos los
+  visitantes comparten un solo cupo de simulaciones.
+- Si un pod no arranca: `kubectl -n crediya get pods` y
+  `kubectl -n crediya describe pod <nombre>`. `ImagePullBackOff` suele ser un
+  token o una etiqueta incorrectos; `CreateContainerConfigError`, un Secret que falta.
+
+## 9. Apagar y volver a encender
+
+- **Al terminar cada demostración**: EC2 > Instances > *Instance state* >
+  **Stop instance**. Detenida no cobra cómputo (el disco de 20 GB sí gasta una
+  fracción mínima). No use *Terminate*: borraría la instancia y sus datos.
+- **La IP pública cambia en cada encendido.** Actualice la variable `EC2_HOST`
+  o escriba el host al lanzar *Deploy EC2*. (Una Elastic IP la fija, pero cobra
+  si queda sin usar.)
+- Tras encender, k3s arranca solo y los pods vuelven con sus datos. Si no tuvo
+  que cambiar de imágenes, no hace falta volver a desplegar.
+- Cierre el puerto 22 a **My IP** cuando no despliegue.
+- **Nunca pulse "Upgrade plan"** y revise de vez en cuando *Billing > Credits*.
+- Para cambiar las claves de PostgreSQL o RabbitMQ después del primer arranque,
+  lea la advertencia de `infra/k8s/README.md`: no basta con cambiar el Secret.

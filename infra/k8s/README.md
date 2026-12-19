@@ -112,8 +112,10 @@ kubectl patch deployment metrics-server -n kube-system --type=json \
 
 ## EC2 (k3s)
 
-El despliegue en EC2 se automatiza en la tarea T8 (`infra/ec2/bootstrap.sh`, el
-flujo de GitHub Actions y `docs/ec2.md`). Lo que ya está listo en este overlay:
+El despliegue en EC2 está automatizado: `infra/ec2/bootstrap.sh` prepara la
+instancia una vez, el flujo `.github/workflows/deploy.yml` aplica este overlay
+con las imágenes publicadas por `cd.yml`, y `docs/ec2.md` explica todo paso a
+paso. Lo que lleva este overlay:
 
 - `images:` con el registro de relleno `registry.example.com/crediya-docker/...`
   y la etiqueta `latest`. El CD los reemplaza con
