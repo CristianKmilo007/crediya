@@ -123,7 +123,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test.ps1 -Base
 `monto,plazo` válidos, usuarios, rampa y duración configurables. `ejecutar.ps1` lo
 corre en modo CLI, genera el informe HTML y **resume el JTL** (muestras, correctas,
 429, fallidas y tasa de error), con código de salida 1 si algo falló que no sea el
-límite. **Nunca se ejecutó** (JMeter no está instalado aquí): solo se revisó el plan
+límite (con `-ResumirJtl`, además, 4 si el archivo no existe y 5 si no se pudo
+resumir). **Nunca se ejecutó** (JMeter no está instalado aquí): solo se revisó el plan
 leyéndolo y se probó el resumen con archivos JTL hechos a mano. Por eso este
 documento **no da ninguna cifra de rendimiento**. Guía completa:
 [`load-tests/README.md`](../load-tests/README.md).

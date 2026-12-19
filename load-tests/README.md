@@ -123,10 +123,12 @@ Código de salida del script:
 | 2 | `-BaseUrl` no es una dirección http o https válida |
 | 3 | No se encontró JMeter |
 | 4 | Con `-ResumirJtl`, el archivo indicado no existe |
+| 5 | Con `-ResumirJtl`, el JTL está vacío o no trae las columnas `success` y `label`: no se pudo resumir |
 
 Si el JTL está vacío o no trae las columnas `success` y `label` (por ejemplo, si se
-configuró otro formato de salida), el script avisa y omite el resumen: el código de
-salida es entonces el de JMeter.
+configuró otro formato de salida), el script avisa y omite el resumen. En una
+ejecución completa el código de salida es entonces el de JMeter; con `-ResumirJtl`
+es 5, porque no hay nada que confirmar.
 
 Para revisar una corrida anterior sin volver a ejecutarla (no necesita JMeter):
 

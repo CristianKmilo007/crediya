@@ -31,7 +31,8 @@
 # Con -ResumirJtl <ruta> solo se resume un archivo JTL que ya existe: no se busca
 # ni se ejecuta JMeter. Sirve para revisar una corrida anterior (y para probar el
 # resumen sin tener JMeter). Código de salida: 0 sin fallos, 1 con fallos,
-# 4 si el archivo no existe.
+# 4 si el archivo no existe, 5 si el JTL no se pudo resumir (vacío o sin las
+# columnas success y label).
 #
 # Compatible con Windows PowerShell 5.1 y PowerShell 7. El archivo se guarda en
 # UTF-8 con BOM porque 5.1 lee los archivos sin BOM como ANSI y rompería las tildes.
@@ -108,7 +109,8 @@ if ($ResumirJtl) {
         exit 4
     }
     $fallosResumen = Resumir-Jtl $ResumirJtl
-    if ($null -ne $fallosResumen -and $fallosResumen -gt 0) { exit 1 }
+    if ($null -eq $fallosResumen) { exit 5 }   # no se pudo resumir: no se declara éxito
+    if ($fallosResumen -gt 0) { exit 1 }
     exit 0
 }
 
