@@ -6,7 +6,7 @@ aprobado se **desembolsa** y entra a la cartera; el cliente **paga sus cuotas**,
 cada paso deja una **notificación**. Está construida para usar, de forma real y
 explicable, las 14 tecnologías de la vacante: tres servicios Spring Boot con su
 propia base de datos, un frontend Angular, eventos por RabbitMQ, Redis,
-contenedores, Kubernetes, CI/CD hacia Artifactory y EC2, y una prueba de carga con
+contenedores, Kubernetes, CI/CD hacia GitHub Container Registry y EC2, y una prueba de carga con
 JMeter.
 
 > Estado honesto: el código, las pruebas, Docker Compose y la prueba de humo se
@@ -30,7 +30,7 @@ JMeter.
 | 10 | **Kubernetes** | `infra/k8s/base`, `infra/k8s/overlays/local`, `infra/k8s/overlays/ec2` | Manifiestos con kustomize, sondas, HPA, Ingress de Traefik |
 | 11 | **Git** | rama `feat/crediya-demo`, `.gitattributes`, `.gitignore` | Commits convencionales pequeños, uno por unidad de trabajo |
 | 12 | **JMeter 5.6** | `load-tests/simulaciones.jmx`, `load-tests/ejecutar.ps1` | Prueba de carga de `GET /api/simulaciones` con informe HTML |
-| 13 | **Artifactory** | `.github/workflows/cd.yml`, `docs/artifactory.md` | Registro de las imágenes (y espejo opcional de Maven) |
+| 13 | **Artifactory** → reemplazado por **GitHub Container Registry** | `.github/workflows/cd.yml`, [`docs/ghcr.md`](docs/ghcr.md) | Registro de las imágenes. JFrog ya no ofrece plan gratuito en la nube a cuentas nuevas (solo 14 días de prueba); GHCR es gratuito para imágenes públicas |
 | 14 | **DDD** | `services/*/src/main/java/co/crediya/*/domain` | Contextos delimitados, agregados, objetos de valor y eventos de dominio |
 
 Además: GitHub Actions (`.github/workflows/`), Flyway, Testcontainers, ArchUnit,
@@ -176,13 +176,13 @@ Push-Location frontend; npm test; Pop-Location                            # Vite
 
 Niveles, qué prueba cada uno y cómo correrlo: [`docs/pruebas.md`](docs/pruebas.md).
 
-## CI/CD, Artifactory, EC2 y prueba de carga
+## CI/CD, GHCR, EC2 y prueba de carga
 
 - **CI/CD** (GitHub Actions): `ci.yml` prueba cada cambio, `cd.yml` publica las
   imágenes desde `main`, `deploy.yml` despliega a mano a EC2. Guía:
   [`docs/ci-cd.md`](docs/ci-cd.md).
-- **Artifactory**: cuenta, repositorio Docker, token y secretos:
-  [`docs/artifactory.md`](docs/artifactory.md).
+- **GitHub Container Registry**: nombres de las imágenes, cómo hacer públicos los
+  paquetes y por qué no Artifactory: [`docs/ghcr.md`](docs/ghcr.md).
 - **EC2**: instancia, k3s, secretos y despliegue paso a paso:
   [`docs/ec2.md`](docs/ec2.md).
 - **Prueba de carga** con JMeter (`GET /api/simulaciones`, informe HTML y resumen
@@ -193,7 +193,7 @@ Niveles, qué prueba cada uno y cómo correrlo: [`docs/pruebas.md`](docs/pruebas
 | Carpeta | Contenido |
 |---|---|
 | `.github/workflows/` | Flujos de GitHub Actions: `ci.yml`, `cd.yml`, `deploy.yml` |
-| `docs/` | Arquitectura, pruebas, CI/CD, Artifactory y EC2 |
+| `docs/` | Arquitectura, pruebas, CI/CD, GHCR y EC2 |
 | `frontend/` | La SPA Angular 21 (`src/app`, `nginx`, `Dockerfile`) |
 | `infra/docker/` | Guía de Compose y scripts SQL de inicio de PostgreSQL |
 | `infra/ec2/` | `bootstrap.sh`: prepara k3s en la instancia |
