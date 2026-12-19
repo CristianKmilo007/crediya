@@ -11,7 +11,7 @@ JMeter.
 
 > Estado honesto: el código, las pruebas, Docker Compose y la prueba de humo se
 > ejecutaron en esta máquina. **Nunca se ejecutaron** los flujos de GitHub
-> Actions, Artifactory, EC2 ni JMeter, y Kubernetes solo se renderizó. Vea
+> Actions, GHCR, EC2 ni JMeter, y Kubernetes solo se renderizó. Vea
 > [Estado](#estado).
 
 ## Las 14 tecnologías de la vacante
@@ -217,7 +217,7 @@ manual en el navegador de los flujos del cliente y del analista.
 
 - Los flujos de **GitHub Actions** (`ci.yml`, `cd.yml`, `deploy.yml`): solo se
   analizó su sintaxis y se probaron sus scripts por separado.
-- **Artifactory**: no hay cuenta; la publicación de imágenes no se probó.
+- **GHCR**: la publicación de imágenes y su descarga anónima no se probaron.
 - **EC2**: no hay instancia; `infra/ec2/bootstrap.sh` y el despliegue por SSH no
   se probaron.
 - **JMeter**: no está instalado; el plan se revisó leyéndolo, y el resumen de
@@ -229,8 +229,9 @@ manual en el navegador de los flujos del cliente y del analista.
 
 1. **Crear el repositorio en GitHub y subir el código** (recomendado: público;
    vea `docs/ec2.md`, paso 6).
-2. **Crear la cuenta de JFrog y el token** de acceso, y cargar los secretos en
-   GitHub (`docs/artifactory.md`).
+2. **Tras la primera ejecución de CD en `main`, hacer públicos los 4 paquetes**
+   de GitHub Container Registry (una sola vez, desde la web de GitHub):
+   [`docs/ghcr.md`](docs/ghcr.md).
 3. **Lanzar la instancia EC2 y ejecutar el script de preparación**
    `infra/ec2/bootstrap.sh` (`docs/ec2.md`).
 4. **Instalar JMeter** (`load-tests/README.md`, paso 1).

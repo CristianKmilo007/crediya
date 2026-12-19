@@ -6,7 +6,7 @@ Manifiestos de Kubernetes con **kustomize**: una base común y dos overlays
 | Overlay | Dónde corre | Cómo se entra | Imágenes |
 |---|---|---|---|
 | `overlays/local` | Kubernetes de Docker Desktop | <http://localhost:30080> (NodePort) | `crediya/<nombre>:local`, las que construye Compose |
-| `overlays/ec2` | k3s en una instancia EC2 | puerto 80 de la instancia, por un Ingress de Traefik | JFrog Artifactory (`registry.example.com/crediya-docker/<nombre>`, el CD pone el registro real y la etiqueta) |
+| `overlays/ec2` | k3s en una instancia EC2 | puerto 80 de la instancia, por un Ingress de Traefik | GitHub Container Registry, paquetes públicos (`ghcr.io/cristiankmilo007/crediya/<nombre>`; `deploy.yml` pone la etiqueta) |
 
 Todo vive en el namespace `crediya`. Dentro del cluster cada pieza se llama como
 en Compose (`postgres`, `redis`, `rabbitmq`, `solicitudes`, `cartera`,
@@ -119,10 +119,10 @@ paso. Lo que lleva este overlay:
 
 - `images:` con el registro de relleno `registry.example.com/crediya-docker/...`
   y la etiqueta `latest`. El CD los reemplaza con
-  `kustomize edit set image crediya/solicitudes=<registro>/crediya-docker/solicitudes:<sha>`
+  `kustomize edit set image crediya/solicitudes=ghcr.io/<propietario>/crediya/solicitudes:<sha>`
   (y lo mismo para las otras tres) antes de aplicar.
-- Un parche agrega `imagePullSecrets: [artifactory-pull]` a todos los
-  Deployment. Ese Secret (tipo `docker-registry`) debe existir en el namespace.
+- No hay `imagePullSecrets`: las imágenes de GHCR son públicas y se descargan sin
+  credenciales (vea `docs/ghcr.md`).
 - `ingress.yaml`: Ingress con `ingressClassName: traefik`, ruta `/` hacia
   `web:8080`.
 - `CREDIYA_REAL_IP_FROM=10.42.0.0/16` (rango de pods de k3s): nginx acepta
@@ -133,7 +133,7 @@ paso. Lo que lleva este overlay:
   de los clientes, todos compartirían un solo cupo de 30 por minuto.
 
 Lo que el despliegue debe crear antes de `kubectl apply -k infra/k8s/overlays/ec2`:
-el namespace (`infra/k8s/namespace.yaml`), `crediya-secrets` y `artifactory-pull`.
+el namespace (`infra/k8s/namespace.yaml`) y `crediya-secrets`.
 Sin ellos los pods quedan en `CreateContainerConfigError` o `ImagePullBackOff`.
 
 ## Cómo está armado
@@ -209,5 +209,5 @@ la imagen oficial de nginx): `frontend/nginx/default.conf.template` pasa por
 | `base/web.yaml` | Deployment y Service del nginx con la aplicación Angular. |
 | `base/init/01-crear-bases.sql` | Copia de `infra/docker/postgres/init/01-crear-bases.sql` (kustomize solo lee archivos de su carpeta); crea las tres bases la primera vez. |
 | `overlays/local/kustomization.yaml` | Imágenes `:local` y NodePort 30080. |
-| `overlays/ec2/kustomization.yaml` | Imágenes de Artifactory, `imagePullSecrets`, límite de simulaciones y rango de proxies de confianza. |
+| `overlays/ec2/kustomization.yaml` | Imágenes de GHCR, límite de simulaciones y rango de proxies de confianza. |
 | `overlays/ec2/ingress.yaml` | Ingress de Traefik hacia `web`. |

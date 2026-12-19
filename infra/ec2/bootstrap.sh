@@ -9,7 +9,6 @@
 #   3. Copia el kubeconfig al usuario de inicio de sesión, con permisos 600.
 #   4. Crea en el cluster lo que el despliegue necesita y no debe versionarse:
 #        - el namespace "crediya",
-#        - el Secret "artifactory-pull" (para descargar las imágenes privadas),
 #        - el Secret "crediya-secrets" (claves de la base, de RabbitMQ y JWT).
 #
 # Es idempotente: puede ejecutarse de nuevo sin romper nada. En particular,
@@ -21,13 +20,14 @@
 #
 # Variables de entorno opcionales (si faltan, el script las pide o las genera):
 #   K3S_VERSION           versión de k3s (por defecto v1.36.8+k3s1)
-#   ARTIFACTORY_REGISTRY  servidor del registro, p. ej. miempresa.jfrog.io
-#   ARTIFACTORY_USER      usuario de Artifactory
-#   ARTIFACTORY_TOKEN     token de acceso (se pide sin mostrarlo en pantalla)
 #   DB_USER, DB_PASSWORD, RABBITMQ_USER, RABBITMQ_PASSWORD, JWT_SECRET
 #   Nota: si pasa secretos por variables con "sudo", use "sudo --preserve-env=..."
 #   o, mejor, deje que el script los pida o los genere.
 # Ningún secreto se imprime ni se pasa como argumento de un comando.
+#
+# No se piden credenciales de ningún registro: las imágenes están en GitHub
+# Container Registry como paquetes públicos y k3s las descarga sin autenticarse
+# (ver docs/ghcr.md).
 # =====================================================================
 set -euo pipefail
 
@@ -126,43 +126,6 @@ metadata:
 YAML
 kc apply -f "$TMP_DIR/namespace.yaml"
 
-# Credenciales del registro: se piden solo si no llegaron por variable.
-if [ -z "${ARTIFACTORY_REGISTRY:-}" ]; then
-  read -r -p "Servidor del registro (p. ej. miempresa.jfrog.io): " ARTIFACTORY_REGISTRY
-fi
-if [ -z "${ARTIFACTORY_USER:-}" ]; then
-  read -r -p "Usuario de Artifactory: " ARTIFACTORY_USER
-fi
-if [ -z "${ARTIFACTORY_TOKEN:-}" ]; then
-  read -r -s -p "Token de acceso de Artifactory (no se muestra): " ARTIFACTORY_TOKEN
-  echo
-fi
-if [ -z "$ARTIFACTORY_REGISTRY" ] || [ -z "$ARTIFACTORY_USER" ] || [ -z "$ARTIFACTORY_TOKEN" ]; then
-  echo "Faltan datos del registro de Artifactory." >&2
-  exit 1
-fi
-# Se arma un JSON a mano: se rechazan comillas y barras que lo romperían.
-case "$ARTIFACTORY_REGISTRY$ARTIFACTORY_USER$ARTIFACTORY_TOKEN" in
-  *\"* | *\\*) echo "Los datos del registro no pueden contener comillas ni barras invertidas." >&2; exit 1 ;;
-esac
-
-# Secret de tipo dockerconfigjson: es lo que Kubernetes usa para descargar
-# imágenes privadas (imagePullSecrets). Se construye en un archivo temporal y
-# se crea con --from-file: así ni el token ni su codificación pasan por la línea
-# de comandos (donde cualquiera podría verlos con "ps"). Se actualiza siempre,
-# porque el token puede haber cambiado.
-echo "==> Creando el Secret artifactory-pull"
-auth="$(printf '%s:%s' "$ARTIFACTORY_USER" "$ARTIFACTORY_TOKEN" | base64 -w0)"
-# El subshell con umask 077 deja el archivo en modo 600 sin cambiar el umask del script.
-( umask 077
-  printf '{"auths":{"%s":{"username":"%s","password":"%s","auth":"%s"}}}' \
-    "$ARTIFACTORY_REGISTRY" "$ARTIFACTORY_USER" "$ARTIFACTORY_TOKEN" "$auth" > "$TMP_DIR/dockerconfig.json" )
-unset auth
-kc -n crediya create secret generic artifactory-pull \
-  --type=kubernetes.io/dockerconfigjson \
-  --from-file=.dockerconfigjson="$TMP_DIR/dockerconfig.json" \
-  --dry-run=client -o yaml | kc apply -f -
-
 # crediya-secrets: NUNCA se reemplaza. PostgreSQL y RabbitMQ toman su usuario y
 # clave solo en el primer arranque; si el Secret cambiara, los servicios dejarían
 # de poder conectarse a una base que conserva las credenciales viejas.
@@ -221,7 +184,8 @@ Instancia lista. Siguientes pasos:
      Huella para comparar con el registro del sistema de la consola de EC2:
        ${HOST_KEY_FP:-<sin huella>}
   2. En GitHub, ejecute el flujo "Deploy EC2" (deploy.yml) con la etiqueta
-     (SHA corto) de unas imágenes ya publicadas por cd.yml.
+     (SHA corto) de unas imágenes ya publicadas por cd.yml. Los cuatro paquetes
+     deben ser públicos en GHCR (docs/ghcr.md): la instancia no usa credenciales.
   3. Abra http://$IP/ en el navegador.
   4. Compruebe que nginx ve la IP real del cliente:
        kubectl -n crediya logs deploy/web
