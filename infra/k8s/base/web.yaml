@@ -1,0 +1,116 @@
+# =====================================================================
+# Web: nginx con la aplicación Angular y el reenvío de /api.
+#
+# Es la única puerta de entrada de CrediYa: el navegador habla solo con este
+# Service y nginx reparte /api hacia solicitudes, cartera y notificaciones
+# (igual que en Docker Compose). Cada overlay decide cómo se expone:
+#   - local: NodePort 30080.
+#   - ec2:   Ingress de Traefik.
+# =====================================================================
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels:
+    app.kubernetes.io/name: web
+    app.kubernetes.io/component: frontend
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: web
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: web
+        app.kubernetes.io/component: frontend
+    spec:
+      # Ver solicitudes.yaml: evita las variables inyectadas por cada Service.
+      enableServiceLinks: false
+      # El usuario "nginx" de la imagen tiene el identificador 101.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: web
+          # El nombre de la imagen lo ajusta cada overlay (kustomize "images").
+          image: crediya/web
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          # Variables de la plantilla de nginx (ver frontend/nginx/default.conf.template).
+          env:
+            # Namespace del pod, para armar los nombres completos de los servicios.
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # El resolutor de nginx ignora los dominios de búsqueda de resolv.conf:
+            # "solicitudes" solo no se resolvería; hay que usar el nombre completo.
+            - name: CREDIYA_SOLICITUDES_UPSTREAM
+              value: solicitudes.$(POD_NAMESPACE).svc.cluster.local:8081
+            - name: CREDIYA_CARTERA_UPSTREAM
+              value: cartera.$(POD_NAMESPACE).svc.cluster.local:8082
+            - name: CREDIYA_NOTIFICACIONES_UPSTREAM
+              value: notificaciones.$(POD_NAMESPACE).svc.cluster.local:8083
+            # Rango de proxies de confianza para X-Forwarded-For. Sale del ConfigMap
+            # porque cada overlay lo cambia (en ec2 es el rango de pods de k3s).
+            - name: CREDIYA_REAL_IP_FROM
+              valueFrom:
+                configMapKeyRef:
+                  name: crediya-config
+                  key: CREDIYA_REAL_IP_FROM
+          # /healthz lo responde el propio nginx sin tocar los servicios: un
+          # servicio caído no debe sacar del Service a la página principal.
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 20
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 32Mi
+            limits:
+              memory: 128Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            # Sin readOnlyRootFilesystem: al arrancar, la imagen escribe la
+            # configuración generada en /etc/nginx/conf.d (documentado como mejora).
+---
+# Service: nombre estable "web" dentro del cluster. Los overlays lo exponen.
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+  labels:
+    app.kubernetes.io/name: web
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: web
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

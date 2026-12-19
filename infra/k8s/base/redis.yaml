@@ -1,0 +1,85 @@
+# =====================================================================
+# Redis: caché de la tasa, límite de simulaciones e idempotencia de pagos.
+#
+# StatefulSet de una réplica con un volumen pequeño: Redis guarda ahí su
+# copia en disco (RDB). Los datos de CrediYa en Redis pueden perderse sin
+# daño (todo tiene vencimiento), pero con el volumen sobreviven a un reinicio.
+# La imagen oficial arranca como root y baja a "redis" con gosu, por lo que
+# se conserva su usuario (ver infra/k8s/README.md).
+# =====================================================================
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis
+  labels:
+    app.kubernetes.io/name: redis
+    app.kubernetes.io/component: infraestructura
+spec:
+  serviceName: redis
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: redis
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: redis
+        app.kubernetes.io/component: infraestructura
+    spec:
+      # Ver postgres.yaml: evita las variables REDIS_PORT=tcp://... inyectadas.
+      enableServiceLinks: false
+      containers:
+        - name: redis
+          image: redis:7.4-alpine
+          imagePullPolicy: IfNotPresent
+          # Mismos parámetros que en docker-compose.yml: 128 MB como máximo y,
+          # si se llena, se expulsan primero las claves con vencimiento menos usadas.
+          command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+          ports:
+            - name: redis
+              containerPort: 6379
+          volumeMounts:
+            - name: datos
+              mountPath: /data
+          readinessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 10
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 192Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: datos
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+# Service: el host "redis" es el que usan solicitudes y cartera (REDIS_HOST).
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis
+  labels:
+    app.kubernetes.io/name: redis
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: redis
+  ports:
+    - name: redis
+      port: 6379
+      targetPort: redis

@@ -1,0 +1,21 @@
+# =====================================================================
+# Namespace "crediya": el espacio donde viven todos los objetos de CrediYa.
+#
+# Está FUERA de la kustomization a propósito. Si estuviera dentro,
+# "kubectl delete -k" borraría el namespace y, con él, el Secret y los
+# volúmenes de datos (PersistentVolumeClaims). Así se crea una vez:
+#
+#   kubectl apply -f infra/k8s/namespace.yaml
+#
+# y se borra solo cuando se quiere eliminar todo, incluidos los datos:
+#
+#   kubectl delete namespace crediya
+#
+# (Equivalente en Docker Compose: el proyecto "crediya".)
+# =====================================================================
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: crediya
+  labels:
+    app.kubernetes.io/part-of: crediya

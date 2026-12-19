@@ -1,0 +1,110 @@
+# =====================================================================
+# RabbitMQ: lleva los eventos de un servicio a otro.
+#
+# StatefulSet de una réplica con volumen: las colas son durables y los
+# mensajes pendientes sobreviven a un reinicio. El nombre estable del pod
+# (rabbitmq-0) importa: RabbitMQ guarda sus datos bajo el nombre del nodo,
+# que sale del nombre del host.
+# La imagen oficial conserva su usuario "rabbitmq" (su entrypoint ajusta
+# permisos al arrancar), por lo que no se fuerza runAsNonRoot aquí.
+# =====================================================================
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: rabbitmq
+  labels:
+    app.kubernetes.io/name: rabbitmq
+    app.kubernetes.io/component: infraestructura
+spec:
+  serviceName: rabbitmq
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rabbitmq
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rabbitmq
+        app.kubernetes.io/component: infraestructura
+    spec:
+      # Ver postgres.yaml: evita las variables RABBITMQ_PORT=tcp://... inyectadas,
+      # que pisarían la variable RABBITMQ_PORT=5672 de los servicios.
+      enableServiceLinks: false
+      containers:
+        - name: rabbitmq
+          # La variante "management" incluye la consola web (puerto 15672).
+          image: rabbitmq:4-management-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: amqp
+              containerPort: 5672
+            - name: management
+              containerPort: 15672
+          env:
+            # Usuario y clave iniciales, desde el Secret crediya-secrets.
+            - name: RABBITMQ_DEFAULT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: crediya-secrets
+                  key: RABBITMQ_USER
+            - name: RABBITMQ_DEFAULT_PASS
+              valueFrom:
+                secretKeyRef:
+                  name: crediya-secrets
+                  key: RABBITMQ_PASSWORD
+          volumeMounts:
+            - name: datos
+              mountPath: /var/lib/rabbitmq
+          # Misma prueba que el healthcheck de Compose.
+          startupProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: ["rabbitmq-diagnostics", "-q", "ping"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 384Mi
+            limits:
+              memory: 768Mi
+  volumeClaimTemplates:
+    - metadata:
+        name: datos
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 1Gi
+---
+# Service: el host "rabbitmq" es el que usan los servicios (RABBITMQ_HOST).
+# La consola web no se expone fuera del cluster; para verla:
+#   kubectl port-forward -n crediya svc/rabbitmq 15672:15672
+apiVersion: v1
+kind: Service
+metadata:
+  name: rabbitmq
+  labels:
+    app.kubernetes.io/name: rabbitmq
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: rabbitmq
+  ports:
+    - name: amqp
+      port: 5672
+      targetPort: amqp
+    - name: management
+      port: 15672
+      targetPort: management

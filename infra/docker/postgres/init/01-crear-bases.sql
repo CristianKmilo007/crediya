@@ -1,3 +1,6 @@
+-- COPIA IDÉNTICA de infra/k8s/base/init/01-crear-bases.sql.
+-- Docker Compose monta este archivo en PostgreSQL.
+-- Si cambia uno, cambie el otro.
 -- =====================================================================
 -- Se ejecuta una sola vez, cuando el volumen de PostgreSQL está vacío.
 --
