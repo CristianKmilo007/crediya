@@ -6,7 +6,9 @@ despliegue no usa claves de acceso de AWS, solo SSH. Reserve unos 45 minutos la
 primera vez.
 
 Antes de empezar necesita: una cuenta de AWS (plan gratuito), el repositorio en
-GitHub y las imágenes publicadas en Artifactory (ver `docs/artifactory.md`).
+GitHub y las imágenes publicadas en GitHub Container Registry y hechas públicas
+(ver `docs/ghcr.md`). Las imágenes son públicas, así que la instancia las descarga
+sin credenciales de registro.
 
 > **Costo.** El plan gratuito da créditos (US$100 hasta el 17/06/2027). Una
 > instancia encendida gasta créditos cada hora. **Apáguela al terminar cada
@@ -82,11 +84,11 @@ ssh -i $env:USERPROFILE\.ssh\crediya.pem ubuntu@<IP-publica>
 sudo bash bootstrap.sh
 ```
 
-El script pide el servidor del registro (por ejemplo `miempresa.jfrog.io`), el
-usuario y el token de Artifactory (el token no se muestra al escribirlo), instala
-k3s `v1.36.8+k3s1`, configura Traefik para conservar la IP del cliente y crea el
-namespace y los Secrets. Genera al azar las claves de PostgreSQL y RabbitMQ y la
-clave JWT. Es seguro ejecutarlo otra vez: no reemplaza `crediya-secrets`.
+El script no pide credenciales de registro: las imágenes son públicas en GHCR.
+Instala k3s `v1.36.8+k3s1`, configura Traefik para conservar la IP del cliente y crea el
+namespace y el Secret `crediya-secrets`. Genera al azar las claves de PostgreSQL y
+RabbitMQ y la clave JWT. Es seguro ejecutarlo otra vez: si ese Secret ya existe, no
+lo reemplaza.
 
 **Al terminar, el script imprime la llave pública del servidor SSH** (una línea
 `ssh-ed25519 AAAA…`) y su huella. Copie la línea: es el valor del secreto
@@ -129,7 +131,7 @@ Así ninguna otra rama ni flujo puede leerlos.
 > con ellos en un repositorio privado.
 >
 > **Recomendación: repositorio público.** Aquí no hay ningún secreto en Git (los
-> valores viven en Actions, en el entorno `ec2` y en Artifactory), así que publicar
+> valores viven en Actions y en el entorno `ec2`), así que publicar
 > el código no expone nada. A cambio: los entornos y su protección funcionan con el
 > plan gratuito; según la documentación de GitHub, los runners estándar de un
 > repositorio público son más grandes (`ubuntu-latest`: 4 vCPU y 16 GB, frente a
@@ -147,9 +149,10 @@ Así ninguna otra rama ni flujo puede leerlos.
 | Variable | `EC2_HOST` | La IP pública (cambia en cada encendido; ver paso 9) |
 | Variable | `EC2_USER` | `ubuntu` (es el valor por defecto) |
 
-**6.3. Secretos del repositorio** (*Settings > Secrets and variables > Actions*):
-`ARTIFACTORY_REGISTRY`, `ARTIFACTORY_USER` y `ARTIFACTORY_TOKEN`; ver
-`docs/artifactory.md`. `ARTIFACTORY_REGISTRY` también lo lee el despliegue.
+**6.3. Registro de imágenes.** No hay secretos de repositorio que crear: `cd.yml`
+publica con el `GITHUB_TOKEN` y la instancia descarga imágenes públicas. Solo
+falta que, tras la primera ejecución de CD en `main`, usted haga públicos los
+cuatro paquetes en GHCR; ver `docs/ghcr.md`.
 
 El flujo *Deploy EC2* rechaza cualquier referencia que no sea `refs/heads/main`.
 Si no existe `EC2_HOST_KEY`, usa `ssh-keyscan` y muestra un aviso: es la

@@ -2,16 +2,21 @@
 # Despliegue manual de CrediYa a la instancia EC2 (k3s).
 #
 # Solo se lanza a mano (Actions > Deploy EC2 > Run workflow) e indica la
-# etiqueta (SHA corto) de unas imágenes que cd.yml ya publicó en Artifactory.
+# etiqueta (SHA corto) de unas imágenes que cd.yml ya publicó en GitHub Container
+# Registry (ghcr.io).
 #
 # Qué hace:
+#   0. Comprueba que las 4 imágenes se puedan descargar sin credenciales (si
+#      el paquete sigue privado o la etiqueta no existe, falla antes de tocar
+#      el servidor).
 #   1. Ajusta el overlay "ec2" para usar esas imágenes (kustomize edit set image).
 #   2. Renderiza los manifiestos en el runner (kubectl kustomize).
 #   3. Los aplica en la instancia por SSH (kubectl apply) y espera a que cada
 #      Deployment y StatefulSet termine de actualizarse.
 #
 # Requisitos previos: haber ejecutado infra/ec2/bootstrap.sh en la instancia y
-# configurado los secretos y variables de docs/ec2.md y docs/artifactory.md.
+# configurado los secretos y variables de docs/ec2.md. Las imágenes deben ser
+# públicas en GHCR (docs/ghcr.md): la instancia no usa credenciales de registro.
 #
 # Solo corre desde main: el entorno "ec2" admite únicamente esa rama (política
 # de ramas de despliegue) y el primer paso rechaza cualquier otra referencia.
@@ -59,8 +64,6 @@ jobs:
       TAG: ${{ inputs.tag }}
       HOST: ${{ inputs.host || vars.EC2_HOST }}
       EC2_USER: ${{ vars.EC2_USER || 'ubuntu' }}
-      REPOSITORIO: ${{ vars.ARTIFACTORY_REPOSITORY || 'crediya-docker' }}
-      REGISTRO: ${{ secrets.ARTIFACTORY_REGISTRY }}
       # La llave privada (EC2_SSH_KEY) NO está aquí: solo la reciben los dos pasos
       # que la necesitan (comprobar que existe y escribirla), cada uno en su "env".
       # Línea de la llave pública del servidor (la imprime bootstrap.sh).
@@ -75,6 +78,11 @@ jobs:
           fi
 
       - uses: actions/checkout@v7
+
+      # Prefijo de las imágenes: ghcr.io/<propietario>/<repositorio>, en
+      # minúsculas (GHCR lo exige). Los pasos siguientes lo leen de IMAGEN_BASE.
+      - name: Calcular el prefijo de las imágenes
+        run: echo "IMAGEN_BASE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
 
       - name: Comprobar datos de entrada y secretos
         env:
@@ -99,9 +107,23 @@ jobs:
           if [ -z "$HOST_KEY" ]; then
             echo "::warning::No hay secreto EC2_HOST_KEY: se usará ssh-keyscan (confianza en el primer uso). Vea docs/ec2.md."
           fi
-          if [ -z "$REGISTRO" ]; then
-            echo "::error::Falta el secreto ARTIFACTORY_REGISTRY. Vea docs/artifactory.md."; fallo=1
-          fi
+          exit "$fallo"
+
+      # Comprobación previa, antes de tocar el servidor: cada imagen debe poder
+      # descargarse de forma anónima (sin docker login), igual que lo hará la
+      # instancia. Falla si la etiqueta no existe o si el paquete sigue privado.
+      - name: Comprobar que las imágenes son públicas
+        run: |
+          fallo=0
+          for nombre in solicitudes cartera notificaciones web; do
+            imagen="${IMAGEN_BASE}/${nombre}:${TAG}"
+            if docker manifest inspect "$imagen" > /dev/null 2>&1; then
+              echo "Disponible sin credenciales: $imagen"
+            else
+              echo "::error::No se puede descargar $imagen sin credenciales: la imagen no existe con esa etiqueta o el paquete sigue privado. Revise la etiqueta en Actions > CD y haga público el paquete (vea docs/ghcr.md)."
+              fallo=1
+            fi
+          done
           exit "$fallo"
 
       # La llave privada se escribe con permisos 600 (SSH la rechaza si otros
@@ -179,7 +201,7 @@ jobs:
         working-directory: infra/k8s/overlays/ec2
         run: |
           for nombre in solicitudes cartera notificaciones web; do
-            kustomize edit set image "crediya/${nombre}=${REGISTRO}/${REPOSITORIO}/${nombre}:${TAG}"
+            kustomize edit set image "crediya/${nombre}=${IMAGEN_BASE}/${nombre}:${TAG}"
           done
 
       - name: Renderizar los manifiestos
@@ -187,8 +209,8 @@ jobs:
           kubectl kustomize infra/k8s/overlays/ec2 > "$RUNNER_TEMP/manifiestos.yaml"
           echo "Imágenes que se desplegarán:"
           # Acepta "image: x" y "- image: x" (initContainers y contenedores).
-          # GitHub ya enmascara el valor de los secretos en el registro: no hace
-          # falta ocultarlo a mano.
+          # Los nombres de las imágenes son públicos: se muestran completos para
+          # revisarlos en la salida de la ejecución.
           awk '/^[[:space:]]*(-[[:space:]]+)?image:/ {print $NF}' "$RUNNER_TEMP/manifiestos.yaml" | sort -u
 
       # En una sesión SSH no interactiva no se carga .bashrc, así que

@@ -6,7 +6,7 @@ una decisión manual.
 
 ```text
 push / pull request de un fork ──► CI (ci.yml) ──► ¿verde?
-CI verde en un push a main ───────► CD (cd.yml)  ──► imágenes en Artifactory (etiqueta = SHA corto)
+CI verde en un push a main ───────► CD (cd.yml)  ──► imágenes en GHCR (etiqueta = SHA corto)
 usted, a mano, desde main ────────► Deploy EC2 (deploy.yml, etiqueta) ──► k3s en la instancia
 ```
 
@@ -15,7 +15,7 @@ usted, a mano, desde main ────────► Deploy EC2 (deploy.yml, et
 | Flujo | Cuándo corre | Qué hace |
 |---|---|---|
 | `ci.yml` | Cada push y cada pull request **de un fork**. Un pull request de una rama del mismo repositorio se omite: el push de esa rama ya lo cubre | `servicios`: `./mvnw verify` de cada servicio (unitarias + integración con Testcontainers). `frontend`: `npm ci`, `npm test`, `npm run build`. `infra`: valida Compose, renderiza los dos overlays de Kubernetes, compara las dos copias del SQL, `shellcheck` y la sintaxis de PowerShell. `e2e`: levanta la pila con Compose y corre la prueba de humo. |
-| `cd.yml` | Al terminar el CI en verde de un push a `main` (`workflow_run`), y a mano solo desde `main` | Construye el commit que probó el CI. Si hay secretos de Artifactory, construye y publica `solicitudes`, `cartera`, `notificaciones` y `web` con el SHA corto como etiqueta. Si no, termina bien con un aviso. |
+| `cd.yml` | Al terminar el CI en verde de un push a `main` (`workflow_run`), y a mano solo desde `main` | Construye el commit que probó el CI y publica `solicitudes`, `cartera`, `notificaciones` y `web` en `ghcr.io/<propietario>/<repositorio>/<nombre>` con el SHA corto como etiqueta. Se autentica con `GITHUB_TOKEN` (`packages: write` solo en el trabajo que publica); no necesita secretos propios. |
 | `deploy.yml` | Solo a mano, solo desde `main` | Fija las imágenes del overlay `ec2`, renderiza, aplica por SSH y espera el despliegue de los 4 Deployments y los 3 StatefulSets. Usa el entorno `ec2` (secretos propios, solo `main`, revisor obligatorio). |
 
 **Importante:** GitHub solo dispara un `workflow_run` cuando el archivo del flujo
@@ -23,28 +23,25 @@ usted, a mano, desde main ────────► Deploy EC2 (deploy.yml, et
 CD no se ejecuta solo (sí se puede lanzar a mano desde `main`).
 
 El CI no necesita secretos: las pruebas reciben su clave JWT desde el `pom.xml`
-y el trabajo `e2e` genera una al azar (no existe `.env` en CI). La única
-excepción es el espejo opcional de Maven, que usa un token de **solo lectura** y
-únicamente en eventos `push`: en un pull request nunca se usa, porque el código
-del pull request podría leerlo.
+y el trabajo `e2e` genera una al azar (no existe `.env` en CI). Maven descarga
+las dependencias de Maven Central.
+
+**Un paquete nuevo de GHCR nace privado.** Tras la primera ejecución de CD en
+`main`, hágalo público una vez por imagen desde la web de GitHub (vea
+`docs/ghcr.md`); mientras tanto, `deploy.yml` se detiene con un error claro.
 
 ## Secretos y variables
 
 | Nombre | Dónde | Tipo | Quién lo usa | Obligatorio |
 |---|---|---|---|---|
-| `ARTIFACTORY_REGISTRY` | Repositorio | Secret | cd, deploy | Para publicar y desplegar |
-| `ARTIFACTORY_USER` | Repositorio | Secret | cd | Para publicar |
-| `ARTIFACTORY_TOKEN` | Repositorio | Secret | cd | Para publicar (token con permiso de escritura) |
-| `ARTIFACTORY_MAVEN_USER` | Repositorio | Secret | ci (espejo, solo push) | No |
-| `ARTIFACTORY_MAVEN_TOKEN` | Repositorio | Secret | ci (espejo, solo push) | No; debe ser un token de **solo lectura**, distinto del de publicación |
-| `ARTIFACTORY_REPOSITORY` | Repositorio | Variable | cd, deploy | No (`crediya-docker`) |
-| `ARTIFACTORY_MAVEN_URL` | Repositorio | Variable | ci | No (espejo de Maven) |
 | `EC2_SSH_KEY` | Entorno `ec2` | Secret | deploy | Para desplegar |
 | `EC2_HOST_KEY` | Entorno `ec2` | Secret | deploy | No (muy recomendado) |
 | `EC2_HOST` | Entorno `ec2` | Variable | deploy | No (también es una entrada) |
 | `EC2_USER` | Entorno `ec2` | Variable | deploy | No (`ubuntu`) |
 
-Cómo obtenerlos: `docs/artifactory.md` y `docs/ec2.md`.
+El registro (GHCR) no necesita secretos ni variables: cd usa el `GITHUB_TOKEN`
+que GitHub entrega a cada ejecución, y deploy descarga imágenes públicas sin
+credenciales (`docs/ghcr.md`). Cómo obtener los de EC2: `docs/ec2.md`.
 
 ### Quién puede leer los secretos del repositorio
 
@@ -54,14 +51,10 @@ envíe fuera; ese flujo corre en su rama con los secretos, diga lo que diga
 `main`. Solo los **secretos de entorno con una política de ramas** (el entorno `ec2`
 restringido a `main`) quedan protegidos de eso. Consecuencias aquí:
 
-- El token de Maven (`ARTIFACTORY_MAVEN_TOKEN`) es de **solo lectura**: la
-  exposición es pequeña.
-- El token de publicación (`ARTIFACTORY_TOKEN`, con escritura) también es un
-  secreto del repositorio. En un equipo debería moverse a un entorno restringido a
-  `main`, como los de despliegue. En esta demostración, con un solo colaborador
-  (usted), el riesgo es asumido.
-- No se cambió `ci.yml` por esto: limitar el espejo de Maven a `main` no añadiría
-  protección real, porque quien escribe en el repositorio puede editar el flujo.
+- Publicar en GHCR no usa ningún secreto del repositorio: el `GITHUB_TOKEN` es
+  temporal (dura lo que la ejecución) y `packages: write` se concede solo al
+  trabajo que publica. No queda ningún token de larga duración que pueda
+  filtrarse.
 - Un entorno protegido en repositorios privados depende del plan de GitHub (vea
   `docs/ec2.md`, paso 6).
 
@@ -76,11 +69,14 @@ restringido a `main`) quedan protegidos de eso. Consecuencias aquí:
   de las dos copias (`infra/docker/postgres/init/` y `infra/k8s/base/init/`).
 - **`e2e`**: al fallar imprime las últimas 200 líneas de cada contenedor. Busque
   el primero en reiniciarse o el mensaje de la prueba de humo (`FAIL`).
-- **`cd`**: un aviso azul "Faltan secretos de Artifactory" no es un error.
-  `unauthorized` al subir: revise usuario, token y `ARTIFACTORY_REPOSITORY`.
-- **`deploy`**: al fallar un `rollout status`, el flujo imprime el estado de los
-  pods. `ImagePullBackOff` indica etiqueta inexistente o `artifactory-pull`
-  caducado (vuelva a ejecutar `bootstrap.sh` con el token nuevo).
+- **`cd`**: `denied` o `permission_denied` al subir: revise que el trabajo
+  declare `packages: write` y que el paquete no pertenezca a otro repositorio.
+  Si la publicación sale bien pero `deploy` no encuentra la imagen, el paquete
+  sigue privado: vea `docs/ghcr.md`.
+- **`deploy`**: el paso *Comprobar que las imágenes son públicas* falla si una
+  imagen no existe con esa etiqueta o si su paquete sigue privado (vea
+  `docs/ghcr.md`). Al fallar un `rollout status`, el flujo imprime el estado de
+  los pods; `ImagePullBackOff` indica una etiqueta inexistente.
 
 ## Decisiones
 
@@ -100,4 +96,4 @@ restringido a `main`) quedan protegidos de eso. Consecuencias aquí:
   reciente.** Con pushes muy seguidos, un commit intermedio puede quedar sin
   publicar (GitHub descarta las pendientes antiguas). Por eso despliegue **solo
   etiquetas que una ejecución exitosa de CD haya publicado**: compruébelo en
-  *Actions > CD* o en Artifactory antes de lanzar *Deploy EC2*.
+  *Actions > CD* o en los paquetes de GitHub antes de lanzar *Deploy EC2*.

@@ -1,15 +1,17 @@
 # =====================================================================
-# Overlay "ec2": k3s en una instancia EC2, con las imágenes en Artifactory.
+# Overlay "ec2": k3s en una instancia EC2, con las imágenes en GitHub
+# Container Registry (GHCR).
 #
 # Diferencias con la base:
-#   - Las imágenes salen de JFrog Artifactory (registro privado), con el
-#     Secret de descarga "artifactory-pull".
+#   - Las imágenes salen de GHCR como paquetes públicos: se descargan sin
+#     credenciales, así que no hace falta ningún imagePullSecret.
 #   - Un Ingress de Traefik (el que trae k3s) publica la web en el puerto 80.
 #   - nginx confía en X-Forwarded-For solo si viene de un pod de k3s.
 #   - El límite de simulaciones por minuto es más alto.
 #
-# El CD (GitHub Actions) reemplaza el registro y la etiqueta con:
-#   kustomize edit set image crediya/solicitudes=<registro>/crediya-docker/solicitudes:<sha>
+# El despliegue (deploy.yml) fija la etiqueta, y el nombre completo a partir del
+# repositorio, con:
+#   kustomize edit set image crediya/solicitudes=ghcr.io/<propietario>/crediya/solicitudes:<sha>
 # =====================================================================
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
@@ -22,20 +24,22 @@ resources:
   - ../../base
   - ingress.yaml
 
-# Valores de relleno: "registry.example.com" no existe. El CD los sustituye por
-# el registro real y por la etiqueta del commit (nunca "latest" en producción).
+# Valores por defecto de ESTE repositorio (GHCR exige minúsculas). La etiqueta
+# "latest" es de relleno: deploy.yml la sustituye por la del commit publicado
+# por cd.yml (nunca "latest" en producción). Si usted bifurca el repositorio,
+# cambie el propietario o deje que deploy.yml lo calcule.
 images:
   - name: crediya/solicitudes
-    newName: registry.example.com/crediya-docker/solicitudes
+    newName: ghcr.io/cristiankmilo007/crediya/solicitudes
     newTag: latest
   - name: crediya/cartera
-    newName: registry.example.com/crediya-docker/cartera
+    newName: ghcr.io/cristiankmilo007/crediya/cartera
     newTag: latest
   - name: crediya/notificaciones
-    newName: registry.example.com/crediya-docker/notificaciones
+    newName: ghcr.io/cristiankmilo007/crediya/notificaciones
     newTag: latest
   - name: crediya/web
-    newName: registry.example.com/crediya-docker/web
+    newName: ghcr.io/cristiankmilo007/crediya/web
     newTag: latest
 
 configMapGenerator:
@@ -53,16 +57,3 @@ configMapGenerator:
       # solo si la conexión viene de ahí. Un cliente no puede falsificar su IP:
       # se toma la primera dirección no confiable contando desde la derecha.
       - CREDIYA_REAL_IP_FROM=10.42.0.0/16
-
-patches:
-  # Credencial para descargar las imágenes privadas de Artifactory. El Secret
-  # "artifactory-pull" lo crea el script de arranque de la instancia (T8).
-  # Se agrega a todos los Deployment (los de infraestructura usan imágenes
-  # públicas y no lo necesitan).
-  - target:
-      kind: Deployment
-    patch: |-
-      - op: add
-        path: /spec/template/spec/imagePullSecrets
-        value:
-          - name: artifactory-pull

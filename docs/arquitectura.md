@@ -385,7 +385,7 @@ privilegios y memoria limitada. Detalle: [`infra/docker/README.md`](../infra/doc
 flowchart TB
     base["infra/k8s/base: postgres, redis, rabbitmq, 3 servicios, web, HPA"]
     local["overlays/local: imagenes crediya/*:local y NodePort 30080"]
-    ec2["overlays/ec2: imagenes de Artifactory, imagePullSecrets y Ingress de Traefik"]
+    ec2["overlays/ec2: imagenes de GHCR (publicas) y Ingress de Traefik"]
     base --> local
     base --> ec2
 ```
@@ -405,7 +405,7 @@ flowchart TB
 Una instancia `m7i-flex.large` con Ubuntu. `infra/ec2/bootstrap.sh` instala k3s
 (con Traefik configurado para conservar la IP del cliente), el namespace y los
 secretos. El overlay `ec2` agrega un Ingress de Traefik en el puerto 80 e imágenes
-de Artifactory. Guía: [`docs/ec2.md`](ec2.md).
+de GitHub Container Registry. Guía: [`docs/ec2.md`](ec2.md).
 
 ### 8.4 Tubería de CI/CD
 
@@ -413,7 +413,7 @@ de Artifactory. Guía: [`docs/ec2.md`](ec2.md).
 flowchart LR
     push["push o pull request"] --> ci["ci.yml: servicios, frontend, infra, e2e"]
     ci -->|"verde, push a main"| cd["cd.yml: construye y publica 4 imagenes"]
-    cd --> art[("Artifactory: etiqueta = SHA corto")]
+    cd --> art[("GHCR: etiqueta = SHA corto")]
     art --> dep["deploy.yml a mano: entorno ec2 con revisor"]
     dep -->|"kubectl apply por SSH"| k3s["k3s en EC2"]
 ```

@@ -2,20 +2,22 @@
 # CD de CrediYa: entrega continua de imágenes.
 #
 # Cuando el CI termina en verde para un push a la rama main (o se lanza a mano
-# desde main), construye las cuatro imágenes de Docker y las publica en JFrog
-# Artifactory con el SHA corto del commit como etiqueta. NO despliega: el
-# despliegue es manual (deploy.yml).
+# desde main), construye las cuatro imágenes de Docker y las publica en GitHub
+# Container Registry (ghcr.io) con el SHA corto del commit como etiqueta. NO
+# despliega: el despliegue es manual (deploy.yml).
 #
 # Por qué "workflow_run" y no "push": así nunca se publica un commit cuyo CI
 # falló. Atención: GitHub solo dispara un workflow_run si este archivo ya está
 # en la rama por defecto del repositorio (main).
 #
-# Si faltan los secretos de Artifactory, el flujo termina bien con un aviso
-# que apunta a docs/artifactory.md. Así un repositorio recién subido no se
-# llena de ejecuciones en rojo antes de crear la cuenta.
+# No requiere secretos propios: se autentica con el GITHUB_TOKEN del flujo, y el
+# permiso "packages: write" se concede solo al trabajo que publica. Las imágenes
+# quedan en ghcr.io/<propietario>/<repositorio>/<nombre>, siempre en minúsculas.
 #
-# Secretos: ARTIFACTORY_REGISTRY, ARTIFACTORY_USER, ARTIFACTORY_TOKEN.
-# Variable opcional: ARTIFACTORY_REPOSITORY (por defecto crediya-docker).
+# Atención: un paquete nuevo nace PRIVADO, incluso en un repositorio público.
+# Tras la primera publicación, usted debe hacerlo público una sola vez desde la
+# web de GitHub (ver docs/ghcr.md); sin eso, la instancia EC2 no puede
+# descargarlo.
 # =====================================================================
 name: CD
 
@@ -35,11 +37,10 @@ concurrency:
 
 jobs:
   # -------------------------------------------------------------------
-  # Comprueba que Artifactory esté configurado. Los secretos se pasan por
-  # entorno y solo se comprueba que no estén vacíos: nunca se imprimen.
+  # Construye y publica una imagen por cada elemento de la matriz.
   # -------------------------------------------------------------------
-  verificar:
-    name: Comprobar configuración de Artifactory
+  imagenes:
+    name: Imagen ${{ matrix.nombre }}
     # Solo se publica si el CI terminó bien, fue un push y fue a main de ESTE
     # repositorio (no de un fork con otra "main"); o a mano desde main. Cualquier
     # otro caso (CI en rojo, pull request, otra rama) omite todo el flujo.
@@ -51,32 +52,11 @@ jobs:
        github.event.workflow_run.event == 'push') ||
       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      configurado: ${{ steps.revisar.outputs.configurado }}
-    env:
-      ARTIFACTORY_REGISTRY: ${{ secrets.ARTIFACTORY_REGISTRY }}
-      ARTIFACTORY_USER: ${{ secrets.ARTIFACTORY_USER }}
-      ARTIFACTORY_TOKEN: ${{ secrets.ARTIFACTORY_TOKEN }}
-    steps:
-      - id: revisar
-        run: |
-          if [ -n "$ARTIFACTORY_REGISTRY" ] && [ -n "$ARTIFACTORY_USER" ] && [ -n "$ARTIFACTORY_TOKEN" ]; then
-            echo "configurado=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configurado=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::Faltan secretos de Artifactory (ARTIFACTORY_REGISTRY, ARTIFACTORY_USER, ARTIFACTORY_TOKEN). No se publican imágenes. Vea docs/artifactory.md."
-          fi
-
-  # -------------------------------------------------------------------
-  # Construye y publica una imagen por cada elemento de la matriz.
-  # -------------------------------------------------------------------
-  imagenes:
-    name: Imagen ${{ matrix.nombre }}
-    needs: verificar
-    if: needs.verificar.outputs.configurado == 'true'
-    runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Solo este trabajo puede escribir paquetes; el resto del flujo es de lectura.
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -89,9 +69,6 @@ jobs:
             contexto: services/notificaciones
           - nombre: web
             contexto: frontend
-    env:
-      # Nombre completo sin etiqueta: <registro>/<repositorio>/<nombre>.
-      IMAGEN: ${{ secrets.ARTIFACTORY_REGISTRY }}/${{ vars.ARTIFACTORY_REPOSITORY || 'crediya-docker' }}/${{ matrix.nombre }}
     steps:
       # En workflow_run, GITHUB_SHA es el último commit de main, que puede ser
       # posterior al que probó el CI: se usa explícitamente el SHA de esa
@@ -100,26 +77,34 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
 
-      # Etiqueta de la imagen: los 7 primeros caracteres de ese commit.
+      # Etiqueta de la imagen (los 7 primeros caracteres de ese commit) y nombre
+      # completo sin etiqueta: ghcr.io/<propietario>/<repositorio>/<nombre>.
+      # GHCR exige minúsculas y el propietario puede tener mayúsculas, así que se
+      # convierte aquí en lugar de escribir el nombre a mano.
       - id: sha
         env:
           SHA_COMPLETO: ${{ github.event.workflow_run.head_sha || github.sha }}
-        run: echo "corto=${SHA_COMPLETO::7}" >> "$GITHUB_OUTPUT"
+          NOMBRE: ${{ matrix.nombre }}
+        run: |
+          echo "corto=${SHA_COMPLETO::7}" >> "$GITHUB_OUTPUT"
+          echo "imagen=ghcr.io/${GITHUB_REPOSITORY,,}/${NOMBRE}" >> "$GITHUB_OUTPUT"
 
       # Buildx es el constructor moderno de Docker (caché de GitHub, plataformas).
       - uses: docker/setup-buildx-action@v4
 
       - uses: docker/login-action@v4
         with:
-          registry: ${{ secrets.ARTIFACTORY_REGISTRY }}
-          username: ${{ secrets.ARTIFACTORY_USER }}
-          password: ${{ secrets.ARTIFACTORY_TOKEN }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
-      # Genera las etiquetas OCI (origen, revisión, fecha) y la etiqueta de la imagen.
+      # Genera las etiquetas OCI (origen, revisión, fecha) y la etiqueta de la
+      # imagen. La etiqueta org.opencontainers.image.source vincula el paquete
+      # con este repositorio.
       - id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ env.IMAGEN }}
+          images: ${{ steps.sha.outputs.imagen }}
           tags: type=raw,value=${{ steps.sha.outputs.corto }}
 
       - uses: docker/build-push-action@v7
@@ -135,4 +120,9 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.nombre }}
 
       - name: Resumen
-        run: echo "Publicada ${IMAGEN}:${{ steps.sha.outputs.corto }}" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          IMAGEN: ${{ steps.sha.outputs.imagen }}
+          ETIQUETA: ${{ steps.sha.outputs.corto }}
+        run: |
+          echo "Publicada ${IMAGEN}:${ETIQUETA}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Un paquete nuevo es privado hasta que usted lo haga público; vea docs/ghcr.md." >> "$GITHUB_STEP_SUMMARY"
