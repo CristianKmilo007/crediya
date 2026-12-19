@@ -34,7 +34,9 @@ spec:
           imagePullPolicy: IfNotPresent
           # Mismos parámetros que en docker-compose.yml: 128 MB como máximo y,
           # si se llena, se expulsan primero las claves con vencimiento menos usadas.
-          command: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
+          # Se usa "args" y no "command": así se conserva el entrypoint de la imagen,
+          # que baja de root al usuario redis antes de ejecutar redis-server.
+          args: ["redis-server", "--maxmemory", "128mb", "--maxmemory-policy", "volatile-lru"]
           ports:
             - name: redis
               containerPort: 6379

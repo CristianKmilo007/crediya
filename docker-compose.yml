@@ -104,7 +104,8 @@ services:
     build: ./services/solicitudes
     image: crediya/solicitudes:local
     restart: unless-stopped
-    mem_limit: 768m
+    # La JVM usa el 60 % como heap (MaxRAMPercentage); el resto es metaspace, hilos y buffers.
+    mem_limit: 1g
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
@@ -144,7 +145,8 @@ services:
     build: ./services/cartera
     image: crediya/cartera:local
     restart: unless-stopped
-    mem_limit: 768m
+    # La JVM usa el 60 % como heap (MaxRAMPercentage); el resto es metaspace, hilos y buffers.
+    mem_limit: 1g
     environment:
       DB_HOST: postgres
       DB_PORT: "5432"
@@ -179,7 +181,8 @@ services:
     build: ./services/notificaciones
     image: crediya/notificaciones:local
     restart: unless-stopped
-    mem_limit: 768m
+    # La JVM usa el 60 % como heap (MaxRAMPercentage); el resto es metaspace, hilos y buffers.
+    mem_limit: 1g
     # Este servicio no usa Redis.
     environment:
       DB_HOST: postgres

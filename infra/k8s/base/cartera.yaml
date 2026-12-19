@@ -97,7 +97,7 @@ spec:
             - name: SERVER_PORT
               value: "8082"
           # Sondas de Spring Boot Actuator (ver application.yml).
-          #  - startupProbe: da tiempo a que la JVM arranque (hasta 5 s x 36 = 3 min)
+          #  - startupProbe: da tiempo a que la JVM arranque (hasta 5 s x 60 = 5 min)
           #    antes de que empiecen las otras dos.
           #  - readinessProbe: si falla, el pod sale del Service (no recibe tráfico).
           #  - livenessProbe: si falla varias veces, Kubernetes reinicia el contenedor.
@@ -106,7 +106,8 @@ spec:
               path: /actuator/health/liveness
               port: http
             periodSeconds: 5
-            failureThreshold: 36
+            timeoutSeconds: 3
+            failureThreshold: 60
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
@@ -119,17 +120,18 @@ spec:
               path: /actuator/health/liveness
               port: http
             periodSeconds: 10
-            timeoutSeconds: 3
+            timeoutSeconds: 5
             failureThreshold: 3
           # Recursos para un nodo de 2 vCPU y 8 GB. Sin límite de CPU: la JVM usa
           # mucha CPU al arrancar y un tope la haría tardar el doble. El límite de
-          # memoria (768Mi) coincide con el de Compose; la JVM usa el 75 % como heap.
+          # memoria (1Gi) coincide con el de Compose; la JVM usa el 60 % como heap
+          # (unos 600 MB) y el resto queda para metaspace, hilos y buffers.
           resources:
             requests:
               cpu: 150m
-              memory: 384Mi
+              memory: 512Mi
             limits:
-              memory: 768Mi
+              memory: 1Gi
           securityContext:
             allowPrivilegeEscalation: false
             capabilities:

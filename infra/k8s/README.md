@@ -43,6 +43,17 @@ en Compose (`postgres`, `redis`, `rabbitmq`, `solicitudes`, `cartera`,
 
    `infra/k8s/secrets.env` lo ignora Git (`*.env`). Las claves son `DB_USER`,
    `DB_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` y `JWT_SECRET`.
+
+   > **Cambiar las credenciales después del primer arranque.** PostgreSQL y
+   > RabbitMQ aplican el usuario y la clave **solo cuando su carpeta de datos está
+   > vacía** (primer arranque). Si cambia después `DB_USER`, `DB_PASSWORD`,
+   > `RABBITMQ_USER` o `RABBITMQ_PASSWORD` en el Secret, los servicios usarán el
+   > valor nuevo y el servidor seguirá con el viejo: no podrán conectarse. Hay dos
+   > caminos: (1) borrar el volumen (`kubectl delete pvc datos-postgres-0
+   > datos-rabbitmq-0 -n crediya`; **se pierden los datos**) y volver a crear el
+   > pod; o (2) cambiar la clave dentro del servidor
+   > (`ALTER USER ... PASSWORD ...` en PostgreSQL, `rabbitmqctl change_password ...`
+   > en RabbitMQ) y después actualizar el Secret y reiniciar los servicios.
 4. **Aplique los manifiestos y observe los pods:**
 
    ```bash
@@ -134,11 +145,11 @@ Estos conceptos tienen un equivalente en lo que ya conoce de NestJS y React:
 | **Service (ClusterIP)** | Nombre estable dentro del cluster; reemplaza a los nombres de contenedor de Compose. |
 | **ConfigMap** | `crediya-config` (hosts, puertos, `SERVER_FORWARD_HEADERS_STRATEGY=native`, límite de simulaciones) y `postgres-init` (el SQL que crea las tres bases). Se generan con `configMapGenerator`, que agrega un hash al nombre: si cambia un valor, los pods se reinician con él. |
 | **Secret** | `crediya-secrets`: se referencia, nunca se genera ni se versiona. |
-| **Sondas** | `startupProbe` (da tiempo a la JVM), `readinessProbe` (¿recibe tráfico?) y `livenessProbe` (¿hay que reiniciarlo?), sobre `/actuator/health/{liveness,readiness}`; en `web`, sobre `/healthz`. |
+| **Sondas** | `startupProbe` (da tiempo a la JVM: hasta 5 minutos), `readinessProbe` (¿recibe tráfico?) y `livenessProbe` (¿hay que reiniciarlo?), sobre `/actuator/health/{liveness,readiness}`; en `web`, sobre `/healthz`. |
 | **initContainer** | Cada servicio espera a PostgreSQL, RabbitMQ y (si la usa) Redis con un bucle `bash` sobre `/dev/tcp`, reutilizando su propia imagen. Evita reinicios en bucle mientras arranca la infraestructura. |
 | **HPA** | `solicitudes`: de 1 a 3 réplicas con CPU al 70 %. Su Deployment no fija `replicas`. |
 | **enableServiceLinks: false** | Sin esto Kubernetes inyecta `REDIS_PORT=tcp://...` y `RABBITMQ_PORT=tcp://...` en cada pod y pisan los números de puerto que espera la aplicación. |
-| **Recursos** | Pensados para un nodo de 2 vCPU y 8 GB que también corre los pods de k3s. Servicios: 150m de CPU y 384Mi solicitados, 768Mi de límite de memoria, sin límite de CPU (la JVM la usa al arrancar). La suma de lo solicitado deja espacio para un pod extra en una actualización y dos réplicas más de `solicitudes`. |
+| **Recursos** | Pensados para un nodo de 2 vCPU y 8 GB que también corre los pods de k3s. Servicios: 150m de CPU y 512Mi solicitados, 1Gi de límite de memoria (la JVM usa el 60 % como heap; el resto es metaspace, hilos y buffers), sin límite de CPU (la JVM la usa al arrancar). La suma de lo solicitado deja espacio para un pod extra en una actualización y dos réplicas más de `solicitudes`. |
 
 ### nginx como plantilla
 
@@ -161,7 +172,14 @@ la imagen oficial de nginx): `frontend/nginx/default.conf.template` pasa por
 - `postgres`, `redis` y `rabbitmq` **mantienen el usuario de su imagen**: sus
   entrypoints arrancan como root para ajustar permisos del volumen y bajan
   de privilegios con `gosu` o `su-exec`, y eso exige capacidades que `drop: [ALL]`
-  quitaría.
+  quitaría. Por eso `redis` usa `args` y no `command`: así se conserva el
+  entrypoint de la imagen, que baja al usuario `redis` antes de ejecutar
+  `redis-server` (con `command` el servidor correría como root).
+- Las sondas de `postgres` usan `pg_isready -h 127.0.0.1` (TCP): el servidor
+  temporal del entrypoint solo escucha en el socket Unix, así que el pod no se
+  marca listo mientras corren los scripts de inicio.
+- No cambie las etiquetas de `labels:` en `base/kustomization.yaml` después del
+  primer `apply`: llegan a los `volumeClaimTemplates`, que son inmutables.
 
 ## Limitaciones (aceptadas en la demostración)
 

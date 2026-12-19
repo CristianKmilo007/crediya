@@ -19,6 +19,13 @@ El archivo `docker-compose.yml` de la raíz define dos grupos de contenedores:
   vacío o tiene menos de 32 caracteres, y `docker compose --profile app up`
   queda en `Exited` con ese error en `docker compose logs <servicio>`.
 
+> **Credenciales de PostgreSQL y RabbitMQ.** Ambos aplican usuario y clave solo
+> cuando su carpeta de datos está vacía (primer arranque). Si cambia después las
+> credenciales de `docker-compose.yml`, el volumen conserva las viejas. Hay dos
+> caminos: borrar el volumen (`docker compose down -v`; **se pierden los datos**) o
+> cambiarlas dentro del servidor (`ALTER USER ... PASSWORD ...`,
+> `rabbitmqctl change_password ...`) y luego actualizar la configuración.
+
 ## Solo la infraestructura
 
 Para desarrollar los servicios desde el IDE y el frontend con `npm start`:

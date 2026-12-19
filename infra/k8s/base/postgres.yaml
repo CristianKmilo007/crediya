@@ -70,20 +70,23 @@ spec:
               mountPath: /docker-entrypoint-initdb.d
               readOnly: true
           # Las pruebas son las del healthcheck de Compose. Se ejecutan con "sh -c"
-          # para leer POSTGRES_USER del entorno del contenedor.
+          # para leer POSTGRES_USER del entorno del contenedor. Llevan "-h 127.0.0.1"
+          # (TCP) a propósito: el servidor temporal que el entrypoint usa para correr
+          # los scripts de inicio escucha solo en el socket Unix, así que la sonda
+          # falla mientras dura y el pod no recibe tráfico antes de tiempo.
           startupProbe:
             exec:
-              command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d postgres']
+              command: ["sh", "-c", 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres']
             periodSeconds: 5
             failureThreshold: 36
           readinessProbe:
             exec:
-              command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d postgres']
+              command: ["sh", "-c", 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres']
             periodSeconds: 10
             timeoutSeconds: 5
           livenessProbe:
             exec:
-              command: ["sh", "-c", 'pg_isready -U "$POSTGRES_USER" -d postgres']
+              command: ["sh", "-c", 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER" -d postgres']
             periodSeconds: 20
             timeoutSeconds: 5
             failureThreshold: 3

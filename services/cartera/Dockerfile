@@ -66,10 +66,10 @@ COPY --from=build /build/extraido/application/ ./
 
 USER 10001:10001
 
-# La JVM toma la memoria del límite del contenedor: usa hasta el 75 % como
-# heap y deja el resto para metaspace, hilos y buffers. Sin esto, un
+# La JVM toma la memoria del límite del contenedor: usa hasta el 60 % como
+# heap y deja el resto (40 %) para metaspace, hilos y buffers. Sin esto, un
 # contenedor pequeño termina muerto por falta de memoria (OOM kill).
-ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=75"
+ENV JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=60"
 
 # Solo documenta el puerto; Compose decide si se publica.
 EXPOSE 8082

@@ -28,6 +28,10 @@ resources:
 
 # Etiqueta común para encontrar todo con "kubectl get all -l app.kubernetes.io/part-of=crediya".
 # No se aplica a los selectores (son inmutables).
+# ADVERTENCIA: no cambie ni agregue estas etiquetas después del primer "apply".
+# "includeTemplates" también las escribe en las plantillas de volumen
+# (volumeClaimTemplates) de los StatefulSet, y Kubernetes no permite modificar
+# ese campo: el siguiente "apply" fallaría y habría que borrar los StatefulSet.
 labels:
   - pairs:
       app.kubernetes.io/part-of: crediya
