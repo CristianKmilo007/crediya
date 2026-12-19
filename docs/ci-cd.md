@@ -46,6 +46,25 @@ del pull request podría leerlo.
 
 Cómo obtenerlos: `docs/artifactory.md` y `docs/ec2.md`.
 
+### Quién puede leer los secretos del repositorio
+
+**Cualquier colaborador con permiso de escritura puede leer los secretos del
+repositorio**: basta con que suba una rama con un flujo que los imprima o los
+envíe fuera; ese flujo corre en su rama con los secretos, diga lo que diga
+`main`. Solo los **secretos de entorno con una política de ramas** (el entorno `ec2`
+restringido a `main`) quedan protegidos de eso. Consecuencias aquí:
+
+- El token de Maven (`ARTIFACTORY_MAVEN_TOKEN`) es de **solo lectura**: la
+  exposición es pequeña.
+- El token de publicación (`ARTIFACTORY_TOKEN`, con escritura) también es un
+  secreto del repositorio. En un equipo debería moverse a un entorno restringido a
+  `main`, como los de despliegue. En esta demostración, con un solo colaborador
+  (usted), el riesgo es asumido.
+- No se cambió `ci.yml` por esto: limitar el espejo de Maven a `main` no añadiría
+  protección real, porque quien escribe en el repositorio puede editar el flujo.
+- Un entorno protegido en repositorios privados depende del plan de GitHub (vea
+  `docs/ec2.md`, paso 6).
+
 ## Cómo leer un fallo
 
 - **`servicios`**: abra el paso *Compilar y probar*. Si fallan pruebas, descargue
@@ -74,3 +93,11 @@ Cómo obtenerlos: `docs/artifactory.md` y `docs/ec2.md`.
 - El despliegue por SSH exige el puerto 22 abierto; ver `docs/ec2.md` y su
   alternativa (SSM con OIDC).
 - `cd.yml` publica solo desde `main` para cuidar el almacenamiento gratuito.
+- `cd.yml` solo actúa si la ejecución del CI viene de este mismo repositorio
+  (`head_repository.full_name == github.repository`): defensa adicional contra
+  una ejecución originada en un fork.
+- **El grupo de concurrencia de CD conserva solo la ejecución pendiente más
+  reciente.** Con pushes muy seguidos, un commit intermedio puede quedar sin
+  publicar (GitHub descarta las pendientes antiguas). Por eso despliegue **solo
+  etiquetas que una ejecución exitosa de CD haya publicado**: compruébelo en
+  *Actions > CD* o en Artifactory antes de lanzar *Deploy EC2*.

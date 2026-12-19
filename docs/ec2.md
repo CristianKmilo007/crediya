@@ -117,6 +117,26 @@ Así ninguna otra rama ni flujo puede leerlos.
 - **Deployment branches and tags**: elija *Selected branches and tags* y agregue la
   regla `main`. Ninguna otra rama podrá usar el entorno.
 
+> **Plan de GitHub y repositorios privados.** Según la documentación de GitHub
+> (*Managing environments for deployment*, consultada el 19/12/2026): los entornos
+> están disponibles en repositorios **públicos** con cualquier plan, incluido
+> Free; en repositorios **privados** solo con GitHub Pro (cuenta personal) o Team
+> (organización). Si el repositorio pasa de público a privado, las reglas de
+> protección y los secretos del entorno **se ignoran** hasta que vuelva a ser
+> público. Esa página no detalla por separado la disponibilidad de revisores
+> obligatorios y de la política de ramas; revise la página vigente antes de contar
+> con ellos en un repositorio privado.
+>
+> **Recomendación: repositorio público.** Aquí no hay ningún secreto en Git (los
+> valores viven en Actions, en el entorno `ec2` y en Artifactory), así que publicar
+> el código no expone nada. A cambio: los entornos y su protección funcionan con el
+> plan gratuito; según la documentación de GitHub, los runners estándar de un
+> repositorio público son más grandes (`ubuntu-latest`: 4 vCPU y 16 GB, frente a
+> 2 vCPU y 8 GB en uno privado) y su uso es gratuito, sin descontar del cupo
+> incluido (el plan Free trae US$ 12 al mes de cómputo para repositorios privados).
+> Fuentes: *About billing for GitHub Actions* y *GitHub-hosted runners reference*,
+> en docs.github.com.
+
 **6.2. Secretos y variables del entorno `ec2`** (en la misma pantalla del entorno):
 
 | Tipo | Nombre | Valor |

@@ -47,7 +47,12 @@ del repositorio va aparte, en `ARTIFACTORY_REPOSITORY`.
 | Variable | `ARTIFACTORY_REPOSITORY` | `crediya-docker` (opcional; es el valor por defecto) |
 | Variable | `ARTIFACTORY_MAVEN_URL` | Opcional: ver el paso 6 |
 
-Estos secretos son del repositorio. Los del despliegue a EC2 (`EC2_*`) van en el
+Estos secretos son del repositorio, y **cualquier colaborador con permiso de
+escritura puede leerlos** (un flujo en cualquier rama que suba corre con ellos,
+sin importar lo que diga `main`). El token de Maven del paso 6 es de solo lectura,
+así que la exposición es pequeña; el de publicación (`ARTIFACTORY_TOKEN`) tiene
+escritura: en un equipo se movería a un entorno restringido a `main`, como los de
+despliegue (vea `docs/ci-cd.md`). Los del despliegue a EC2 (`EC2_*`) van en el
 entorno `ec2`; ver `docs/ec2.md`.
 
 Hasta que existan los tres secretos, `cd.yml` termina bien con un aviso y no
