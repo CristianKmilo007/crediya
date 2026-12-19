@@ -1,0 +1,22 @@
+# Lo que NO viaja al contexto de construcción de Docker: es más rápido y,
+# sobre todo, evita meter secretos o basura en la imagen.
+
+# Resultado de compilar: la imagen lo vuelve a generar.
+target/
+
+# Secretos y configuración local: nunca entran a una imagen.
+.env
+.env.*
+*.env
+
+# Editores e IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# Git y registros
+.git/
+*.log
