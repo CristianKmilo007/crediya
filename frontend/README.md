@@ -277,6 +277,13 @@ que lo atiende, así el navegador siempre llama a rutas relativas y no hace falt
 
 En producción el mismo reenvío lo hace nginx (imagen del frontend), por eso el código no cambia entre entornos.
 
+La configuración de nginx (`nginx/default.conf.template`) es una plantilla que la imagen completa al
+arrancar con `envsubst`: los hosts de los servicios, el DNS y los proxies de confianza son variables de
+entorno (`CREDIYA_*_UPSTREAM`, `CREDIYA_REAL_IP_FROM`), por lo que la misma imagen sirve en Docker Compose
+y en Kubernetes. Sirve `/healthz` para las sondas, cachea como `immutable` solo los archivos con hash, y
+responde `502`/`503`/`504` en JSON (`SERVICIO_NO_DISPONIBLE`) cuando un servicio no está disponible. El
+detalle está en `infra/docker/README.md` y `infra/k8s/README.md`.
+
 ## Archivos de configuración JSON
 
 JSON no admite comentarios y varias herramientas reescriben estos archivos, así que se explican aquí.

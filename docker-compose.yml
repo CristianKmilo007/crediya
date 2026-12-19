@@ -217,6 +217,16 @@ services:
     # servicios al recibir cada petición, por eso no depende de ellos.
     ports:
       - "127.0.0.1:${CREDIYA_WEB_PORT:-8080}:8080"
+    # Los hosts de los servicios y el resolutor DNS salen de las variables que
+    # fija el Dockerfile (solicitudes:8081, cartera:8082, notificaciones:8083 y
+    # el DNS de Docker), así que Compose no necesita pasar ninguna.
+    healthcheck:
+      # /healthz lo responde el propio nginx; la imagen trae wget (BusyBox).
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
 
 volumes:
   postgres-data:
