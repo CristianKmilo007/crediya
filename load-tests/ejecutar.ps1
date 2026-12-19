@@ -7,6 +7,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File load-tests/ejecutar.ps1
 #   powershell -NoProfile -ExecutionPolicy Bypass -File load-tests/ejecutar.ps1 -Usuarios 20 -Duracion 300
 #   powershell -NoProfile -ExecutionPolicy Bypass -File load-tests/ejecutar.ps1 -SoloMostrar
+#   powershell -NoProfile -ExecutionPolicy Bypass -File load-tests/ejecutar.ps1 -ResumirJtl load-tests/resultados/<fecha>/resultados.jtl
 #
 # Qué hace:
 #   1. Convierte -BaseUrl en las propiedades protocolo, host y puerto del plan.
@@ -14,11 +15,23 @@
 #      el comando "jmeter" del PATH.
 #   3. Ejecuta: jmeter -n -t simulaciones.jmx -l resultados.jtl -e -o reporte -J...
 #      dentro de load-tests/resultados/<yyyyMMdd-HHmmss>/ (carpeta ignorada por Git).
-#   4. Imprime la ruta del informe (reporte\index.html) y termina con el mismo
-#      código de salida que JMeter.
+#   4. Imprime la ruta del informe (reporte\index.html) y resume el archivo
+#      resultados.jtl: muestras totales, correctas, rechazadas por el límite
+#      (429), fallidas y tasa de error.
+#   5. Termina con código 1 si alguna muestra falló por una causa distinta del
+#      límite (429); si no, con el mismo código de salida que JMeter.
 #
-# Con -SoloMostrar solo se imprime el comando: no se busca ni se ejecuta JMeter
-# y no se crea ninguna carpeta.
+# Por qué el resumen: JMeter en modo CLI termina con código 0 aunque las muestras
+# fallen sus aserciones. Sin este resumen, una prueba con errores parecería exitosa
+# para un script o para el CI.
+#
+# Con -SoloMostrar solo se imprime el comando: no se ejecuta JMeter y no se crea
+# ninguna carpeta. Sí se busca JMeter, únicamente para avisar si no está instalado.
+#
+# Con -ResumirJtl <ruta> solo se resume un archivo JTL que ya existe: no se busca
+# ni se ejecuta JMeter. Sirve para revisar una corrida anterior (y para probar el
+# resumen sin tener JMeter). Código de salida: 0 sin fallos, 1 con fallos,
+# 4 si el archivo no existe.
 #
 # Compatible con Windows PowerShell 5.1 y PowerShell 7. El archivo se guarda en
 # UTF-8 con BOM porque 5.1 lee los archivos sin BOM como ANSI y rompería las tildes.
@@ -35,10 +48,69 @@ param(
     # Pausa aleatoria máxima entre peticiones de un usuario, en milisegundos (0 = sin pausa).
     [ValidateRange(0, 600000)][int]$PausaMs = 200,
     # Solo imprime el comando de JMeter, sin ejecutarlo.
-    [switch]$SoloMostrar
+    [switch]$SoloMostrar,
+    # Solo resume un archivo JTL existente (sin JMeter).
+    [string]$ResumirJtl
 )
 
 $ErrorActionPreference = 'Stop'
+
+# ---------------------------------------------------------------------
+# Resumen del archivo JTL
+#   El JTL por defecto de JMeter es un CSV con encabezado. Se usan sus columnas
+#   "label" y "success". El plan relabela las respuestas 429 como
+#   "... (429 límite)" y las deja como correctas, para que el informe HTML las
+#   muestre aparte; aquí se cuentan aparte y NO son fallos.
+#   Devuelve la cantidad de muestras fallidas (sin contar los 429), o $null si
+#   no se pudo resumir (archivo vacío o sin esas columnas).
+# ---------------------------------------------------------------------
+function Resumir-Jtl([string]$ruta) {
+    $filas = @(Import-Csv -LiteralPath $ruta -Encoding UTF8)
+    if ($filas.Count -eq 0) {
+        Write-Host "Aviso: el archivo $ruta no tiene muestras; no se puede resumir."
+        return $null
+    }
+    $columnas = @($filas[0].PSObject.Properties.Name)
+    if (($columnas -notcontains 'success') -or ($columnas -notcontains 'label')) {
+        Write-Host "Aviso: el archivo $ruta no tiene las columnas 'success' y 'label' (¿no es el CSV por defecto de JMeter?); se omite el resumen."
+        return $null
+    }
+
+    $total = $filas.Count
+    $limite = 0
+    $fallos = 0
+    foreach ($fila in $filas) {
+        if ($fila.label -like '*(429 límite)*') { $limite++ }
+        elseif ($fila.success -ne 'true') { $fallos++ }
+    }
+    $correctas = $total - $limite - $fallos
+    $tasa = ($fallos / $total * 100).ToString('0.00', [Globalization.CultureInfo]::InvariantCulture)
+
+    Write-Host ''
+    Write-Host "Resumen de $ruta"
+    Write-Host "  Muestras totales : $total"
+    Write-Host "  Correctas (OK)   : $correctas"
+    Write-Host "  Límite (429)     : $limite   (esperadas: el límite por IP del sistema; no cuentan como fallo)"
+    Write-Host "  Fallidas         : $fallos"
+    Write-Host "  Tasa de error    : $tasa %   (fallidas / totales)"
+    if ($fallos -gt 0) {
+        Write-Host 'RESULTADO: hay muestras fallidas distintas del 429. Código de salida 1.'
+    }
+    return $fallos
+}
+
+# ---------------------------------------------------------------------
+# Modo -ResumirJtl: solo resume y termina (no toca JMeter ni la red).
+# ---------------------------------------------------------------------
+if ($ResumirJtl) {
+    if (-not (Test-Path -LiteralPath $ResumirJtl -PathType Leaf)) {
+        Write-Host "ERROR: no existe el archivo JTL '$ResumirJtl'."
+        exit 4
+    }
+    $fallosResumen = Resumir-Jtl $ResumirJtl
+    if ($null -ne $fallosResumen -and $fallosResumen -gt 0) { exit 1 }
+    exit 0
+}
 
 # ---------------------------------------------------------------------
 # 1. Descomponer la dirección base
@@ -147,4 +219,14 @@ else {
     Write-Host ''
     Write-Host "No se generó el informe. Revise $carpeta (jmeter.log y resultados.jtl)."
 }
+
+# JMeter sale con 0 aunque fallen las aserciones: se revisa el JTL.
+$fallos = $null
+if (Test-Path -LiteralPath $archivoJtl -PathType Leaf) {
+    $fallos = Resumir-Jtl $archivoJtl
+}
+else {
+    Write-Host "Aviso: no se encontró $archivoJtl; no se puede resumir."
+}
+if ($null -ne $fallos -and $fallos -gt 0) { exit 1 }
 exit $codigo
