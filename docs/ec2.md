@@ -87,6 +87,18 @@ k3s `v1.36.8+k3s1`, configura Traefik para conservar la IP del cliente y crea el
 namespace y los Secrets. Genera al azar las claves de PostgreSQL y RabbitMQ y la
 clave JWT. Es seguro ejecutarlo otra vez: no reemplaza `crediya-secrets`.
 
+**Al terminar, el script imprime la llave pública del servidor SSH** (una línea
+`ssh-ed25519 AAAA…`) y su huella. Copie la línea: es el valor del secreto
+`EC2_HOST_KEY` (paso 6). Si la perdió, vuelva a obtenerla en la instancia con
+`awk '{print $1, $2}' /etc/ssh/ssh_host_ed25519_key.pub`.
+
+La llave del servidor vive en el disco raíz: **sobrevive a apagar y encender la
+instancia, aunque la IP pública cambie**. Por eso se fija la llave y no la IP.
+Para estar seguro de que la copió de su instancia y no de otra máquina, compare la
+huella (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) con la que aparece en
+*EC2 > Instances > Actions > Monitor and troubleshoot > Get system log*, en las
+líneas que empiezan por `ssh-ed25519` (sección SSH HOST KEY FINGERPRINTS).
+
 Para volver a mirar un valor generado (opcional):
 
 ```bash
@@ -95,25 +107,40 @@ kubectl -n crediya get secret crediya-secrets -o jsonpath='{.data.DB_USER}' | ba
 
 ## 6. Secretos y variables en GitHub
 
-En el repositorio: *Settings > Secrets and variables > Actions*.
+Los datos del despliegue (llave SSH, llave del servidor, host y usuario) **no** van
+en los secretos del repositorio sino en un **entorno** de GitHub llamado `ec2`.
+Así ninguna otra rama ni flujo puede leerlos.
+
+**6.1. Cree el entorno.** *Settings > Environments > New environment*, nombre `ec2`:
+
+- **Required reviewers**: agréguese. Cada despliegue pedirá su aprobación.
+- **Deployment branches and tags**: elija *Selected branches and tags* y agregue la
+  regla `main`. Ninguna otra rama podrá usar el entorno.
+
+**6.2. Secretos y variables del entorno `ec2`** (en la misma pantalla del entorno):
 
 | Tipo | Nombre | Valor |
 |---|---|---|
 | Secret | `EC2_SSH_KEY` | Todo el contenido de `crediya.pem`, con las líneas `BEGIN` y `END` |
-| Secret | `EC2_KNOWN_HOSTS` | (Opcional, recomendado) salida de `ssh-keyscan -H <IP>`; evita confiar a ciegas en el primer uso |
-| Secret | `ARTIFACTORY_REGISTRY`, `ARTIFACTORY_USER`, `ARTIFACTORY_TOKEN` | Ver `docs/artifactory.md` |
+| Secret | `EC2_HOST_KEY` | La línea `ssh-ed25519 AAAA…` que imprimió `bootstrap.sh` (opcional, muy recomendado: sin ella el flujo confía en la primera llave que vea) |
 | Variable | `EC2_HOST` | La IP pública (cambia en cada encendido; ver paso 9) |
 | Variable | `EC2_USER` | `ubuntu` (es el valor por defecto) |
 
-Cree también el entorno **ec2** (*Settings > Environments > New environment*) y
-agréguese como **Required reviewer**: cada despliegue pedirá su aprobación.
+**6.3. Secretos del repositorio** (*Settings > Secrets and variables > Actions*):
+`ARTIFACTORY_REGISTRY`, `ARTIFACTORY_USER` y `ARTIFACTORY_TOKEN`; ver
+`docs/artifactory.md`. `ARTIFACTORY_REGISTRY` también lo lee el despliegue.
+
+El flujo *Deploy EC2* rechaza cualquier referencia que no sea `refs/heads/main`.
+Si no existe `EC2_HOST_KEY`, usa `ssh-keyscan` y muestra un aviso: es la
+confianza en el primer uso, que no detecta una suplantación.
 
 ## 7. Publicar las imágenes y desplegar
 
 1. Haga push a `main`: el flujo **CD** (`cd.yml`) construye y publica las cuatro
    imágenes. Anote la etiqueta: son los 7 primeros caracteres del commit.
 2. *Actions > Deploy EC2 > Run workflow*: escriba la etiqueta (y el host si
-   `EC2_HOST` está vacío o cambió). Apruebe el entorno cuando se lo pida.
+   `EC2_HOST` está vacío o cambió). Apruebe el entorno cuando se lo pida. El flujo
+   espera hasta 1 minuto a que SSH responda (útil justo después de encender).
 3. El flujo aplica los manifiestos por SSH y espera a que cada pieza esté lista
    (hasta 5 minutos por pieza; la primera vez la JVM tarda).
 
@@ -142,7 +169,8 @@ agréguese como **Required reviewer**: cada despliegue pedirá su aprobación.
   **Stop instance**. Detenida no cobra cómputo (el disco de 20 GB sí gasta una
   fracción mínima). No use *Terminate*: borraría la instancia y sus datos.
 - **La IP pública cambia en cada encendido.** Actualice la variable `EC2_HOST`
-  o escriba el host al lanzar *Deploy EC2*. (Una Elastic IP la fija, pero cobra
+  (del entorno `ec2`) o escriba el host al lanzar *Deploy EC2*. El secreto
+  `EC2_HOST_KEY` no cambia: la llave del servidor persiste. (Una Elastic IP la fija, pero cobra
   si queda sin usar.)
 - Tras encender, k3s arranca solo y los pods vuelven con sus datos. Si no tuvo
   que cambiar de imágenes, no hace falta volver a desplegar.

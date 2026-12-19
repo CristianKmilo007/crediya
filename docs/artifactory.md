@@ -43,9 +43,12 @@ del repositorio va aparte, en `ARTIFACTORY_REPOSITORY`.
 |---|---|---|
 | Secret | `ARTIFACTORY_REGISTRY` | `<servidor>.jfrog.io` |
 | Secret | `ARTIFACTORY_USER` | Su usuario de JFrog (normalmente su correo) |
-| Secret | `ARTIFACTORY_TOKEN` | El token del paso 3 |
+| Secret | `ARTIFACTORY_TOKEN` | El token del paso 3 (permiso de escritura: publica imágenes) |
 | Variable | `ARTIFACTORY_REPOSITORY` | `crediya-docker` (opcional; es el valor por defecto) |
 | Variable | `ARTIFACTORY_MAVEN_URL` | Opcional: ver el paso 6 |
+
+Estos secretos son del repositorio. Los del despliegue a EC2 (`EC2_*`) van en el
+entorno `ec2`; ver `docs/ec2.md`.
 
 Hasta que existan los tres secretos, `cd.yml` termina bien con un aviso y no
 publica nada.
@@ -59,9 +62,14 @@ Artifactory (más rápido y con caché propia):
    `maven-central`, URL `https://repo1.maven.org/maven2`.
 2. Copie la URL del repositorio desde *Set Me Up*; suele ser
    `https://<servidor>.jfrog.io/artifactory/maven-central`.
-3. Cree la variable `ARTIFACTORY_MAVEN_URL` con esa URL. Con la variable y los
-   secretos `ARTIFACTORY_USER` y `ARTIFACTORY_TOKEN`, el CI escribe un
-   `settings.xml` con un espejo de todo (`mirrorOf *`). Sin ellos, usa Maven Central.
+3. Cree un **token de solo lectura** distinto del de publicación (por ejemplo,
+   un usuario con permiso *Read* únicamente sobre `maven-central`). El de
+   publicación no debe usarse aquí: el CI lo expone a Maven en cada push.
+4. Cree la variable `ARTIFACTORY_MAVEN_URL` con esa URL y los secretos
+   `ARTIFACTORY_MAVEN_USER` y `ARTIFACTORY_MAVEN_TOKEN` con ese usuario y token.
+   Con los tres, el CI escribe un `settings.xml` con un espejo de todo
+   (`mirrorOf *`). El espejo se usa **solo en eventos push**, nunca en pull
+   requests. Sin ellos, usa Maven Central.
 
 ## 7. Límites y limpieza
 
