@@ -46,10 +46,9 @@ ghcr.io/cristiankmilo007/crediya/<nombre>:<etiqueta>
 ## 3. Hacer públicos los cuatro paquetes (una sola vez)
 
 Un paquete de contenedor **nuevo nace privado**, incluso si el repositorio es
-público, y un flujo no puede cambiarlo. Tras la primera ejecución de CD en `main`
-(después de cada nuevo paquete, que aquí son cuatro), haga esto en la web de
-GitHub, una vez por cada imagen (`solicitudes`, `cartera`, `notificaciones` y
-`web`):
+público, y un flujo no puede cambiarlo. Tras la primera ejecución de CD en `main`,
+haga esto en la web de GitHub una vez por cada imagen (`solicitudes`, `cartera`,
+`notificaciones` y `web`):
 
 1. Entre a su perfil de GitHub > pestaña **Packages**.
 2. Abra el paquete (por ejemplo `crediya/solicitudes`).
@@ -84,8 +83,9 @@ docker manifest inspect ghcr.io/cristiankmilo007/crediya/solicitudes:<etiqueta>
 Según la documentación de GitHub, los paquetes públicos son gratuitos, y el
 almacenamiento y la transferencia del registro de contenedores son hoy gratuitos
 (GitHub avisa antes de cambiar esa política; revise las páginas citadas abajo
-antes de depender de ello). Cada publicación agrega cuatro imágenes (de 76 MB a
-unos 180 MB comprimidas), y `cd.yml` publica en cada push a `main`.
+antes de depender de ello). Cada push a `main` que pasa el CI publica una versión
+nueva de las cuatro imágenes, así que conviene borrar de vez en cuando las que ya
+no use.
 
 Para borrar versiones viejas: perfil > **Packages** > el paquete > **Package
 settings** > pestaña de versiones (**Versions**) > seleccione la etiqueta
@@ -94,8 +94,8 @@ antigua > **Delete**. Conserve siempre la etiqueta desplegada en la instancia.
 ## 6. Por qué GHCR y no Artifactory
 
 - JFrog retiró el plan gratuito en la nube para cuentas nuevas: a diciembre de
-  2026 solo ofrece una prueba de 14 días, y los planes de pago empiezan en
-  US$ 50 al mes. Una demostración personal no justifica ese gasto.
+  2026 solo ofrece una prueba de 14 días; después hay que pagar un plan. Una
+  demostración personal no justifica ese gasto.
 - GHCR es gratuito para imágenes públicas y se autentica con el `GITHUB_TOKEN` de
   cada ejecución: **no hay secretos de larga duración** que guardar, rotar ni
   filtrar.

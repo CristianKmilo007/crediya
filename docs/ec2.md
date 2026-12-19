@@ -86,8 +86,9 @@ sudo bash bootstrap.sh
 
 El script no pide credenciales de registro: las imágenes son públicas en GHCR.
 Instala k3s `v1.36.8+k3s1`, configura Traefik para conservar la IP del cliente y crea el
-namespace y los Secrets. Genera al azar las claves de PostgreSQL y RabbitMQ y la
-clave JWT. Es seguro ejecutarlo otra vez: no reemplaza `crediya-secrets`.
+namespace y el Secret `crediya-secrets`. Genera al azar las claves de PostgreSQL y
+RabbitMQ y la clave JWT. Es seguro ejecutarlo otra vez: si ese Secret ya existe, no
+lo reemplaza.
 
 **Al terminar, el script imprime la llave pública del servidor SSH** (una línea
 `ssh-ed25519 AAAA…`) y su huella. Copie la línea: es el valor del secreto

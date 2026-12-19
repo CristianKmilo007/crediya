@@ -117,10 +117,11 @@ instancia una vez, el flujo `.github/workflows/deploy.yml` aplica este overlay
 con las imágenes publicadas por `cd.yml`, y `docs/ec2.md` explica todo paso a
 paso. Lo que lleva este overlay:
 
-- `images:` con el registro de relleno `registry.example.com/crediya-docker/...`
-  y la etiqueta `latest`. El CD los reemplaza con
+- `images:` con `ghcr.io/cristiankmilo007/crediya/<nombre>` y la etiqueta `latest`
+  solo como relleno: CD no la publica. Antes de aplicar, `deploy.yml` fija la
+  etiqueta real con
   `kustomize edit set image crediya/solicitudes=ghcr.io/<propietario>/crediya/solicitudes:<sha>`
-  (y lo mismo para las otras tres) antes de aplicar.
+  (y lo mismo para las otras tres).
 - No hay `imagePullSecrets`: las imágenes de GHCR son públicas y se descargan sin
   credenciales (vea `docs/ghcr.md`).
 - `ingress.yaml`: Ingress con `ingressClassName: traefik`, ruta `/` hacia
