@@ -77,6 +77,11 @@ restringido a `main`) quedan protegidos de eso. Consecuencias aquí:
   imagen no existe con esa etiqueta o si su paquete sigue privado (vea
   `docs/ghcr.md`). Al fallar un `rollout status`, el flujo imprime el estado de
   los pods; `ImagePullBackOff` indica una etiqueta inexistente.
+- **`e2e` o `cd`, al construir una imagen**: `wget: Failed to fetch https://repo.maven.apache.org/.../apache-maven-...`
+  significa que Maven Central rechazó por un instante la descarga de Maven que
+  hace `mvnw`. Los Dockerfiles ya la reintentan 5 veces (esperan 15, 30, 45 y
+  60 s). Si aun así falla, vuelva a ejecutar el trabajo con *Re-run failed jobs*
+  de GitHub.
 
 ## Decisiones
 
