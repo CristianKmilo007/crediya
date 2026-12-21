@@ -55,6 +55,9 @@ describe('CreditoDetallePage', () => {
     backend = TestBed.inject(HttpTestingController);
   });
   afterEach(() => {
+    // La página pregunta la pasarela al abrirse: la consulta que ninguna prueba respondió se contesta aquí para
+    // que `verify()` solo vea las peticiones inesperadas.
+    backend.match(URL_PASARELA).forEach((p) => p.flush({ pasarela: 'simulada' }));
     backend.verify();
   });
 
@@ -114,6 +117,42 @@ describe('CreditoDetallePage', () => {
       // La próxima cuota no se repite entre los cupones compactos.
       expect(raiz().querySelectorAll('app-cupon-cuota')).toHaveLength(5);
       expect(raiz().querySelectorAll('[data-testid=cupon-proxima] button')).toHaveLength(1);
+    });
+
+    it('al abrir la página pregunta la pasarela y el talonario muestra la pista de Openpay', () => {
+      abrirCon(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      // Mientras la pasarela no se conoce no hay pista.
+      expect(raiz().querySelector('[data-testid=ayuda-pago]')).toBeNull();
+
+      backend.expectOne(URL_PASARELA).flush({ pasarela: 'openpay' });
+      fixture.detectChanges();
+
+      const ayuda = plano(raiz().querySelector('[data-testid=ayuda-pago]'));
+      expect(ayuda).toContain('página segura de Openpay');
+      expect(ayuda).toContain('modo de prueba');
+      expect(ayuda).toContain('tarjeta, PSE o efectivo');
+      expect(ayuda).not.toContain('simulado');
+    });
+
+    it('con la pasarela simulada el talonario conserva la pista del pago simulado', () => {
+      abrirCon(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      backend.expectOne(URL_PASARELA).flush({ pasarela: 'simulada' });
+      fixture.detectChanges();
+
+      expect(plano(raiz().querySelector('[data-testid=ayuda-pago]'))).toContain(
+        'El pago es simulado: no se piden datos de tarjeta ni de cuenta.',
+      );
+    });
+
+    it('si la consulta temprana de la pasarela falla no se ve ningún error ni pista', () => {
+      abrirCon(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      const { cuerpo, opciones } = error('ERROR_INTERNO', 'Falló la consulta.', 500);
+      backend.expectOne(URL_PASARELA).flush(cuerpo, opciones);
+      fixture.detectChanges();
+
+      expect(raiz().querySelector('[data-testid=ayuda-pago]')).toBeNull();
+      expect(raiz().querySelector('z-alert[role=alert]')).toBeNull();
+      expect(raiz().querySelector('[data-testid=cupon-proxima] button')).not.toBeNull();
     });
 
     it('las cuotas pagadas llevan el sello "Pagada" y la fecha del pago, y las demás no', () => {
@@ -954,6 +993,20 @@ describe('CreditoDetallePage', () => {
 
         await abrirDialogo('openpay');
         expect(plano(panel())).toContain('página de pago segura de Openpay');
+      });
+
+      it('si la consulta temprana falló, el clic vuelve a preguntar y abre el diálogo de Openpay', async () => {
+        // La consulta de la carga falla: no se guarda y la pista queda oculta.
+        const falla = error('ERROR_INTERNO', 'Falló la consulta.', 500);
+        backend.expectOne(URL_PASARELA).flush(falla.cuerpo, falla.opciones);
+        await asentar();
+        expect(raiz().querySelector('[data-testid=ayuda-pago]')).toBeNull();
+
+        // El clic pregunta otra vez y, con la respuesta, el flujo sigue como siempre.
+        await abrirDialogo('openpay');
+        expect(dialogoAbierto()).toBe(true);
+        expect(plano(panel())).toContain('página de pago segura de Openpay');
+        expect(plano(raiz().querySelector('[data-testid=ayuda-pago]'))).toContain('Openpay');
       });
 
       it('si Openpay estaba activo, el 409 PAGO_SIMULADO_DESHABILITADO del pago simulado muestra su mensaje', async () => {

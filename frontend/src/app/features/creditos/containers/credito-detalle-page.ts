@@ -80,8 +80,9 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
  *       veces (el mismo patrón de Stripe). Sobrevive también a cerrar y reabrir el diálogo, siempre que sea la
  *       misma cuota.
  *     - Con éxito o con un error de negocio la llave se descarta: el siguiente intento es otro pago.
- *  5. **Pago con Openpay**: al pulsar "Pagar cuota" se pregunta una vez la pasarela activa (`GET .../pasarela`, la
- *     API la guarda para toda la sesión). Con `simulada` todo ocurre como en el punto 4. Con `openpay` el diálogo
+ *  5. **Pago con Openpay**: la pasarela activa se pregunta una vez (`GET .../pasarela`, la API la guarda para toda
+ *     la sesión) al abrir la página, solo para que la pista bajo "Pagar cuota" sea la correcta (si falla, no hay
+ *     pista), y otra vez, con la misma consulta guardada, al pulsar "Pagar cuota". Con `simulada` todo ocurre como en el punto 4. Con `openpay` el diálogo
  *     explica la página de pago de Openpay (tarjeta, PSE o efectivo en tienda) y su botón INICIA el pago (`POST .../pago-en-linea`, sin llave de idempotencia:
  *     repetirlo es seguro porque cartera reutiliza el intento pendiente):
  *     - intento PENDIENTE con `urlPago` `https:` → se envía al navegador completo a la página de pago de Openpay, a
@@ -174,6 +175,7 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
                 [puedePagar]="!pagado()"
                 [pagoEnCurso]="pagando() || consultandoPasarela()"
                 [recienPagada]="recienPagada()"
+                [pasarela]="pasarelaConocida()"
                 (pagar)="solicitarPago($event)"
               />
             </div>
@@ -290,6 +292,11 @@ export class CreditoDetallePage {
   protected readonly pagando = signal(false);
   /** Pasarela activa para el pago en curso; se fija antes de abrir el diálogo. */
   protected readonly pasarela = signal<Pasarela>(PASARELA.SIMULADA);
+  /**
+   * Pasarela activa tal como se conoce, o `null` mientras no se sabe (la consulta de la carga aún no responde o
+   * falló). Solo alimenta la pista bajo "Pagar cuota"; el diálogo usa `pasarela`.
+   */
+  protected readonly pasarelaConocida = signal<Pasarela | null>(null);
   /** `true` mientras se consulta la pasarela tras pulsar "Pagar cuota" (el diálogo aún no se abre). */
   protected readonly consultandoPasarela = signal(false);
   /** Error del último intento de iniciar un pago con Openpay; se muestra dentro del diálogo. */
@@ -336,6 +343,22 @@ export class CreditoDetallePage {
         this.carga.cargar();
       });
     });
+    this.consultarPasarelaAlCargar();
+  }
+
+  /**
+   * Pregunta la pasarela activa al abrir la página, para que la pista bajo "Pagar cuota" sea la correcta desde el
+   * principio. Usa la misma consulta guardada de la API: si el cliente pulsa "Pagar cuota" mientras viaja, ambos
+   * comparten la respuesta. Si falla no se muestra nada: la pista queda oculta y el clic vuelve a preguntar.
+   */
+  private consultarPasarelaAlCargar(): void {
+    this.api
+      .pasarela()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ pasarela }) => this.pasarelaConocida.set(pasarela),
+        error: () => undefined,
+      });
   }
 
   protected cargar(): void {
@@ -388,6 +411,7 @@ export class CreditoDetallePage {
         next: ({ pasarela }) => {
           this.consultandoPasarela.set(false);
           this.pasarela.set(pasarela);
+          this.pasarelaConocida.set(pasarela);
           this.abrirDialogoDePago(cuota);
         },
         error: () => {
