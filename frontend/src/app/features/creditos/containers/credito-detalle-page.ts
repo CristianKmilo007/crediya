@@ -54,7 +54,7 @@ export const mensajePagoRegistrado = (numero: number) =>
   `Pago registrado: la cuota ${numero} quedó pagada.`;
 /** Aviso cuando, al iniciar un pago con Openpay, la cuota resulta ya pagada (un intento anterior sí se aprobó). */
 export const MENSAJE_CUOTA_YA_QUEDO_PAGADA = 'La cuota ya quedó pagada.';
-/** Error cuando Openpay no entrega una dirección `https:` válida para el formulario de pago. */
+/** Error cuando Openpay no entrega una dirección `https:` válida para la página de pago. */
 export const MENSAJE_URL_PAGO_INVALIDA =
   'No recibimos una dirección segura para continuar con Openpay. Intente de nuevo en unos minutos.';
 /** Error cuando el intento de pago no quedó pendiente ni aprobado y el servidor no dio un motivo. */
@@ -82,10 +82,12 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
  *     - Con éxito o con un error de negocio la llave se descarta: el siguiente intento es otro pago.
  *  5. **Pago con Openpay**: al pulsar "Pagar cuota" se pregunta una vez la pasarela activa (`GET .../pasarela`, la
  *     API la guarda para toda la sesión). Con `simulada` todo ocurre como en el punto 4. Con `openpay` el diálogo
- *     explica el pago con tarjeta y su botón INICIA el pago (`POST .../pago-en-linea`, sin llave de idempotencia:
+ *     explica la página de pago de Openpay (tarjeta, PSE o efectivo en tienda) y su botón INICIA el pago (`POST .../pago-en-linea`, sin llave de idempotencia:
  *     repetirlo es seguro porque cartera reutiliza el intento pendiente):
- *     - intento PENDIENTE con `urlPago` `https:` → se envía al navegador completo al formulario de Openpay, a
+ *     - intento PENDIENTE con `urlPago` `https:` → se envía al navegador completo a la página de pago de Openpay, a
  *       través del token `NAVEGADOR` (las pruebas lo reemplazan); una dirección que no sea `https:` es un error;
+ *     - intento PENDIENTE sin `urlPago` y con `motivo` → ya hay un pago en curso (por ejemplo, una referencia de
+ *       efectivo): el `motivo` se muestra como aviso informativo dentro del diálogo, sin navegar ni ofrecer reintentar;
  *     - intento APROBADO → la cuota ya estaba pagada: se avisa, se cierra el diálogo y se recarga el crédito;
  *     - cualquier error (409 `PAGO_EN_CURSO`, 503 `PASARELA_NO_DISPONIBLE`...) → su mensaje dentro del diálogo,
  *       con el botón activo otra vez para reintentar.
@@ -198,6 +200,7 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
           [enviando]="pagando()"
           [pasarela]="pasarela()"
           [error]="errorDeConexion() ?? errorDeInicio()"
+          [enCurso]="avisoEnCurso()"
           (confirmar)="confirmarPago()"
         />
       } @else if (cargando()) {
@@ -291,6 +294,8 @@ export class CreditoDetallePage {
   protected readonly consultandoPasarela = signal(false);
   /** Error del último intento de iniciar un pago con Openpay; se muestra dentro del diálogo. */
   protected readonly errorDeInicio = signal<string | null>(null);
+  /** Aviso de un pago que ya está en curso para la cuota (sin URL de pago); se muestra dentro del diálogo. */
+  protected readonly avisoEnCurso = signal<string | null>(null);
   /** Error de conexión del intento en curso: mantiene abierto el diálogo con "Reintentar pago". */
   protected readonly errorDeConexion = signal<string | null>(null);
   /** Error de negocio o inesperado del último intento, mostrado como alerta de la página. */
@@ -410,6 +415,7 @@ export class CreditoDetallePage {
     }
     this.errorDeConexion.set(null);
     this.errorDeInicio.set(null);
+    this.avisoEnCurso.set(null);
     this.alertaPago.set(null);
     this.dialogoAbierto.set(true);
   }
@@ -448,6 +454,7 @@ export class CreditoDetallePage {
   private iniciarPagoEnLinea(cuota: Cuota): void {
     this.pagando.set(true);
     this.errorDeInicio.set(null);
+    this.avisoEnCurso.set(null);
     this.api
       .iniciarPagoEnLinea(this.id(), cuota.numero)
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -482,6 +489,11 @@ export class CreditoDetallePage {
       return;
     }
     this.pagando.set(false);
+    if (pago.estado === ESTADO_PAGO_EN_LINEA.PENDIENTE && !pago.urlPago && pago.motivo) {
+      // Ya hay un pago en curso (p. ej. una referencia de efectivo): no es un error ni se puede reintentar.
+      this.avisoEnCurso.set(pago.motivo);
+      return;
+    }
     this.errorDeInicio.set(
       pago.estado === ESTADO_PAGO_EN_LINEA.PENDIENTE
         ? MENSAJE_URL_PAGO_INVALIDA
@@ -523,6 +535,7 @@ export class CreditoDetallePage {
     this.pagando.set(false);
     this.errorDeConexion.set(null);
     this.errorDeInicio.set(null);
+    this.avisoEnCurso.set(null);
     this.dialogoAbierto.set(false);
   }
 
@@ -536,6 +549,7 @@ export class CreditoDetallePage {
     this.dialogoAbierto.set(abierto);
     if (!abierto) {
       this.errorDeInicio.set(null);
+      this.avisoEnCurso.set(null);
     }
     if (!abierto && this.errorDeConexion() !== null) {
       this.errorDeConexion.set(null);

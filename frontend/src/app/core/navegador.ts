@@ -2,7 +2,7 @@ import { InjectionToken } from '@angular/core';
 
 /**
  * Navegación de página completa: sale de la aplicación Angular y le pide al navegador que cargue otra dirección
- * (por ejemplo, el formulario alojado de Openpay). No es lo mismo que el `Router`, que cambia de pantalla sin
+ * (por ejemplo, la página de pago alojada de Openpay). No es lo mismo que el `Router`, que cambia de pantalla sin
  * recargar la página.
  *
  * Por qué un token y no `window.location.assign` directo: en una prueba, asignar la dirección haría que el

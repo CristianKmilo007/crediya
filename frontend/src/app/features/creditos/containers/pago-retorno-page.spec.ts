@@ -139,16 +139,16 @@ describe('PagoRetornoPage', () => {
   describe('PENDIENTE', () => {
     beforeEach(() => vi.useFakeTimers());
 
-    it('avisa que Openpay sigue procesando y consulta sola, sin mostrar "Verificar de nuevo" todavía', () => {
+    it('avisa que el pago todavía no se completó y consulta sola, sin mostrar "Verificar de nuevo" todavía', () => {
       abrir();
       responder(intento());
 
-      expect(texto()).toContain('Openpay todavía está procesando su pago.');
+      expect(texto()).toContain('Su pago todavía no se completó');
       expect(boton('Verificar de nuevo')).toBeUndefined();
       backend.expectNone(URL_CONFIRMACION); // aún no pasaron los 3 s
     });
 
-    it('reintenta 3 veces, 3 s aparte, y después ofrece verificar y volver al formulario', () => {
+    it('reintenta 3 veces, 3 s aparte, y después ofrece verificar y volver a la página de pago', () => {
       abrir();
       responder(intento());
 
@@ -163,8 +163,38 @@ describe('PagoRetornoPage', () => {
       backend.expectNone(URL_CONFIRMACION);
 
       expect(boton('Verificar de nuevo')).toBeDefined();
-      const volver = boton('Volver al formulario de pago') as HTMLAnchorElement;
+      const volver = boton('Volver a la página de pago') as HTMLAnchorElement;
       expect(volver.getAttribute('href')).toBe(URL_OPENPAY);
+    });
+
+    it('con la página abierta y un motivo de Openpay, lo muestra y ofrece volver a la página de pago', () => {
+      const motivo = 'La tarjeta fue rechazada por el banco.';
+      abrir();
+      responder(intento({ motivo }));
+      for (let i = 0; i < REINTENTOS_AUTOMATICOS; i++) {
+        esperarReintento();
+        responder(intento({ motivo }));
+      }
+
+      expect(texto()).toContain('Su pago todavía no se completó');
+      expect(plano(raiz().querySelector('[data-testid=motivo-pago]'))).toBe(motivo);
+      expect(boton('Volver a la página de pago')).toBeDefined();
+    });
+
+    it('con un pago en curso (sin urlPago) muestra el motivo y nunca ofrece volver a la página de pago', () => {
+      const motivo = 'Tiene un pago en curso. Espere unos minutos a que se confirme y vuelva a consultar.';
+      abrir();
+      responder(intento({ urlPago: null, motivo }));
+
+      expect(texto()).toContain('Su pago está en curso');
+      expect(texto()).not.toContain('Su pago todavía no se completó');
+      expect(plano(raiz().querySelector('[data-testid=motivo-pago]'))).toBe(motivo);
+      for (let i = 0; i < REINTENTOS_AUTOMATICOS; i++) {
+        esperarReintento();
+        responder(intento({ urlPago: null, motivo }));
+      }
+      expect(boton('Verificar de nuevo')).toBeDefined();
+      expect(boton('Volver a la página de pago')).toBeUndefined();
     });
 
     it('si un reintento ya trae el resultado, deja de consultar', () => {
@@ -196,7 +226,7 @@ describe('PagoRetornoPage', () => {
       expect(texto()).toContain('El pago no fue aprobado.');
     });
 
-    it('no ofrece volver al formulario si la dirección no es https', () => {
+    it('no ofrece volver a la página si la dirección no es https', () => {
       abrir();
       responder(intento({ urlPago: 'http://sandbox-dashboard.openpay.co/pago' }));
       for (let i = 0; i < REINTENTOS_AUTOMATICOS; i++) {
@@ -205,7 +235,7 @@ describe('PagoRetornoPage', () => {
       }
 
       expect(boton('Verificar de nuevo')).toBeDefined();
-      expect(boton('Volver al formulario de pago')).toBeUndefined();
+      expect(boton('Volver a la página de pago')).toBeUndefined();
     });
 
     it('sin urlPago (el intento aún se prepara) solo ofrece verificar', () => {
@@ -217,7 +247,7 @@ describe('PagoRetornoPage', () => {
       }
 
       expect(boton('Verificar de nuevo')).toBeDefined();
-      expect(boton('Volver al formulario de pago')).toBeUndefined();
+      expect(boton('Volver a la página de pago')).toBeUndefined();
     });
 
     it('al destruir la página se cancela el temporizador y no se consulta más', () => {

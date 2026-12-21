@@ -69,9 +69,11 @@ export type EstadoPagoEnLinea = (typeof ESTADO_PAGO_EN_LINEA)[keyof typeof ESTAD
 /**
  * Un intento de pago en línea, respuesta de iniciar y de confirmar (`PagoEnLineaResponse` en cartera).
  *
- *  - `urlPago`: el formulario de Openpay; solo viene con un intento PENDIENTE y, al confirmar, puede ser `null`
- *    mientras el intento aún se prepara;
- *  - `motivo`: la razón de un rechazo o un fallo, o un aviso (por ejemplo, una cuota que ya estaba pagada).
+ *  - `urlPago`: la página de pago de Openpay, donde el cliente elige tarjeta, PSE o efectivo en tienda; solo viene
+ *    con un intento PENDIENTE. Es `null` cuando ya hay un pago en curso (por ejemplo, una referencia de efectivo):
+ *    entonces no se puede pagar de nuevo;
+ *  - `motivo`: la razón de un rechazo o un fallo, un aviso (por ejemplo, una cuota que ya estaba pagada), el último
+ *    error de Openpay si el cliente lo intentó en su página y esta sigue abierta, o el aviso de un pago en curso.
  */
 export interface PagoEnLinea {
   intentoId: string;

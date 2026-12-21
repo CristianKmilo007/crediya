@@ -24,10 +24,16 @@ import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
  *
  * Dos modos, según la pasarela activa en cartera (`pasarela`):
  *  - `simulada` (por defecto): el texto y el botón de siempre; el pago se registra directamente;
- *  - `openpay`: explica que se llevará al cliente al formulario seguro de Openpay para pagar con tarjeta, que es
- *    el ambiente de pruebas (no se cobra dinero real) y que Openpay Colombia solo acepta pesos enteros: si la cuota
- *    tiene centavos, el cobro se redondea hacia arriba y se muestra junto al valor de la cuota. En este modo el
- *    botón dice "Continuar a Openpay" y, si algo falla, `error` se muestra aquí y el botón permite reintentar.
+ *  - `openpay`: explica que se llevará al cliente a la página de pago segura de Openpay, donde elige cómo pagar
+ *    (tarjeta crédito o débito, PSE desde una cuenta de ahorros o corriente, o efectivo en una tienda), que
+ *    CrediYa nunca pide datos de tarjeta ni de cuenta, que es el ambiente de pruebas (no se cobra dinero real) y
+ *    que Openpay Colombia solo acepta pesos enteros: si la cuota tiene centavos, el cobro se redondea hacia arriba
+ *    y se muestra junto al valor de la cuota. En este modo el botón dice "Continuar a Openpay" y, si algo falla,
+ *    `error` se muestra aquí y el botón permite reintentar.
+ *
+ * Si ya hay un pago en curso para la cuota (por ejemplo, una referencia para pagar en efectivo), el contenedor
+ * pasa su texto en `enCurso`: el diálogo lo muestra como un aviso informativo ("Ya tiene un pago en curso"), no
+ * ofrece reintentar un pago que no puede hacerse y su única acción es "Cerrar".
  *
  * `abierto` es un `model()`: el contenedor lo enlaza con `[(abierto)]` y el diálogo lo pone en `false` al
  * cancelar o al pulsar Escape (equivale a un par `value` / `onChange` en React).
@@ -42,9 +48,10 @@ import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
         <z-alert-dialog-title>¿Pagar la cuota {{ numero() }}?</z-alert-dialog-title>
         @if (esOpenpay()) {
           <z-alert-dialog-description>
-            Lo llevaremos al formulario seguro de Openpay para que usted pague la cuota
-            {{ numero() }} con tarjeta. Es el ambiente de pruebas de Openpay: no se cobra dinero
-            real.
+            Lo llevaremos a la página de pago segura de Openpay para que usted pague la cuota
+            {{ numero() }}. Allí elige cómo pagar: con tarjeta (crédito o débito), con PSE (cuenta de
+            ahorros o corriente) o en efectivo en una tienda. CrediYa nunca le pide datos de tarjeta
+            ni de cuenta. Es el ambiente de pruebas de Openpay: no se cobra dinero real.
           </z-alert-dialog-description>
         } @else {
           <z-alert-dialog-description>
@@ -77,6 +84,16 @@ import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
         }
       }
 
+      @if (enCurso(); as aviso) {
+        <z-alert
+          zType="default"
+          zRole="status"
+          zTitle="Ya tiene un pago en curso"
+          [zDescription]="aviso"
+          data-testid="aviso-en-curso"
+        />
+      }
+
       @if (error(); as mensaje) {
         <z-alert
           zType="destructive"
@@ -95,18 +112,20 @@ import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
           z-alert-dialog-close
           [disabled]="enviando()"
         >
-          Cancelar
+          {{ enCurso() ? 'Cerrar' : 'Cancelar' }}
         </button>
-        <button
-          type="button"
-          z-button
-          class="h-10"
-          [zLoading]="enviando()"
-          [attr.aria-busy]="enviando()"
-          (click)="confirmar.emit()"
-        >
-          {{ textoDelBoton() }}
-        </button>
+        @if (!enCurso()) {
+          <button
+            type="button"
+            z-button
+            class="h-10"
+            [zLoading]="enviando()"
+            [attr.aria-busy]="enviando()"
+            (click)="confirmar.emit()"
+          >
+            {{ textoDelBoton() }}
+          </button>
+        }
       </z-alert-dialog-footer>
     </z-alert-dialog>
   `,
@@ -120,7 +139,10 @@ export class PagoDialogoComponent {
   /** Mensaje de un error de conexión; con él el botón ofrece reintentar. */
   readonly error = input<string | null>(null);
 
-  /** Pasarela activa; con `openpay` el diálogo explica el pago con tarjeta en Openpay. */
+  /** Aviso de un pago ya en curso para la cuota (`motivo` de cartera); con él no se ofrece pagar de nuevo. */
+  readonly enCurso = input<string | null>(null);
+
+  /** Pasarela activa; con `openpay` el diálogo explica la página de pago de Openpay y sus opciones. */
   readonly pasarela = input<Pasarela>(PASARELA.SIMULADA);
 
   protected readonly esOpenpay = computed(() => this.pasarela() === PASARELA.OPENPAY);

@@ -39,6 +39,11 @@ export type VistaPago =
  * Resultado de un pago con Openpay (presentacional): dibuja la vista que le indica el contenedor y emite
  * `verificar` cuando el cliente pide consultar de nuevo. No llama a la API ni conoce los temporizadores.
  *
+ * La vista `procesando` distingue dos casos por `pago.urlPago`: con URL, la página de pago de Openpay sigue abierta
+ * ("Su pago todavía no se completó", con el último error de Openpay en `motivo` si lo hay y el enlace "Volver a la
+ * página de pago"); sin URL, hay un pago en curso (por ejemplo, efectivo en una tienda): se muestra el `motivo` y no
+ * se ofrece volver, porque un segundo pago no está permitido. Las consultas automáticas no cambian.
+ *
  * Accesibilidad: el resultado vive en una región `aria-live="polite"` que se marca ocupada (`aria-busy`) mientras
  * se consulta, así un lector de pantalla anuncia el cambio de "confirmando" al resultado; cada vista tiene su
  * propio `h2` bajo el `h1` de la página.
@@ -84,12 +89,22 @@ export type VistaPago =
               </div>
             }
             @case ('procesando') {
-              <h2 class="text-xl font-semibold">Openpay todavía está procesando su pago.</h2>
-              @if (agotado()) {
-                <p>
-                  Aún no tenemos una respuesta definitiva. Puede verificar de nuevo en unos segundos
-                  o volver al formulario de pago si todavía no lo completó.
+              @if (pago()?.urlPago) {
+                <h2 class="text-xl font-semibold">Su pago todavía no se completó</h2>
+                @if (pago()?.motivo; as motivo) {
+                  <p data-testid="motivo-pago">{{ motivo }}</p>
+                }
+                <p class="text-muted-foreground">
+                  La página de pago de Openpay sigue abierta: puede volver a ella para completar el pago.
                 </p>
+              } @else {
+                <h2 class="text-xl font-semibold">Su pago está en curso</h2>
+                @if (pago()?.motivo; as motivo) {
+                  <p data-testid="motivo-pago">{{ motivo }}</p>
+                }
+              }
+              @if (agotado()) {
+                <p>Aún no tenemos una respuesta definitiva. Puede verificar de nuevo en unos segundos.</p>
                 <div class="flex flex-wrap gap-2">
                   <button
                     type="button"
@@ -100,9 +115,9 @@ export type VistaPago =
                   >
                     Verificar de nuevo
                   </button>
-                  @if (urlFormulario(); as url) {
+                  @if (urlPaginaDePago(); as url) {
                     <a z-button zType="outline" class="h-10" [href]="url">
-                      Volver al formulario de pago
+                      Volver a la página de pago
                     </a>
                   }
                 </div>
@@ -224,8 +239,8 @@ export class PagoResultadoComponent {
     return ['/creditos', this.pago()?.creditoId ?? ''];
   }
 
-  /** El formulario de Openpay, solo si es una dirección `https:` (nunca se enlaza otra cosa). */
-  protected urlFormulario(): string | null {
+  /** La página de pago de Openpay, solo si es una dirección `https:` (nunca se enlaza otra cosa). */
+  protected urlPaginaDePago(): string | null {
     const url = this.pago()?.urlPago;
     return esUrlHttps(url) ? url : null;
   }

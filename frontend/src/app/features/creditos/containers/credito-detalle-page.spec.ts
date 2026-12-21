@@ -867,12 +867,17 @@ describe('CreditoDetallePage', () => {
         return backend.expectOne(esInicio);
       }
 
-      it('el diálogo explica el pago con tarjeta en Openpay y muestra el valor que se cobrará', async () => {
+      it('el diálogo explica la página de pago de Openpay y muestra el valor que se cobrará', async () => {
         await abrirDialogo('openpay');
 
         const dialogo = plano(panel());
         expect(dialogo).toContain('¿Pagar la cuota 2?');
-        expect(dialogo).toContain('formulario seguro de Openpay');
+        expect(dialogo).toContain('página de pago segura de Openpay');
+        expect(dialogo).toContain('tarjeta (crédito o débito)');
+        expect(dialogo).toContain('PSE (cuenta de ahorros o corriente)');
+        expect(dialogo).toContain('efectivo en una tienda');
+        expect(dialogo).toContain('nunca le pide datos de tarjeta ni de cuenta');
+        expect(dialogo).not.toContain('formulario');
         expect(dialogo).toContain('ambiente de pruebas');
         expect(dialogo).toContain('no se cobra dinero real');
         expect(dialogo).not.toContain('pago simulado');
@@ -948,7 +953,7 @@ describe('CreditoDetallePage', () => {
         await asentar();
 
         await abrirDialogo('openpay');
-        expect(plano(panel())).toContain('formulario seguro de Openpay');
+        expect(plano(panel())).toContain('página de pago segura de Openpay');
       });
 
       it('si Openpay estaba activo, el 409 PAGO_SIMULADO_DESHABILITADO del pago simulado muestra su mensaje', async () => {
@@ -988,7 +993,7 @@ describe('CreditoDetallePage', () => {
         await asentar();
       });
 
-      it('un intento PENDIENTE con URL https envía el navegador al formulario de Openpay', async () => {
+      it('un intento PENDIENTE con URL https envía el navegador a la página de pago de Openpay', async () => {
         await abrirDialogo('openpay');
         (await iniciar()).flush(intento());
         await asentar();
@@ -1016,6 +1021,43 @@ describe('CreditoDetallePage', () => {
         expect(plano(panel())).toContain('No recibimos una dirección segura para continuar');
         expect(botonDelDialogo('Reintentar')).toBeDefined();
         expect(dialogoAbierto()).toBe(true);
+      });
+
+      describe('con un pago ya en curso (PENDIENTE sin URL y con motivo)', () => {
+        const MOTIVO =
+          'Tiene un pago en efectivo en curso. Puede pagarlo en una tienda hasta el 21 de diciembre a las 6:58 p. m.';
+
+        it('muestra el motivo como aviso informativo, sin navegar, sin error y sin reintento', async () => {
+          await abrirDialogo('openpay');
+          (await iniciar()).flush(intento({ urlPago: null, motivo: MOTIVO }));
+          await asentar();
+
+          expect(navegador.irA).not.toHaveBeenCalled();
+          const aviso = panel()!.querySelector('[data-testid=aviso-en-curso]');
+          expect(plano(aviso)).toContain('Ya tiene un pago en curso');
+          expect(plano(aviso)).toContain(MOTIVO);
+          expect(panel()!.querySelector('z-alert[zType=destructive]')).toBeNull();
+          expect(plano(panel())).not.toContain('No recibimos una dirección segura');
+          expect(plano(panel())).not.toContain('No se pudo iniciar el pago');
+          // Solo queda cerrar: no hay botón para pagar ni para reintentar.
+          expect(botonDelDialogo('Continuar a Openpay')).toBeUndefined();
+          expect(botonDelDialogo('Reintentar')).toBeUndefined();
+          expect(botonDelDialogo('Cerrar')).toBeDefined();
+          expect(dialogoAbierto()).toBe(true);
+          backend.expectNone(esInicio);
+        });
+
+        it('al cerrar y volver a abrir, el aviso anterior no queda', async () => {
+          await abrirDialogo('openpay');
+          (await iniciar()).flush(intento({ urlPago: null, motivo: MOTIVO }));
+          await asentar();
+          botonDelDialogo('Cerrar')!.click();
+          await asentar();
+
+          await abrirDialogo('openpay');
+          expect(panel()!.querySelector('[data-testid=aviso-en-curso]')).toBeNull();
+          expect(botonDelDialogo('Continuar a Openpay')).toBeDefined();
+        });
       });
 
       it('un intento APROBADO avisa que la cuota ya quedó pagada, cierra el diálogo y recarga', async () => {
