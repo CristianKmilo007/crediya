@@ -13,6 +13,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { catchError, tap, throwError } from 'rxjs';
 
+import { NAVEGADOR, esUrlHttps } from '@/core/navegador';
 import { RELOJ } from '@/core/reloj';
 import { esApiError, esErrorDeConexion, MENSAJE_ERROR_INESPERADO } from '@/core/http/api-error';
 import { crearCargaRemota } from '@/core/http/carga-remota';
@@ -36,7 +37,11 @@ import {
   CODIGO_PAGO_DUPLICADO,
   Cuota,
   ESTADO_CREDITO,
+  ESTADO_PAGO_EN_LINEA,
   Movimiento,
+  PagoEnLinea,
+  Pasarela,
+  PASARELA,
 } from '../models/credito.model';
 
 /** Posición de la pestaña "Movimientos" dentro del grupo de pestañas (la otra, "Cuotas", es la 0). */
@@ -47,6 +52,13 @@ export const MENSAJE_PAGO_DUPLICADO = 'Este pago ya estaba registrado.';
 export const MENSAJE_CUOTA_YA_PAGADA = 'Esta cuota ya estaba pagada.';
 export const mensajePagoRegistrado = (numero: number) =>
   `Pago registrado: la cuota ${numero} quedó pagada.`;
+/** Aviso cuando, al iniciar un pago con Openpay, la cuota resulta ya pagada (un intento anterior sí se aprobó). */
+export const MENSAJE_CUOTA_YA_QUEDO_PAGADA = 'La cuota ya quedó pagada.';
+/** Error cuando Openpay no entrega una dirección `https:` válida para el formulario de pago. */
+export const MENSAJE_URL_PAGO_INVALIDA =
+  'No recibimos una dirección segura para continuar con Openpay. Intente de nuevo en unos minutos.';
+/** Error cuando el intento de pago no quedó pendiente ni aprobado y el servidor no dio un motivo. */
+export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Openpay. Intente de nuevo.';
 
 /**
  * Página "Detalle del crédito" (`/creditos/:id`, rol CLIENTE) — contenedor. Es la pantalla con más estado de
@@ -68,6 +80,16 @@ export const mensajePagoRegistrado = (numero: number) =>
  *       veces (el mismo patrón de Stripe). Sobrevive también a cerrar y reabrir el diálogo, siempre que sea la
  *       misma cuota.
  *     - Con éxito o con un error de negocio la llave se descarta: el siguiente intento es otro pago.
+ *  5. **Pago con Openpay**: al pulsar "Pagar cuota" se pregunta una vez la pasarela activa (`GET .../pasarela`, la
+ *     API la guarda para toda la sesión). Con `simulada` todo ocurre como en el punto 4. Con `openpay` el diálogo
+ *     explica el pago con tarjeta y su botón INICIA el pago (`POST .../pago-en-linea`, sin llave de idempotencia:
+ *     repetirlo es seguro porque cartera reutiliza el intento pendiente):
+ *     - intento PENDIENTE con `urlPago` `https:` → se envía al navegador completo al formulario de Openpay, a
+ *       través del token `NAVEGADOR` (las pruebas lo reemplazan); una dirección que no sea `https:` es un error;
+ *     - intento APROBADO → la cuota ya estaba pagada: se avisa, se cierra el diálogo y se recarga el crédito;
+ *     - cualquier error (409 `PAGO_EN_CURSO`, 503 `PASARELA_NO_DISPONIBLE`...) → su mensaje dentro del diálogo,
+ *       con el botón activo otra vez para reintentar.
+ *     Si no se puede saber la pasarela, se muestra el error y NO se abre el diálogo: nunca se elige una por defecto.
  *
  * Equivalente en React: un componente de página con `useQuery` para el crédito, `useInfiniteQuery` para los
  * movimientos y `useMutation` para el pago, con la llave guardada en un `useRef`.
@@ -146,7 +168,7 @@ export const mensajePagoRegistrado = (numero: number) =>
                 [cuotas]="c.cuotas"
                 [hoy]="hoy()"
                 [puedePagar]="!pagado()"
-                [pagoEnCurso]="pagando()"
+                [pagoEnCurso]="pagando() || consultandoPasarela()"
                 [recienPagada]="recienPagada()"
                 (pagar)="solicitarPago($event)"
               />
@@ -172,7 +194,8 @@ export const mensajePagoRegistrado = (numero: number) =>
           [numero]="numeroPorPagar()"
           [valor]="valorPorPagar()"
           [enviando]="pagando()"
-          [error]="errorDeConexion()"
+          [pasarela]="pasarela()"
+          [error]="errorDeConexion() ?? errorDeInicio()"
           (confirmar)="confirmarPago()"
         />
       } @else if (cargando()) {
@@ -193,6 +216,7 @@ export class CreditoDetallePage {
   private readonly sonner = inject(ZardSonnerService);
   private readonly reloj = inject(RELOJ);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly navegador = inject(NAVEGADOR);
 
   // --- el crédito ---------------------------------------------------------------------------------------
 
@@ -259,6 +283,12 @@ export class CreditoDetallePage {
 
   protected readonly dialogoAbierto = signal(false);
   protected readonly pagando = signal(false);
+  /** Pasarela activa para el pago en curso; se fija antes de abrir el diálogo. */
+  protected readonly pasarela = signal<Pasarela>(PASARELA.SIMULADA);
+  /** `true` mientras se consulta la pasarela tras pulsar "Pagar cuota" (el diálogo aún no se abre). */
+  protected readonly consultandoPasarela = signal(false);
+  /** Error del último intento de iniciar un pago con Openpay; se muestra dentro del diálogo. */
+  protected readonly errorDeInicio = signal<string | null>(null);
   /** Error de conexión del intento en curso: mantiene abierto el diálogo con "Reintentar pago". */
   protected readonly errorDeConexion = signal<string | null>(null);
   /** Error de negocio o inesperado del último intento, mostrado como alerta de la página. */
@@ -333,22 +363,45 @@ export class CreditoDetallePage {
   // --- pago ---------------------------------------------------------------------------------------------
 
   /**
-   * El cliente pulsó "Pagar cuota": abre el diálogo. Normalmente empieza un intento nuevo (sin llave todavía),
-   * pero si el último intento de ESTA misma cuota terminó con un error de conexión se conserva su llave: el
-   * cliente cerró el diálogo y lo reabre, y si aquel pago sí había llegado el reintento recibe 409
-   * `PAGO_DUPLICADO` en vez de cobrar dos veces.
+   * El cliente pulsó "Pagar cuota": averigua la pasarela activa y abre el diálogo. Si la pasarela no se puede
+   * consultar se muestra el error y no se abre nada, para no ofrecer un pago por la pasarela equivocada.
    */
   protected solicitarPago(numero: number): void {
     const cuota = this.credito()?.cuotas.find((c) => c.numero === numero);
-    if (!cuota || this.pagando()) {
+    if (!cuota || this.pagando() || this.consultandoPasarela()) {
       return;
     }
+    this.consultandoPasarela.set(true);
+    this.alertaPago.set(null);
+    this.api
+      .pasarela()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: ({ pasarela }) => {
+          this.consultandoPasarela.set(false);
+          this.pasarela.set(pasarela);
+          this.abrirDialogoDePago(cuota);
+        },
+        error: (fallo: unknown) => {
+          this.consultandoPasarela.set(false);
+          this.alertaPago.set(esApiError(fallo) ? fallo.mensaje : MENSAJE_ERROR_INESPERADO);
+        },
+      });
+  }
+
+  /**
+   * Abre el diálogo. Normalmente empieza un intento nuevo (sin llave todavía), pero si el último intento de ESTA
+   * misma cuota terminó con un error de conexión se conserva su llave: el cliente cerró el diálogo y lo reabre, y
+   * si aquel pago sí había llegado el reintento recibe 409 `PAGO_DUPLICADO` en vez de cobrar dos veces.
+   */
+  private abrirDialogoDePago(cuota: Cuota): void {
     this.cuotaPorPagar.set(cuota);
     if (this.llave !== null && this.llaveCuota !== cuota.numero) {
       this.llave = null;
       this.llaveCuota = null;
     }
     this.errorDeConexion.set(null);
+    this.errorDeInicio.set(null);
     this.alertaPago.set(null);
     this.dialogoAbierto.set(true);
   }
@@ -357,6 +410,10 @@ export class CreditoDetallePage {
   protected confirmarPago(): void {
     const cuota = this.cuotaPorPagar();
     if (!cuota || this.pagando()) {
+      return;
+    }
+    if (this.pasarela() === PASARELA.OPENPAY) {
+      this.iniciarPagoEnLinea(cuota);
       return;
     }
     // Una llave por intento: se crea en la primera confirmación y solo sobrevive a un error de conexión.
@@ -377,6 +434,51 @@ export class CreditoDetallePage {
         },
         error: (fallo: unknown) => this.alFallarElPago(fallo),
       });
+  }
+
+  /** Inicia el pago con Openpay: no usa llave de idempotencia porque repetirlo reutiliza el intento pendiente. */
+  private iniciarPagoEnLinea(cuota: Cuota): void {
+    this.pagando.set(true);
+    this.errorDeInicio.set(null);
+    this.api
+      .iniciarPagoEnLinea(this.id(), cuota.numero)
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (pago) => this.alIniciarseElPagoEnLinea(pago, cuota),
+        error: (fallo: unknown) => {
+          // Cualquier error deja el diálogo abierto con su mensaje y el botón activo para reintentar.
+          this.pagando.set(false);
+          this.errorDeInicio.set(esApiError(fallo) ? fallo.mensaje : MENSAJE_ERROR_INESPERADO);
+        },
+      });
+  }
+
+  /** Decide qué hacer con el intento que devolvió cartera al iniciar un pago con Openpay. */
+  private alIniciarseElPagoEnLinea(pago: PagoEnLinea, cuota: Cuota): void {
+    if (pago.estado === ESTADO_PAGO_EN_LINEA.APROBADO) {
+      // Un intento anterior sí se aprobó: no hay nada que pagar. `motivo` puede traer un aviso (p. ej. reembolso).
+      this.terminarIntento();
+      if (pago.motivo) {
+        this.sonner.success(MENSAJE_CUOTA_YA_QUEDO_PAGADA, { description: pago.motivo });
+      } else {
+        this.sonner.success(MENSAJE_CUOTA_YA_QUEDO_PAGADA);
+      }
+      this.recienPagada.set(cuota.numero);
+      this.recargar();
+      return;
+    }
+    if (pago.estado === ESTADO_PAGO_EN_LINEA.PENDIENTE && esUrlHttps(pago.urlPago)) {
+      this.navegador.irA(pago.urlPago);
+      // Si el navegador vuelve a esta página (botón "atrás"), el botón debe estar activo, no ocupado para siempre.
+      this.pagando.set(false);
+      return;
+    }
+    this.pagando.set(false);
+    this.errorDeInicio.set(
+      pago.estado === ESTADO_PAGO_EN_LINEA.PENDIENTE
+        ? MENSAJE_URL_PAGO_INVALIDA
+        : (pago.motivo ?? MENSAJE_PAGO_NO_INICIADO),
+    );
   }
 
   /**
@@ -412,6 +514,7 @@ export class CreditoDetallePage {
     this.llaveCuota = null;
     this.pagando.set(false);
     this.errorDeConexion.set(null);
+    this.errorDeInicio.set(null);
     this.dialogoAbierto.set(false);
   }
 
@@ -423,6 +526,9 @@ export class CreditoDetallePage {
    */
   protected alCambiarDialogo(abierto: boolean): void {
     this.dialogoAbierto.set(abierto);
+    if (!abierto) {
+      this.errorDeInicio.set(null);
+    }
     if (!abierto && this.errorDeConexion() !== null) {
       this.errorDeConexion.set(null);
       this.recargar();

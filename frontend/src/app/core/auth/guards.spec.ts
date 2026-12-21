@@ -12,6 +12,7 @@ import { ZardSonnerService } from '@/shared/components/sonner';
 import { respuestaLogin } from '@/testing/pruebas';
 
 import { autenticadoGuard, rolGuard, soloInvitadoGuard } from './guards';
+import { returnUrlSeguro } from './rutas-inicio';
 import { Rol } from './sesion.model';
 import { SessionStore } from './session.store';
 
@@ -50,6 +51,15 @@ describe('guards', () => {
     expect(ejecutar(rolGuard('CLIENTE'), '/solicitudes')).toBe(
       '/ingresar?returnUrl=%2Fsolicitudes',
     );
+  });
+
+  it('rolGuard sin sesión recuerda la dirección de retorno de Openpay (con sus parámetros) en returnUrl', () => {
+    const ruta = '/creditos/pagos/9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f?id=abc123';
+    const destino = ejecutar(rolGuard('CLIENTE'), ruta) as string;
+    expect(destino).toBe(`/ingresar?returnUrl=${encodeURIComponent(ruta)}`);
+    // Lo que guarda el guard es una ruta interna: el login la acepta tal cual.
+    const returnUrl = new URL(destino, 'http://localhost').searchParams.get('returnUrl');
+    expect(returnUrlSeguro(returnUrl)).toBe(ruta);
   });
 
   it('rolGuard deja pasar al rol correcto', () => {

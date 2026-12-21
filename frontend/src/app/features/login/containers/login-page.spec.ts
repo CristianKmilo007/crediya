@@ -89,6 +89,26 @@ describe('LoginPage', () => {
     expect(router.navigateByUrl).toHaveBeenCalledWith('/solicitudes?monto=5000000&plazo=12');
   });
 
+  it('vuelve a la dirección de retorno de Openpay tras ingresar', () => {
+    const ruta = '/creditos/pagos/9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f?id=abc123';
+    fixture.componentRef.setInput('returnUrl', ruta);
+    escribir('usuario-prueba', 'clave-prueba');
+    enviar();
+    backend.expectOne('/api/auth/login').flush(respuestaLogin('CLIENTE'));
+    expect(router.navigateByUrl).toHaveBeenCalledWith(ruta);
+  });
+
+  it.each(['//sitio-malo.com/creditos/pagos/1', '/\\sitio-malo.com'])(
+    'ignora un returnUrl de otro sitio (%s) y usa el inicio del rol',
+    (returnUrl) => {
+      fixture.componentRef.setInput('returnUrl', returnUrl);
+      escribir('usuario-prueba', 'clave-prueba');
+      enviar();
+      backend.expectOne('/api/auth/login').flush(respuestaLogin('CLIENTE'));
+      expect(router.navigateByUrl).toHaveBeenCalledWith('/solicitudes');
+    },
+  );
+
   it('ignora un returnUrl externo y usa el inicio del rol', () => {
     fixture.componentRef.setInput('returnUrl', 'https://sitio-malo.com');
     escribir('usuario-prueba', 'clave-prueba');

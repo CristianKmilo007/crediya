@@ -80,4 +80,73 @@ describe('CreditosApi', () => {
     peticion.flush(respuesta);
     expect(pago).toEqual(respuesta);
   });
+
+  describe('pago en línea (Openpay)', () => {
+    const INTENTO = '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f';
+    const pagoEnLinea = {
+      intentoId: INTENTO,
+      creditoId: ID,
+      numeroCuota: 1,
+      valor: 936_496.68,
+      estado: 'PENDIENTE',
+      urlPago: 'https://sandbox-dashboard.openpay.co/paynet-pdf/abc',
+      motivo: null,
+    };
+
+    it('pasarela pide GET /api/creditos/pagos/pasarela', () => {
+      let activa;
+      api.pasarela().subscribe((p) => (activa = p));
+
+      const peticion = backend.expectOne('/api/creditos/pagos/pasarela');
+      expect(peticion.request.method).toBe('GET');
+      peticion.flush({ pasarela: 'openpay' });
+      expect(activa).toEqual({ pasarela: 'openpay' });
+    });
+
+    it('pasarela guarda la respuesta: la segunda llamada no vuelve a pedirla', () => {
+      const recibidas: unknown[] = [];
+      api.pasarela().subscribe((p) => recibidas.push(p));
+      backend.expectOne('/api/creditos/pagos/pasarela').flush({ pasarela: 'simulada' });
+
+      api.pasarela().subscribe((p) => recibidas.push(p));
+      backend.expectNone('/api/creditos/pagos/pasarela');
+      expect(recibidas).toEqual([{ pasarela: 'simulada' }, { pasarela: 'simulada' }]);
+    });
+
+    it('pasarela propaga el error y no lo guarda: la siguiente llamada vuelve a preguntar', () => {
+      let fallo: unknown;
+      api.pasarela().subscribe({ error: (e: unknown) => (fallo = e) });
+      backend
+        .expectOne('/api/creditos/pagos/pasarela')
+        .flush('x', { status: 500, statusText: 'Error' });
+      expect(fallo).toBeDefined();
+
+      let activa;
+      api.pasarela().subscribe((p) => (activa = p));
+      backend.expectOne('/api/creditos/pagos/pasarela').flush({ pasarela: 'openpay' });
+      expect(activa).toEqual({ pasarela: 'openpay' });
+    });
+
+    it('iniciarPagoEnLinea envía POST sin cuerpo a .../cuotas/{numero}/pago-en-linea', () => {
+      let pago;
+      api.iniciarPagoEnLinea(ID, 1).subscribe((p) => (pago = p));
+
+      const peticion = backend.expectOne(`/api/creditos/${ID}/cuotas/1/pago-en-linea`);
+      expect(peticion.request.method).toBe('POST');
+      expect(peticion.request.body).toBeNull();
+      peticion.flush(pagoEnLinea);
+      expect(pago).toEqual(pagoEnLinea);
+    });
+
+    it('confirmarPagoEnLinea envía POST sin cuerpo a .../pagos/intentos/{id}/confirmacion', () => {
+      let pago;
+      api.confirmarPagoEnLinea(INTENTO).subscribe((p) => (pago = p));
+
+      const peticion = backend.expectOne(`/api/creditos/pagos/intentos/${INTENTO}/confirmacion`);
+      expect(peticion.request.method).toBe('POST');
+      expect(peticion.request.body).toBeNull();
+      peticion.flush({ ...pagoEnLinea, estado: 'APROBADO', urlPago: null });
+      expect(pago).toMatchObject({ estado: 'APROBADO', urlPago: null });
+    });
+  });
 });

@@ -6,6 +6,7 @@ import {
   proximaCuotaPendiente,
   SITUACION_CUOTA,
   situacionDeCuota,
+  valorACobrar,
 } from './credito.model';
 
 describe('porcentajePagado', () => {
@@ -60,5 +61,18 @@ describe('situacionDeCuota', () => {
   it('una pendiente que vence hoy o más adelante está AL_DIA', () => {
     expect(situacionDeCuota(pendiente, '2027-02-18')).toBe(SITUACION_CUOTA.AL_DIA);
     expect(situacionDeCuota(pendiente, '2027-02-17')).toBe(SITUACION_CUOTA.AL_DIA);
+  });
+});
+
+describe('valorACobrar', () => {
+  it('redondea hacia arriba los centavos: nunca cobra menos que la deuda', () => {
+    expect(valorACobrar(519_348.94)).toBe(519_349);
+    expect(valorACobrar(936_496.68)).toBe(936_497);
+    expect(valorACobrar(100_000.01)).toBe(100_001);
+  });
+
+  it('un valor entero no cambia, ni siquiera con ruido de coma flotante', () => {
+    expect(valorACobrar(519_349)).toBe(519_349);
+    expect(valorACobrar(100_000.000_000_000_1)).toBe(100_000);
   });
 });

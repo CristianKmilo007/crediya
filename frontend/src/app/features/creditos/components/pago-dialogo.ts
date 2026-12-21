@@ -1,9 +1,11 @@
-import { ChangeDetectionStrategy, Component, input, model, output } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, model, output } from '@angular/core';
 
 import { ZardAlertComponent } from '@/shared/components/alert';
 import { ZardAlertDialogImports } from '@/shared/components/alert-dialog';
 import { ZardButtonComponent } from '@/shared/components/button';
 import { DineroPipe } from '@/shared/ui/dinero.pipe';
+
+import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
 
 /**
  * Diálogo de confirmación de un pago (presentacional), construido con el alert-dialog de Zard.
@@ -20,6 +22,13 @@ import { DineroPipe } from '@/shared/ui/dinero.pipe';
  *  - `error`: tras un fallo de conexión se muestra el mensaje dentro del diálogo y el botón pasa a "Reintentar
  *    pago". El contenedor reenvía la misma llave de idempotencia, de modo que el reintento no duplica el pago.
  *
+ * Dos modos, según la pasarela activa en cartera (`pasarela`):
+ *  - `simulada` (por defecto): el texto y el botón de siempre; el pago se registra directamente;
+ *  - `openpay`: explica que se llevará al cliente al formulario seguro de Openpay para pagar con tarjeta, que es
+ *    el ambiente de pruebas (no se cobra dinero real) y que Openpay Colombia solo acepta pesos enteros: si la cuota
+ *    tiene centavos, el cobro se redondea hacia arriba y se muestra junto al valor de la cuota. En este modo el
+ *    botón dice "Continuar a Openpay" y, si algo falla, `error` se muestra aquí y el botón permite reintentar.
+ *
  * `abierto` es un `model()`: el contenedor lo enlaza con `[(abierto)]` y el diálogo lo pone en `false` al
  * cancelar o al pulsar Escape (equivale a un par `value` / `onChange` en React).
  */
@@ -31,19 +40,48 @@ import { DineroPipe } from '@/shared/ui/dinero.pipe';
     <z-alert-dialog [(zVisible)]="abierto" [zPreventClose]="enviando()">
       <z-alert-dialog-header>
         <z-alert-dialog-title>¿Pagar la cuota {{ numero() }}?</z-alert-dialog-title>
-        <z-alert-dialog-description>
-          Se registrará el pago de
-          <strong class="cifras text-foreground">{{ valor() | dinero }}</strong>
-          de la cuota {{ numero() }}. Es un pago simulado: no se solicitan datos de tarjeta ni de
-          cuenta bancaria.
-        </z-alert-dialog-description>
+        @if (esOpenpay()) {
+          <z-alert-dialog-description>
+            Lo llevaremos al formulario seguro de Openpay para que usted pague la cuota
+            {{ numero() }} con tarjeta. Es el ambiente de pruebas de Openpay: no se cobra dinero
+            real.
+          </z-alert-dialog-description>
+        } @else {
+          <z-alert-dialog-description>
+            Se registrará el pago de
+            <strong class="cifras text-foreground">{{ valor() | dinero }}</strong>
+            de la cuota {{ numero() }}. Es un pago simulado: no se solicitan datos de tarjeta ni de
+            cuenta bancaria.
+          </z-alert-dialog-description>
+        }
       </z-alert-dialog-header>
+
+      @if (esOpenpay()) {
+        <dl class="grid gap-1 text-sm" data-testid="desglose-openpay">
+          <div class="flex justify-between gap-4">
+            <dt class="text-muted-foreground">Valor de la cuota</dt>
+            <dd class="cifras font-medium">{{ valor() | dinero }}</dd>
+          </div>
+          <div class="flex justify-between gap-4">
+            <dt class="text-muted-foreground">Se cobrará en Openpay</dt>
+            <dd class="cifras font-semibold" data-testid="valor-a-cobrar">
+              {{ valorCobrado() | dinero }}
+            </dd>
+          </div>
+        </dl>
+        @if (hayRedondeo()) {
+          <p class="text-sm text-muted-foreground" data-testid="aviso-redondeo">
+            Openpay Colombia solo acepta pesos enteros, por eso el cobro se redondea hacia arriba. Su
+            cuota se registra con su valor exacto.
+          </p>
+        }
+      }
 
       @if (error(); as mensaje) {
         <z-alert
           zType="destructive"
           zRole="alert"
-          zTitle="No se pudo registrar el pago"
+          [zTitle]="esOpenpay() ? 'No se pudo iniciar el pago' : 'No se pudo registrar el pago'"
           [zDescription]="mensaje"
         />
       }
@@ -67,7 +105,7 @@ import { DineroPipe } from '@/shared/ui/dinero.pipe';
           [attr.aria-busy]="enviando()"
           (click)="confirmar.emit()"
         >
-          {{ error() ? 'Reintentar pago' : 'Pagar cuota' }}
+          {{ textoDelBoton() }}
         </button>
       </z-alert-dialog-footer>
     </z-alert-dialog>
@@ -81,6 +119,21 @@ export class PagoDialogoComponent {
   readonly enviando = input(false);
   /** Mensaje de un error de conexión; con él el botón ofrece reintentar. */
   readonly error = input<string | null>(null);
+
+  /** Pasarela activa; con `openpay` el diálogo explica el pago con tarjeta en Openpay. */
+  readonly pasarela = input<Pasarela>(PASARELA.SIMULADA);
+
+  protected readonly esOpenpay = computed(() => this.pasarela() === PASARELA.OPENPAY);
+  /** Lo que Openpay cobrará: el valor de la cuota redondeado hacia arriba a pesos enteros. */
+  protected readonly valorCobrado = computed(() => valorACobrar(this.valor()));
+  /** `true` si la cuota tiene centavos y por lo tanto el cobro difiere de su valor. */
+  protected readonly hayRedondeo = computed(() => this.valorCobrado() !== this.valor());
+  protected readonly textoDelBoton = computed(() => {
+    if (this.esOpenpay()) {
+      return this.error() ? 'Reintentar' : 'Continuar a Openpay';
+    }
+    return this.error() ? 'Reintentar pago' : 'Pagar cuota';
+  });
 
   /** El cliente confirmó el pago (o pidió reintentarlo). */
   readonly confirmar = output<void>();

@@ -76,6 +76,17 @@ export const routes: Routes = [
               import('./features/creditos/containers/creditos-page').then((m) => m.CreditosPage),
           },
           {
+            // A donde Openpay devuelve al cliente después de pagar (carga completa de la página). Va antes de
+            // `:id` por claridad; los parámetros de consulta que Openpay agregue no se usan.
+            path: 'pagos/:intentoId',
+            title: 'Resultado del pago',
+            loadComponent: () =>
+              import('./features/creditos/containers/pago-retorno-page').then(
+                (m) => m.PagoRetornoPage,
+              ),
+            data: { miga: 'Resultado del pago' },
+          },
+          {
             path: ':id',
             title: 'Detalle del crédito',
             loadComponent: () =>
