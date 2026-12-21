@@ -105,9 +105,9 @@ class OpenpayPasarelaAdapterTest {
                 .andExpect(header("Authorization", basic))
                 .andExpect(header("Content-Type", containsString(MediaType.APPLICATION_JSON_VALUE)))
                 .andExpect(jsonPath("$.method").value("card"))
-                // 936496.68 con centavos, como número JSON (no texto).
-                .andExpect(jsonPath("$.amount").value(936496.68))
-                .andExpect(content().string(containsString("\"amount\":936496.68")))
+                // 936496.68 se redondea hacia arriba a 936497, como número JSON entero (no texto).
+                .andExpect(jsonPath("$.amount").value(936497))
+                .andExpect(content().string(containsString("\"amount\":936497,")))
                 .andExpect(jsonPath("$.currency").value("COP"))
                 .andExpect(jsonPath("$.iva").value("0"))
                 .andExpect(jsonPath("$.description").value("CrediYa - cuota 1"))
@@ -133,14 +133,23 @@ class OpenpayPasarelaAdapterTest {
         assertThat(adaptador.nombre()).isEqualTo("openpay");
     }
 
-    @Test
-    @DisplayName("crearCobro: un valor entero se envía igualmente con dos decimales (100000.00)")
-    void valorEnteroConDosDecimales() {
+    @ParameterizedTest(name = "{0} COP -> amount {1}")
+    @CsvSource({
+            "519348.94, 519349",
+            "100000.00, 100000",
+            "0.01, 1",
+            "936496.68, 936497",
+            "250000.50, 250001"})
+    @DisplayName("crearCobro: el monto sale en pesos enteros redondeados hacia arriba, como entero JSON sin punto decimal")
+    void montoEnPesosEnteros(String valor, String esperado) {
         servidor.expect(requestTo(COBROS))
-                .andExpect(content().string(containsString("\"amount\":100000.00")))
+                .andExpect(jsonPath("$.amount").value(Integer.parseInt(esperado)))
+                // El JSON crudo lleva el entero seguido de coma: sin punto decimal ni notación científica.
+                .andExpect(content().string(containsString("\"amount\":" + esperado + ",")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("E+"))))
                 .andRespond(withSuccess(respuestaDeCobro("trx1", "https://pay"), MediaType.APPLICATION_JSON));
 
-        adaptador.crearCobro(new SolicitudCobro(REFERENCIA, Dinero.pesos(100_000), "d",
+        adaptador.crearCobro(new SolicitudCobro(REFERENCIA, new Dinero(new BigDecimal(valor)), "d",
                 new Pagador(new ClienteId("CLI-001"), "Ana"), "http://localhost:8080/r"));
 
         servidor.verify();

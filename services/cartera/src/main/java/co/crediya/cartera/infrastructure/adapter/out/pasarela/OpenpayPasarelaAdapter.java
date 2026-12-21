@@ -2,6 +2,8 @@ package co.crediya.cartera.infrastructure.adapter.out.pasarela;
 
 import co.crediya.cartera.application.port.out.PasarelaNoDisponibleException;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.http.HttpClient;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -142,8 +144,23 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
     // ---- Armado de la solicitud ----
 
     /**
-     * Cuerpo JSON del cobro. {@code amount} sale con los dos decimales del dinero (por ejemplo 936496.68); Openpay
-     * documenta el monto como un número mayor que cero, y los decimales se deben comprobar con el sandbox.
+     * Monto que se cobra en Openpay: el valor de la cuota redondeado hacia arriba al peso entero.
+     *
+     * <p>Openpay Colombia solo acepta pesos enteros (comprobado en el sandbox real: {@code 519348.94} fue rechazado
+     * con HTTP 400 «Amount invalid»), mientras que CrediYa guarda las cuotas con dos decimales. Redondear hacia
+     * arriba garantiza que el cobro nunca quede por debajo de la deuda, con a lo sumo 0,99 COP de más. CrediYa sigue
+     * registrando el valor exacto de la cuota; este redondeo solo afecta lo que se envía a la pasarela.
+     *
+     * <p>Con escala cero, {@link BigDecimal} se serializa como entero JSON (519349), sin punto decimal ni notación
+     * científica.
+     */
+    static BigDecimal montoEnPesosEnteros(BigDecimal valor) {
+        return valor.setScale(0, RoundingMode.CEILING);
+    }
+
+    /**
+     * Cuerpo JSON del cobro. {@code amount} sale en pesos enteros, redondeado hacia arriba (véase
+     * {@link #montoEnPesosEnteros(BigDecimal)}).
      */
     private Map<String, Object> cuerpoDelCobro(SolicitudCobro solicitud) {
         Map<String, Object> datosCliente = new LinkedHashMap<>();
@@ -152,7 +169,7 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
 
         Map<String, Object> cuerpo = new LinkedHashMap<>();
         cuerpo.put("method", "card");
-        cuerpo.put("amount", solicitud.valor().valor());
+        cuerpo.put("amount", montoEnPesosEnteros(solicitud.valor().valor()));
         cuerpo.put("currency", "COP");
         cuerpo.put("iva", "0");
         cuerpo.put("description", recortar(solicitud.descripcion(), MAX_DESCRIPCION));
