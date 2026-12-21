@@ -16,6 +16,7 @@ import {
   CODIGO_ERROR_INTERNO,
   CODIGO_PASARELA_NO_DISPONIBLE,
   esApiError,
+  esErrorDeConexion,
   MENSAJE_ERROR_INESPERADO,
 } from '@/core/http/api-error';
 import { EncabezadoPaginaComponent } from '@/shared/ui/encabezado-pagina';
@@ -102,8 +103,13 @@ export class PagoRetornoPage {
       if (fallo.status === 404 || fallo.codigo === CODIGO_CREDITO_NO_ENCONTRADO) {
         return 'no-encontrado';
       }
-      if (fallo.status === 503 || fallo.codigo === CODIGO_PASARELA_NO_DISPONIBLE) {
+      // Solo el código `PASARELA_NO_DISPONIBLE` dice que el problema es Openpay; cualquier otro fallo de conexión
+      // (sin red, `SIN_CONEXION`, 502, 503 o 504 de un proxy) es del servidor y se avisa con un texto genérico.
+      if (fallo.codigo === CODIGO_PASARELA_NO_DISPONIBLE) {
         return 'sin-pasarela';
+      }
+      if (esErrorDeConexion(fallo) || [502, 503, 504].includes(fallo.status)) {
+        return 'sin-conexion';
       }
       if (fallo.codigo === CODIGO_PAGO_EN_LINEA_DESHABILITADO) {
         return 'deshabilitado';

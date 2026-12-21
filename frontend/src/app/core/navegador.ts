@@ -24,14 +24,17 @@ export const NAVEGADOR = new InjectionToken<Navegador>('NAVEGADOR', {
 /**
  * Indica si `url` es una dirección absoluta `https:`. Se exige antes de enviar al cliente a una dirección que
  * entregó el servidor: así una respuesta defectuosa o manipulada no puede llevarlo a `javascript:`, `http:` ni
- * a una ruta relativa de este mismo sitio.
+ * a una ruta relativa de este mismo sitio. También se rechaza una dirección con credenciales incrustadas
+ * (`https://usuario@sitio.com/...` o `https://usuario:clave@sitio.com/...`), una forma habitual de disfrazar el
+ * verdadero destino de un enlace.
  */
 export function esUrlHttps(url: string | null | undefined): url is string {
   if (!url) {
     return false;
   }
   try {
-    return new URL(url).protocol === 'https:';
+    const direccion = new URL(url);
+    return direccion.protocol === 'https:' && !direccion.username && !direccion.password;
   } catch {
     // `new URL` lanza con una dirección relativa o mal formada.
     return false;

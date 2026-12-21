@@ -16,7 +16,10 @@ import { PagoEnLinea } from '../models/credito.model';
  *  - `confirmando`: todavía no hay respuesta;
  *  - `aprobado`, `procesando`, `rechazado`, `fallido`: el `estado` del intento (`PENDIENTE` es `procesando`);
  *  - `no-encontrado`: 404, el intento no existe o es de otro cliente;
- *  - `sin-pasarela`: 503, cartera no pudo hablar con Openpay (no cambió nada y se puede repetir);
+ *  - `sin-pasarela`: 503 `PASARELA_NO_DISPONIBLE`, cartera no pudo hablar con Openpay (no cambió nada y se
+ *    puede repetir);
+ *  - `sin-conexion`: cualquier otro fallo de conexión (sin red, `SIN_CONEXION`, 502, 503 o 504): el problema es el
+ *    servidor y no se culpa a Openpay; se puede verificar de nuevo;
  *  - `deshabilitado`: 409, el pago en línea está apagado (pasarela simulada); se muestra el mensaje de la API;
  *  - `error`: cualquier otro error; se muestra su mensaje y se puede verificar de nuevo.
  */
@@ -28,6 +31,7 @@ export type VistaPago =
   | 'fallido'
   | 'no-encontrado'
   | 'sin-pasarela'
+  | 'sin-conexion'
   | 'deshabilitado'
   | 'error';
 
@@ -143,6 +147,23 @@ export type VistaPago =
               <p class="text-muted-foreground">
                 Su pago no se perdió: puede verificar de nuevo en unos segundos.
               </p>
+              <div>
+                <button
+                  type="button"
+                  z-button
+                  class="h-10"
+                  [disabled]="consultando()"
+                  (click)="verificar.emit()"
+                >
+                  Verificar de nuevo
+                </button>
+              </div>
+            }
+            @case ('sin-conexion') {
+              <h2 class="text-xl font-semibold">
+                No pudimos comunicarnos con el servidor. Intente verificar de nuevo en unos minutos.
+              </h2>
+              <p class="text-muted-foreground">Su pago no se perdió.</p>
               <div>
                 <button
                   type="button"

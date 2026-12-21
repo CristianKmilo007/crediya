@@ -89,7 +89,9 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
  *     - intento APROBADO → la cuota ya estaba pagada: se avisa, se cierra el diálogo y se recarga el crédito;
  *     - cualquier error (409 `PAGO_EN_CURSO`, 503 `PASARELA_NO_DISPONIBLE`...) → su mensaje dentro del diálogo,
  *       con el botón activo otra vez para reintentar.
- *     Si no se puede saber la pasarela, se muestra el error y NO se abre el diálogo: nunca se elige una por defecto.
+ *     Si no se puede saber la pasarela (error 5xx, de red o una cartera sin el endpoint), el diálogo se abre en modo
+ *     `simulada`, el predeterminado: así el pago simulado sigue disponible. Si Openpay estaba activo, cartera
+ *     responde 409 `PAGO_SIMULADO_DESHABILITADO` y se muestra su mensaje. El error de la consulta no se guarda.
  *
  * Equivalente en React: un componente de página con `useQuery` para el crédito, `useInfiniteQuery` para los
  * movimientos y `useMutation` para el pago, con la llave guardada en un `useRef`.
@@ -364,7 +366,8 @@ export class CreditoDetallePage {
 
   /**
    * El cliente pulsó "Pagar cuota": averigua la pasarela activa y abre el diálogo. Si la pasarela no se puede
-   * consultar se muestra el error y no se abre nada, para no ofrecer un pago por la pasarela equivocada.
+   * consultar se abre el diálogo en modo `simulada` (el predeterminado) con el flujo simulado de siempre; si en
+   * realidad Openpay estaba activo, cartera rechaza ese pago con 409 `PAGO_SIMULADO_DESHABILITADO`.
    */
   protected solicitarPago(numero: number): void {
     const cuota = this.credito()?.cuotas.find((c) => c.numero === numero);
@@ -382,9 +385,14 @@ export class CreditoDetallePage {
           this.pasarela.set(pasarela);
           this.abrirDialogoDePago(cuota);
         },
-        error: (fallo: unknown) => {
+        error: () => {
+          // Sin respuesta de la consulta (5xx, red caída o una cartera anterior sin el endpoint) se abre el pago
+          // simulado, que es el predeterminado. Es seguro: si Openpay sí estuviera activo, el endpoint simulado
+          // responde 409 `PAGO_SIMULADO_DESHABILITADO` y su mensaje se muestra con el manejo de errores habitual.
+          // El error no queda guardado en la API, así que el próximo clic vuelve a consultar.
           this.consultandoPasarela.set(false);
-          this.alertaPago.set(esApiError(fallo) ? fallo.mensaje : MENSAJE_ERROR_INESPERADO);
+          this.pasarela.set(PASARELA.SIMULADA);
+          this.abrirDialogoDePago(cuota);
         },
       });
   }

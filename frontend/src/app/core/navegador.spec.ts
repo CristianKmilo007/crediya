@@ -15,6 +15,8 @@ describe('esUrlHttps', () => {
     ['una ruta relativa', '/creditos/pagos/1'],
     ['una dirección de protocolo relativo', '//openpay.co/pago'],
     ['una dirección sin protocolo', 'openpay.co/pago'],
+    ['una dirección con usuario incrustado', 'https://user@evil.com/x'],
+    ['una dirección con usuario y clave incrustados', 'https://u:p@host/x'],
     ['texto vacío', ''],
     ['null', null],
     ['undefined', undefined],

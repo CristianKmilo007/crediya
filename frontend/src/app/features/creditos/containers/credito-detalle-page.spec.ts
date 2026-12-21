@@ -921,16 +921,55 @@ describe('CreditoDetallePage', () => {
         expect(dialogoAbierto()).toBe(true);
       });
 
-      it('si no se puede saber la pasarela no se abre el diálogo: se muestra el error', async () => {
+      it('si no se puede saber la pasarela se abre el pago simulado y confirmar llama al endpoint simulado', async () => {
         raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!.click();
         const { cuerpo, opciones } = error('ERROR_INTERNO', 'Falló la consulta.', 500);
         backend.expectOne(URL_PASARELA).flush(cuerpo, opciones);
         await asentar();
 
-        expect(document.querySelector('[role=alertdialog]')).toBeNull();
-        expect(plano(raiz().querySelector('z-alert[role=alert]'))).toContain('Falló la consulta.');
-        backend.expectNone(esPago);
+        expect(dialogoAbierto()).toBe(true);
+        expect(plano(panel())).toContain('pago simulado');
+        expect(plano(panel())).not.toContain('Openpay');
+
+        const peticion = await confirmar();
+        expect(peticion.request.url).toBe(`/api/creditos/${ID}/cuotas/2/pago`);
+        expect(peticion.request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
         backend.expectNone(esInicio);
+        peticion.flush(respuestaPago);
+        pedirDetalle().flush(creditoDetalleDePrueba());
+      });
+
+      it('el error de la consulta no se guarda: el siguiente clic vuelve a preguntar la pasarela', async () => {
+        raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!.click();
+        const { cuerpo, opciones } = error('ERROR_INTERNO', 'Falló la consulta.', 500);
+        backend.expectOne(URL_PASARELA).flush(cuerpo, opciones);
+        await asentar();
+        botonDelDialogo('Cancelar').click();
+        await asentar();
+
+        await abrirDialogo('openpay');
+        expect(plano(panel())).toContain('formulario seguro de Openpay');
+      });
+
+      it('si Openpay estaba activo, el 409 PAGO_SIMULADO_DESHABILITADO del pago simulado muestra su mensaje', async () => {
+        raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!.click();
+        const falla = error('ERROR_INTERNO', 'Falló la consulta.', 500);
+        backend.expectOne(URL_PASARELA).flush(falla.cuerpo, falla.opciones);
+        await asentar();
+
+        const peticion = await confirmar();
+        const rechazo = error(
+          'PAGO_SIMULADO_DESHABILITADO',
+          'El pago simulado está deshabilitado: pague con Openpay.',
+          409,
+        );
+        peticion.flush(rechazo.cuerpo, rechazo.opciones);
+        pedirDetalle().flush(creditoDetalleDePrueba());
+        await asentar();
+
+        expect(plano(raiz().querySelector('z-alert[role=alert]'))).toContain(
+          'El pago simulado está deshabilitado: pague con Openpay.',
+        );
       });
 
       it('mientras el inicio viaja el botón queda ocupado y no se envía otro', async () => {

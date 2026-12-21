@@ -290,12 +290,29 @@ describe('PagoRetornoPage', () => {
       expect(texto()).toContain('Su pago fue aprobado');
     });
 
-    it('un 503 genérico (proxy con el servicio caído) se trata igual', () => {
+    it.each([502, 503, 504])(
+      'un %s genérico (proxy con el servicio caído) dice que no hubo conexión con el servidor, sin culpar a Openpay',
+      (status) => {
+        abrir();
+        backend.expectOne(URL_CONFIRMACION).flush('<html>', { status, statusText: 'x' });
+        fixture.detectChanges();
+
+        expect(texto()).toContain(
+          'No pudimos comunicarnos con el servidor. Intente verificar de nuevo en unos minutos.',
+        );
+        expect(texto()).not.toContain('Openpay en este momento');
+        expect(boton('Verificar de nuevo')).toBeDefined();
+      },
+    );
+
+    it('un SIN_CONEXION (sin red) muestra el texto genérico y deja verificar de nuevo', () => {
       abrir();
-      backend.expectOne(URL_CONFIRMACION).flush('<html>', { status: 503, statusText: 'x' });
+      backend.expectOne(URL_CONFIRMACION).error(new ProgressEvent('error'));
       fixture.detectChanges();
 
-      expect(texto()).toContain('No pudimos comunicarnos con Openpay en este momento.');
+      expect(texto()).toContain('No pudimos comunicarnos con el servidor.');
+      expect(texto()).not.toContain('Openpay en este momento');
+      expect(boton('Verificar de nuevo')).toBeDefined();
     });
 
     it('409 PAGO_EN_LINEA_DESHABILITADO muestra el mensaje de la API', () => {

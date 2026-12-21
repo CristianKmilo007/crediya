@@ -71,6 +71,15 @@ describe('valorACobrar', () => {
     expect(valorACobrar(100_000.01)).toBe(100_001);
   });
 
+  it.each([
+    [519_348.94, 519_349],
+    [250_000.5, 250_001],
+    [100_000, 100_000],
+    [0.01, 1],
+  ])('valorACobrar(%s) es %s', (valor, esperado) => {
+    expect(valorACobrar(valor)).toBe(esperado);
+  });
+
   it('un valor entero no cambia, ni siquiera con ruido de coma flotante', () => {
     expect(valorACobrar(519_349)).toBe(519_349);
     expect(valorACobrar(100_000.000_000_000_1)).toBe(100_000);
