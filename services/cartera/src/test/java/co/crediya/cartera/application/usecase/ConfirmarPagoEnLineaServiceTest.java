@@ -55,6 +55,8 @@ class ConfirmarPagoEnLineaServiceTest {
     private static final ClienteId CLIENTE = new ClienteId("CLI-001");
     private static final ClienteId OTRO = new ClienteId("CLI-002");
     private static final Duration VIGENCIA = Duration.ofMinutes(60);
+    /** Lo máximo que se espera a que Openpay termine un pago que informa en marcha, desde que se creó el intento. */
+    private static final Duration VIGENCIA_EN_CURSO = Duration.ofHours(2);
 
     @Mock
     CreditoRepositoryPort creditos;
@@ -70,7 +72,7 @@ class ConfirmarPagoEnLineaServiceTest {
     @BeforeEach
     void preparar() {
         AplicarResultadoCobroService aplicador = new AplicarResultadoCobroService(intentos, creditos,
-                new AplicarPagoService(creditos, publicador, RELOJ), RELOJ);
+                new AplicarPagoService(creditos, publicador, RELOJ), RELOJ, VIGENCIA_EN_CURSO);
         servicio = new ConfirmarPagoEnLineaService(intentos, new ConfirmadorDeCobros(pasarela, aplicador, VIGENCIA));
         credito = Credito.desembolsar(CreditoId.nuevo(), new SolicitudId(UUID.randomUUID()), CLIENTE,
                 Dinero.pesos(10_000_000), 12, TasaInteres.deTexto("24.50"), CUOTA,
@@ -166,9 +168,9 @@ class ConfirmarPagoEnLineaServiceTest {
     }
 
     @Test
-    @DisplayName("pago en marcha: responde PENDIENTE sin URL y con el motivo, aunque el intento sea más viejo que la vigencia")
+    @DisplayName("pago en marcha: responde PENDIENTE sin URL y con el motivo, aunque el intento sea más viejo que la vigencia del intento")
     void enProcesoNoVence() {
-        IntentoPago intento = intento(VIGENCIA.plusHours(5), true);
+        IntentoPago intento = intento(VIGENCIA.plusMinutes(30), true);
         when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
 
         PagoEnLinea pago = servicio.confirmar(intento.id(), CLIENTE);
@@ -179,6 +181,19 @@ class ConfirmarPagoEnLineaServiceTest {
         assertThat(intento.estaPendiente()).isTrue();
         assertThat(intentos.guardados).isZero();
         verifyNoInteractions(publicador);
+    }
+
+    @Test
+    @DisplayName("pago en marcha más viejo que la vigencia del pago en curso: RECHAZADO con su motivo, sin URL")
+    void enProcesoVencido() {
+        IntentoPago intento = intento(VIGENCIA_EN_CURSO.plusMinutes(1), true);
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
+
+        PagoEnLinea pago = servicio.confirmar(intento.id(), CLIENTE);
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(pago.urlPago()).isNull();
+        assertThat(pago.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_EN_PROCESO_VENCIDO);
     }
 
     @Test

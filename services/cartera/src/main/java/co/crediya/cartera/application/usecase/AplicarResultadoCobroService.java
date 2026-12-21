@@ -43,6 +43,9 @@ public class AplicarResultadoCobroService {
     static final String MOTIVO_CUOTA_YA_PAGADA = "La cuota ya estaba pagada cuando Openpay aprobó el cobro; "
             + "el cobro requiere un reembolso manual.";
 
+    /** Motivo con el que se cierra un pago que Openpay sigue reportando en marcha después de su vigencia. */
+    static final String MOTIVO_EN_PROCESO_VENCIDO =
+            "Openpay no confirmó el pago dentro del plazo. Si no alcanzó a pagar, inicie un nuevo pago.";
     /** Motivo mientras hay un pago en marcha del que no se conoce un plazo (por ejemplo, un pago por PSE). */
     static final String MOTIVO_EN_PROCESO =
             "Tiene un pago en curso. Espere unos minutos a que se confirme y vuelva a consultar.";
@@ -57,13 +60,20 @@ public class AplicarResultadoCobroService {
     private final CreditoRepositoryPort creditos;
     private final AplicarPagoService aplicador;
     private final Clock reloj;
+    private final Duration vigenciaPagoEnCurso;
 
+    /**
+     * @param vigenciaPagoEnCurso lo máximo que, desde que se creó el intento, se espera a que Openpay termine un pago
+     *                            que informa en marcha (efectivo antes del plazo de la página, o PSE esperando al
+     *                            banco); pasado ese tiempo el intento se cierra como RECHAZADO
+     */
     public AplicarResultadoCobroService(IntentoPagoRepositoryPort intentos, CreditoRepositoryPort creditos,
-                                        AplicarPagoService aplicador, Clock reloj) {
+                                        AplicarPagoService aplicador, Clock reloj, Duration vigenciaPagoEnCurso) {
         this.intentos = intentos;
         this.creditos = creditos;
         this.aplicador = aplicador;
         this.reloj = reloj;
+        this.vigenciaPagoEnCurso = vigenciaPagoEnCurso;
     }
 
     /**
@@ -78,8 +88,9 @@ public class AplicarResultadoCobroService {
      *   <li>Sin pago todavía (el cliente no pagó, o sus intentos fallaron): lo deja PENDIENTE, con el motivo del último
      *       intento fallido si lo hubo, salvo que haya superado la vigencia; entonces lo marca RECHAZADO.</li>
      *   <li>Pago en marcha (el banco confirma, o el efectivo espera en un punto de pago): lo deja PENDIENTE sin tocar la
-     *       base de datos y responde sin URL de pago, con un motivo que lo explica. Un pago en marcha nunca vence por
-     *       edad: lo termina la pasarela (completado, fallido o cancelado).</li>
+     *       base de datos y responde sin URL de pago, con un motivo que lo explica. La pasarela lo termina (completado,
+     *       fallido o cancelado); si pasa la vigencia del pago en curso sin que lo haga, el intento se cierra como
+     *       RECHAZADO para que un pago abandonado no bloquee la cuota para siempre.</li>
      * </ul>
      *
      * @param intentoId     intento a actualizar
@@ -110,8 +121,12 @@ public class AplicarResultadoCobroService {
                 intento.rechazar(MOTIVO_VENCIDO, ahora);
             }
             case EN_PROCESO -> {
-                // Nunca vence por edad: no se cambia nada y no se entrega la URL, para impedir un segundo pago.
-                return new Confirmado(PagoEnLinea.enMarcha(intento, motivoEnProceso(resultado, ahora)), false);
+                if (!intento.creadoEn().plus(vigenciaPagoEnCurso).isBefore(ahora)) {
+                    // Aún dentro de la vigencia: no se cambia nada y no se entrega la URL, para impedir un segundo pago.
+                    return new Confirmado(PagoEnLinea.enMarcha(intento, motivoEnProceso(resultado, ahora)), false);
+                }
+                // Openpay no terminó el pago a tiempo: se cierra para no bloquear la cuota por una referencia abandonada.
+                intento.rechazar(MOTIVO_EN_PROCESO_VENCIDO, ahora);
             }
         }
         intentos.guardar(intento);

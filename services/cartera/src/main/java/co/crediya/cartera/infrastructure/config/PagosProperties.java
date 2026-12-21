@@ -21,9 +21,10 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  * @param vigenciaIntento cuánto puede esperar un intento pendiente con cobro a que el cliente pague. Pasado ese
  *                   tiempo, si la pasarela todavía lo reporta pendiente, el intento se cierra como RECHAZADO (vencido)
  *                   y el cliente puede empezar un pago nuevo. Por defecto 60 minutos; debe ser mayor que cero
- * @param vigenciaPagoEfectivo plazo, contado desde que se crea el intento, para pagar en efectivo en un punto de pago
- *                   (es el {@code due_date} del cobro en efectivo de Openpay). Por defecto 24 horas; debe ser mayor que
- *                   cero. La ventana del reconciliador debe superarlo por al menos una hora
+ * @param vigenciaPagoEnCurso lo máximo que, contado desde que se crea el intento, se espera a que Openpay termine un
+ *                   pago que informa en marcha (efectivo antes del plazo de la página, o PSE esperando al banco). Pasado
+ *                   ese tiempo el intento se cierra como RECHAZADO. Por defecto 2 horas; debe ser mayor que cero y que
+ *                   la vigencia del intento. La ventana del reconciliador debe superarlo por al menos una hora
  * @param reconciliacion ajustes del reconciliador programado, que confirma los pagos a los que el cliente no volvió
  */
 @ConfigurationProperties(prefix = "crediya.pagos")
@@ -32,7 +33,7 @@ public record PagosProperties(
         @DefaultValue("http://localhost:8080") String urlRetorno,
         @DefaultValue("60s") Duration esperaIntentoSinCobro,
         @DefaultValue("60m") Duration vigenciaIntento,
-        @DefaultValue("24h") Duration vigenciaPagoEfectivo,
+        @DefaultValue("2h") Duration vigenciaPagoEnCurso,
         @DefaultValue Reconciliacion reconciliacion) {
 
     /**
@@ -43,7 +44,13 @@ public record PagosProperties(
         positiva(esperaIntentoSinCobro, "crediya.pagos.espera-intento-sin-cobro (PAGOS_ESPERA_INTENTO_SIN_COBRO)",
                 "60s");
         positiva(vigenciaIntento, "crediya.pagos.vigencia-intento (PAGOS_VIGENCIA_INTENTO)", "60m");
-        positiva(vigenciaPagoEfectivo, "crediya.pagos.vigencia-pago-efectivo (PAGOS_VIGENCIA_PAGO_EFECTIVO)", "24h");
+        positiva(vigenciaPagoEnCurso, "crediya.pagos.vigencia-pago-en-curso (PAGOS_VIGENCIA_PAGO_EN_CURSO)", "2h");
+        // El pago en efectivo se hace antes del cierre de la página, así que esperar menos que ella cerraría pagos vivos.
+        if (vigenciaPagoEnCurso.compareTo(vigenciaIntento) <= 0) {
+            throw new IllegalArgumentException("crediya.pagos.vigencia-pago-en-curso (PAGOS_VIGENCIA_PAGO_EN_CURSO) debe "
+                    + "ser mayor que crediya.pagos.vigencia-intento (PAGOS_VIGENCIA_INTENTO), para no cerrar pagos en "
+                    + "marcha mientras la página de pago sigue abierta");
+        }
         if (reconciliacion == null) {
             throw new IllegalArgumentException("crediya.pagos.reconciliacion es obligatorio");
         }
@@ -53,15 +60,15 @@ public record PagosProperties(
                     + "crediya.pagos.vigencia-intento (PAGOS_VIGENCIA_INTENTO), para que los intentos vencidos "
                     + "todavía entren en la ventana");
         }
-        // Un pago en efectivo puede completarse hasta su plazo; el reconciliador debe seguir mirándolo un rato después.
-        if (reconciliacion.ventana().compareTo(vigenciaPagoEfectivo.plus(MARGEN_VENTANA)) < 0) {
+        // Un pago en marcha se sigue hasta su vigencia; el reconciliador debe seguir mirándolo un rato después.
+        if (reconciliacion.ventana().compareTo(vigenciaPagoEnCurso.plus(MARGEN_VENTANA)) < 0) {
             throw new IllegalArgumentException("crediya.pagos.reconciliacion.ventana debe superar por al menos 1 hora a "
-                    + "crediya.pagos.vigencia-pago-efectivo (PAGOS_VIGENCIA_PAGO_EFECTIVO), para que los pagos en "
-                    + "efectivo hechos hasta su plazo todavía entren en la ventana");
+                    + "crediya.pagos.vigencia-pago-en-curso (PAGOS_VIGENCIA_PAGO_EN_CURSO), para que los pagos en "
+                    + "marcha todavía entren en la ventana hasta cerrarse");
         }
     }
 
-    /** Margen mínimo entre el plazo de pago en efectivo y el fin de la ventana del reconciliador. */
+    /** Margen mínimo entre la vigencia del pago en curso y el fin de la ventana del reconciliador. */
     static final Duration MARGEN_VENTANA = Duration.ofHours(1);
 
     /**
@@ -72,8 +79,8 @@ public record PagosProperties(
      * @param intervalo  tiempo entre el fin de una pasada y el inicio de la siguiente; por defecto 60 s
      * @param edadMinima edad mínima de un intento para revisarlo, para dar tiempo a que el cliente vuelva solo; por
      *                   defecto 2 min
-     * @param ventana    edad máxima de un intento para revisarlo; por defecto 48 h. Debe ser mayor que la vigencia del intento y superar por al menos 1 h el plazo de pago en
-     *                   efectivo
+     * @param ventana    edad máxima de un intento para revisarlo; por defecto 48 h. Debe ser mayor que la vigencia del intento y superar por al menos 1 h la vigencia del pago en
+     *                   curso
      * @param lote       máximo de intentos por pasada; por defecto 20
      */
     public record Reconciliacion(

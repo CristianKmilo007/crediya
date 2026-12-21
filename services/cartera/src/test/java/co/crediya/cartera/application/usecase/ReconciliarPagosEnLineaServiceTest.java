@@ -48,6 +48,8 @@ class ReconciliarPagosEnLineaServiceTest {
     private static final Clock RELOJ = Clock.fixed(AHORA, ZoneOffset.UTC);
     private static final Dinero CUOTA = new Dinero(new BigDecimal("936496.68"));
     private static final Duration VIGENCIA = Duration.ofMinutes(60);
+    /** Lo máximo que se espera a que Openpay termine un pago que informa en marcha, desde que se creó el intento. */
+    private static final Duration VIGENCIA_EN_CURSO = Duration.ofHours(2);
     private static final Duration EDAD_MINIMA = Duration.ofMinutes(2);
     private static final Duration VENTANA = Duration.ofHours(24);
     private static final int LOTE = 20;
@@ -69,7 +71,7 @@ class ReconciliarPagosEnLineaServiceTest {
 
     private ReconciliarPagosEnLineaService reconciliadorConLote(int lote) {
         AplicarResultadoCobroService aplicador = new AplicarResultadoCobroService(intentos, creditos,
-                new AplicarPagoService(creditos, publicador, RELOJ), RELOJ);
+                new AplicarPagoService(creditos, publicador, RELOJ), RELOJ, VIGENCIA_EN_CURSO);
         return new ReconciliarPagosEnLineaService(intentos, new ConfirmadorDeCobros(pasarela, aplicador, VIGENCIA),
                 RELOJ, EDAD_MINIMA, VENTANA, lote);
     }
@@ -157,10 +159,10 @@ class ReconciliarPagosEnLineaServiceTest {
     }
 
     @Test
-    @DisplayName("un pago en marcha no vence por edad aunque sea más viejo que la vigencia, y no cuenta como cambio")
-    void enProcesoNoVence() {
-        IntentoPago enMarcha = pendiente(credito(), "trxE", VIGENCIA.plusHours(20));
-        IntentoPago sinPagar = pendiente(credito(), "trxS", VIGENCIA.plusHours(20));
+    @DisplayName("un pago en marcha más viejo que la vigencia del intento, pero dentro de la del pago en curso, sigue pendiente y no cuenta como cambio")
+    void enProcesoDentroDeLaVigencia() {
+        IntentoPago enMarcha = pendiente(credito(), "trxE", VIGENCIA.plusMinutes(30));
+        IntentoPago sinPagar = pendiente(credito(), "trxS", VIGENCIA.plusMinutes(30));
         when(pasarela.consultarCobro(enMarcha.id())).thenReturn(new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
         when(pasarela.consultarCobro(sinPagar.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
 
@@ -170,6 +172,19 @@ class ReconciliarPagosEnLineaServiceTest {
         assertThat(resumen).isEqualTo(new Resumen(2, 1, 0));
         assertThat(enMarcha.estaPendiente()).isTrue();
         assertThat(sinPagar.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+    }
+
+    @Test
+    @DisplayName("un pago en marcha más viejo que la vigencia del pago en curso se cierra como RECHAZADO y cuenta como cambio")
+    void enProcesoVencidoSeCierra() {
+        IntentoPago abandonado = pendiente(credito(), "trxA", VIGENCIA_EN_CURSO.plusMinutes(1));
+        when(pasarela.consultarCobro(abandonado.id())).thenReturn(new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
+
+        Resumen resumen = servicio.reconciliar();
+
+        assertThat(resumen).isEqualTo(new Resumen(1, 1, 0));
+        assertThat(abandonado.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(abandonado.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_EN_PROCESO_VENCIDO);
     }
 
     @Test

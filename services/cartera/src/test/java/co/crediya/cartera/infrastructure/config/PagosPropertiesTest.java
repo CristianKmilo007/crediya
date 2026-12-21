@@ -20,19 +20,19 @@ class PagosPropertiesTest {
 
     private static final Duration ESPERA = Duration.ofSeconds(60);
     private static final Duration VIGENCIA = Duration.ofMinutes(60);
-    private static final Duration VIGENCIA_EFECTIVO = Duration.ofHours(24);
+    private static final Duration VIGENCIA_EN_CURSO = Duration.ofHours(2);
 
     private static Reconciliacion reconciliacion() {
         return new Reconciliacion(true, Duration.ofSeconds(60), Duration.ofMinutes(2), Duration.ofHours(48), 20);
     }
 
     private static PagosProperties propiedades(Duration espera, Duration vigencia, Reconciliacion reconciliacion) {
-        return propiedades(espera, vigencia, VIGENCIA_EFECTIVO, reconciliacion);
+        return propiedades(espera, vigencia, VIGENCIA_EN_CURSO, reconciliacion);
     }
 
-    private static PagosProperties propiedades(Duration espera, Duration vigencia, Duration vigenciaEfectivo,
+    private static PagosProperties propiedades(Duration espera, Duration vigencia, Duration vigenciaEnCurso,
                                                Reconciliacion reconciliacion) {
-        return new PagosProperties(TipoPasarela.OPENPAY, "http://localhost:8080", espera, vigencia, vigenciaEfectivo,
+        return new PagosProperties(TipoPasarela.OPENPAY, "http://localhost:8080", espera, vigencia, vigenciaEnCurso,
                 reconciliacion);
     }
 
@@ -70,33 +70,49 @@ class PagosPropertiesTest {
     }
 
     @Test
-    @DisplayName("un plazo de pago en efectivo nulo, cero o negativo se rechaza con un mensaje que nombra el ajuste")
-    void rechazaUnPlazoDeEfectivoInvalido() {
+    @DisplayName("una vigencia del pago en curso nula, cero o negativa se rechaza con un mensaje que nombra el ajuste")
+    void rechazaUnaVigenciaDePagoEnCursoInvalida() {
         for (Duration invalido : new Duration[] {null, Duration.ZERO, Duration.ofHours(-1)}) {
             assertThatThrownBy(() -> propiedades(ESPERA, VIGENCIA, invalido, reconciliacion()))
                     .isInstanceOf(IllegalArgumentException.class)
-                    .hasMessageContaining("vigencia-pago-efectivo")
-                    .hasMessageContaining("PAGOS_VIGENCIA_PAGO_EFECTIVO")
+                    .hasMessageContaining("vigencia-pago-en-curso")
+                    .hasMessageContaining("PAGOS_VIGENCIA_PAGO_EN_CURSO")
                     .hasMessageContaining("mayor que cero");
         }
     }
 
     @Test
-    @DisplayName("la ventana del reconciliador debe superar el plazo de pago en efectivo por al menos 1 hora")
-    void rechazaUnaVentanaQueNoCubreElEfectivo() {
-        Duration justo = VIGENCIA_EFECTIVO.plusHours(1);
+    @DisplayName("la vigencia del pago en curso debe ser estrictamente mayor que la del intento, y el mensaje nombra ambos ajustes")
+    void rechazaUnaVigenciaDePagoEnCursoQueNoSuperaLaDelIntento() {
+        for (Duration corta : new Duration[] {VIGENCIA, VIGENCIA.minusSeconds(1)}) {
+            assertThatThrownBy(() -> propiedades(ESPERA, VIGENCIA, corta, reconciliacion()))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("vigencia-pago-en-curso")
+                    .hasMessageContaining("PAGOS_VIGENCIA_PAGO_EN_CURSO")
+                    .hasMessageContaining("vigencia-intento")
+                    .hasMessageContaining("PAGOS_VIGENCIA_INTENTO");
+        }
+        // Un segundo más que la vigencia del intento se acepta.
+        assertThat(propiedades(ESPERA, VIGENCIA, VIGENCIA.plusSeconds(1), reconciliacion()).vigenciaPagoEnCurso())
+                .isEqualTo(VIGENCIA.plusSeconds(1));
+    }
+
+    @Test
+    @DisplayName("la ventana del reconciliador debe superar la vigencia del pago en curso por al menos 1 hora")
+    void rechazaUnaVentanaQueNoCubreElPagoEnCurso() {
+        Duration justo = VIGENCIA_EN_CURSO.plusHours(1);
         // Con exactamente 1 hora de margen se acepta.
         assertThat(propiedades(ESPERA, VIGENCIA, new Reconciliacion(true, Duration.ofSeconds(60),
                 Duration.ofMinutes(2), justo, 20)).reconciliacion().ventana()).isEqualTo(justo);
         // Con un segundo menos, no.
-        for (Duration ventana : new Duration[] {justo.minusSeconds(1), VIGENCIA_EFECTIVO}) {
+        for (Duration ventana : new Duration[] {justo.minusSeconds(1), VIGENCIA_EN_CURSO}) {
             Reconciliacion corta = new Reconciliacion(true, Duration.ofSeconds(60), Duration.ofMinutes(2), ventana, 20);
 
             assertThatThrownBy(() -> propiedades(ESPERA, VIGENCIA, corta))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("reconciliacion.ventana")
-                    .hasMessageContaining("vigencia-pago-efectivo")
-                    .hasMessageContaining("PAGOS_VIGENCIA_PAGO_EFECTIVO")
+                    .hasMessageContaining("vigencia-pago-en-curso")
+                    .hasMessageContaining("PAGOS_VIGENCIA_PAGO_EN_CURSO")
                     .hasMessageContaining("1 hora");
         }
     }
@@ -155,7 +171,7 @@ class PagosPropertiesTest {
     }
 
     @Test
-    @DisplayName("sin configurar nada, el enlace usa los valores por defecto: 60 min, 24 h de efectivo, 60 s, 2 min, 48 h y lote de 20")
+    @DisplayName("sin configurar nada, el enlace usa los valores por defecto: 60 min, 2 h de pago en curso, 60 s, 2 min, 48 h y lote de 20")
     void valoresPorDefecto() {
         // Solo se configura la pasarela; todo lo demás sale de los valores por defecto declarados en el registro.
         PagosProperties enlazado = new Binder(new MapConfigurationPropertySource(
@@ -168,7 +184,7 @@ class PagosPropertiesTest {
         assertThat(enlazado.reconciliacion().habilitada()).isTrue();
         assertThat(enlazado.reconciliacion().intervalo()).isEqualTo(Duration.ofSeconds(60));
         assertThat(enlazado.reconciliacion().edadMinima()).isEqualTo(Duration.ofMinutes(2));
-        assertThat(enlazado.vigenciaPagoEfectivo()).isEqualTo(Duration.ofHours(24));
+        assertThat(enlazado.vigenciaPagoEnCurso()).isEqualTo(Duration.ofHours(2));
         assertThat(enlazado.reconciliacion().ventana()).isEqualTo(Duration.ofHours(48));
         assertThat(enlazado.reconciliacion().lote()).isEqualTo(20);
     }

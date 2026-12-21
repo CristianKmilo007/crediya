@@ -170,13 +170,12 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         assertThat(solicitud.referencia().toString()).isEqualTo(intentoId);
         assertThat(solicitud.urlRetorno()).isEqualTo("http://sitio.prueba/creditos/pagos/" + intentoId);
         assertThat(solicitud.valor().valor()).isEqualByComparingTo("936496.68");
-        // Los plazos salen de la creación del intento: la página cierra a la hora (vigencia-intento) y el efectivo a las 24 h.
+        // Los plazos salen de la creación del intento: la página cierra a la hora (vigencia-intento); ese cierre es también el
+        // plazo para pagar en efectivo, así que la solicitud ya no lleva un plazo aparte.
         Instant creado = jdbc.queryForObject("SELECT creado_en FROM intentos_pago WHERE id = ?::uuid",
                 java.sql.Timestamp.class, intentoId).toInstant();
         // La base de datos guarda microsegundos y el reloj nanosegundos: se compara con 1 ms de tolerancia.
         assertThat(Duration.between(creado, solicitud.cierraPagina())).isCloseTo(Duration.ofMinutes(60),
-                Duration.ofMillis(1));
-        assertThat(Duration.between(creado, solicitud.plazoEfectivo())).isCloseTo(Duration.ofHours(24),
                 Duration.ofMillis(1));
         assertThat(solicitud.pagador().clienteId().valor()).isEqualTo(cliente);
 
@@ -405,8 +404,9 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         UUID creditoId = crearCredito(cliente);
         String token = tokenCliente(cliente);
         String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
-        // Más viejo que la vigencia: un pago en marcha no vence por edad.
-        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '2 hours' WHERE id = ?::uuid", intentoId);
+        // Más viejo que la vigencia del intento (60 min) pero dentro de la del pago en curso (2 h): sigue en marcha.
+        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '90 minutes' WHERE id = ?::uuid",
+                intentoId);
         pasarelaFalsa.responder(intentoId, EstadoCobro.EN_PROCESO, null);
         int antes = pasarelaFalsa.cobrosCreados.get();
 
@@ -424,7 +424,7 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         assertThat(estadoDelIntento(intentoId)).isEqualTo("PENDIENTE");
         assertThat(estadoDeLaCuota(creditoId, 1, token)).isEqualTo("PENDIENTE");
 
-        // El reconciliador tampoco lo vence, por viejo que sea.
+        // El reconciliador tampoco lo cierra mientras esté dentro de la vigencia del pago en curso.
         reconciliador.reconciliar();
         assertThat(estadoDelIntento(intentoId)).isEqualTo("PENDIENTE");
 
@@ -433,6 +433,47 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         Respuesta aprobado = confirmar(intentoId, token);
         assertThat(aprobado.json().get("estado").asString()).isEqualTo("APROBADO");
         assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("un pago en marcha más viejo que la vigencia del pago en curso: el reconciliador lo cierra como RECHAZADO")
+    void elReconciliadorCierraUnPagoEnMarchaAbandonado() throws Exception {
+        String cliente = clienteUnico("ABAN");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        // Más viejo que la vigencia del pago en curso (2 h) y dentro de la ventana (48 h).
+        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '3 hours' WHERE id = ?::uuid", intentoId);
+        pasarelaFalsa.responder(intentoId, EstadoCobro.EN_PROCESO, null);
+
+        reconciliador.reconciliar();
+
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("RECHAZADO");
+        Respuesta confirmacion = confirmar(intentoId, token);
+        assertThat(confirmacion.json().get("estado").asString()).isEqualTo("RECHAZADO");
+        assertThat(confirmacion.json().get("motivo").asString())
+                .isEqualTo("Openpay no confirmó el pago dentro del plazo. Si no alcanzó a pagar, inicie un nuevo pago.");
+        assertThat(estadoDeLaCuota(creditoId, 1, token)).isEqualTo("PENDIENTE");
+        assertThat(eventosPagoAplicado(creditoId)).isZero();
+    }
+
+    @Test
+    @DisplayName("iniciar un pago cuando el intento anterior sigue en marcha pasada la vigencia del pago en curso: se cierra y se crea uno nuevo")
+    void iniciarCierraUnPagoEnMarchaAbandonado() throws Exception {
+        String cliente = clienteUnico("REAB");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '3 hours' WHERE id = ?::uuid", intentoId);
+        pasarelaFalsa.responder(intentoId, EstadoCobro.EN_PROCESO, null);
+
+        Respuesta nuevo = pagarEnLinea(creditoId, 1, token);
+
+        assertThat(nuevo.estado()).as(nuevo.texto()).isEqualTo(200);
+        assertThat(nuevo.json().get("estado").asString()).isEqualTo("PENDIENTE");
+        assertThat(nuevo.json().get("intentoId").asString()).isNotEqualTo(intentoId);
+        assertThat(nuevo.json().get("urlPago").asString()).startsWith("https://pasarela.prueba/pagar/");
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("RECHAZADO");
     }
 
     @Test

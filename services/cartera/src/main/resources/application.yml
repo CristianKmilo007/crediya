@@ -139,10 +139,11 @@ crediya:
     # Cuánto puede esperar un intento pendiente (con cobro) a que el cliente pague. Pasado ese tiempo, si Openpay todavía
     # lo reporta pendiente, se cierra como vencido (RECHAZADO) y el cliente puede empezar un pago nuevo. Mayor que cero.
     vigencia-intento: ${PAGOS_VIGENCIA_INTENTO:60m}
-    # Plazo, desde que se crea el intento, para pagar en efectivo en un punto de pago (el due_date del cobro en efectivo
-    # de Openpay). Un pago en marcha no vence por edad, así que este plazo es el que cierra el pago en efectivo. Mayor que
-    # cero, y la ventana del reconciliador debe superarlo por al menos 1 h (si no, el servicio no arranca).
-    vigencia-pago-efectivo: ${PAGOS_VIGENCIA_PAGO_EFECTIVO:24h}
+    # Lo máximo que, desde que se crea el intento, se espera a que Openpay termine un pago que informa en marcha (efectivo
+    # antes del plazo que muestra la página, o PSE esperando al banco). Pasado ese tiempo el intento se cierra como
+    # RECHAZADO. Debe ser mayor que vigencia-intento, y la ventana del reconciliador debe superarlo por al menos 1 h (si
+    # no, el servicio no arranca).
+    vigencia-pago-en-curso: ${PAGOS_VIGENCIA_PAGO_EN_CURSO:2h}
     # Reconciliador: tarea programada (solo con "openpay") que confirma con Openpay los pagos a los que el cliente no
     # volvió, por ejemplo porque cerró la pestaña antes de la redirección. Todos los valores deben ser mayores que cero.
     reconciliacion:
@@ -153,7 +154,7 @@ crediya:
       # Un intento se revisa recién cuando tiene al menos esta edad: da tiempo a que el cliente vuelva por su cuenta.
       edad-minima: 2m
       # Y solo mientras tenga como máximo esta edad. Debe ser mayor que vigencia-intento, para poder cerrar los vencidos,
-      # y superar por al menos 1 h a vigencia-pago-efectivo, para ver los pagos en efectivo hechos hasta su plazo.
+      # y superar por al menos 1 h a vigencia-pago-en-curso, para ver los pagos en marcha hasta cerrarlos.
       ventana: 48h
       # Máximo de intentos que se revisan por pasada.
       lote: 20

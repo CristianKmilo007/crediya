@@ -64,8 +64,8 @@ class IniciarPagoEnLineaServiceTest {
     private static final Duration ESPERA = Duration.ofSeconds(60);
     /** Vigencia de un intento pendiente con cobro: pasada, se da por vencido. */
     private static final Duration VIGENCIA = Duration.ofMinutes(60);
-    /** Plazo para pagar en efectivo, contado desde que se crea el intento. */
-    private static final Duration VIGENCIA_EFECTIVO = Duration.ofHours(24);
+    /** Lo máximo que se espera a que Openpay termine un pago que informa en marcha, desde que se creó el intento. */
+    private static final Duration VIGENCIA_EN_CURSO = Duration.ofHours(2);
 
     @Mock
     CreditoRepositoryPort creditos;
@@ -130,10 +130,10 @@ class IniciarPagoEnLineaServiceTest {
         // El confirmador es real (con el repositorio en memoria y el pago aplicado de verdad): solo la pasarela y el
         // crédito son dobles. Así se prueba el camino completo de «reconciliar antes de reutilizar».
         AplicarResultadoCobroService aplicarResultado = new AplicarResultadoCobroService(intentos, creditos,
-                new AplicarPagoService(creditos, publicador, RELOJ), RELOJ);
+                new AplicarPagoService(creditos, publicador, RELOJ), RELOJ, VIGENCIA_EN_CURSO);
         ConfirmadorDeCobros confirmador = new ConfirmadorDeCobros(pasarela, aplicarResultado, VIGENCIA);
         servicio = new IniciarPagoEnLineaService(creditos, intentos, pasarela, RELOJ, confirmador,
-                "http://localhost:8080/", ESPERA, VIGENCIA, VIGENCIA_EFECTIVO);
+                "http://localhost:8080/", ESPERA, VIGENCIA);
     }
 
     private static Credito credito(ClienteId cliente) {
@@ -180,9 +180,8 @@ class IniciarPagoEnLineaServiceTest {
         assertThat(solicitud.getValue().urlRetorno()).isEqualTo("http://localhost:8080/creditos/pagos/" + guardado.id());
         assertThat(solicitud.getValue().pagador().clienteId()).isEqualTo(CLIENTE);
         assertThat(solicitud.getValue().pagador().nombre()).isEqualTo("Ana Pérez");
-        // La aplicación calcula los dos plazos a partir de la creación del intento; el adaptador solo los formatea.
+        // La aplicación calcula el plazo a partir de la creación del intento; el adaptador solo lo formatea.
         assertThat(solicitud.getValue().cierraPagina()).isEqualTo(AHORA.plus(VIGENCIA));
-        assertThat(solicitud.getValue().plazoEfectivo()).isEqualTo(AHORA.plus(VIGENCIA_EFECTIVO));
         assertThat(solicitud.getValue().descripcion())
                 .isEqualTo("CrediYa - cuota 1 del crédito " + credito.id().valor().toString().substring(0, 8));
 
@@ -427,8 +426,8 @@ class IniciarPagoEnLineaServiceTest {
     @DisplayName("reutilizar, pago en marcha (PSE o tarjeta): PENDIENTE sin URL y con el motivo, sin crear otra página ni vencer el intento")
     void reutilizarConPagoEnMarcha() {
         Credito credito = creditoPropio();
-        // Más viejo que la vigencia: un pago en marcha no vence por edad.
-        IntentoPago existente = pendienteConCobro(credito, VIGENCIA.plusHours(3));
+        // Más viejo que la vigencia del intento, pero dentro de la del pago en curso: sigue en marcha.
+        IntentoPago existente = pendienteConCobro(credito, VIGENCIA.plusMinutes(30));
         when(pasarela.consultarCobro(existente.id())).thenReturn(new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
 
         PagoEnLinea pago = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
@@ -442,6 +441,25 @@ class IniciarPagoEnLineaServiceTest {
         verify(pasarela, never()).crearCobro(any());
         assertThat(intentos.fotos).isEmpty();
         assertThat(intentos.guardados).containsExactly(existente);
+    }
+
+    @Test
+    @DisplayName("reutilizar, pago en marcha más viejo que la vigencia del pago en curso: el intento se cierra y se crea uno nuevo en la misma petición")
+    void reutilizarConPagoEnMarchaVencido() {
+        Credito credito = creditoPropio();
+        IntentoPago existente = pendienteConCobro(credito, VIGENCIA_EN_CURSO.plusMinutes(1));
+        when(pasarela.consultarCobro(existente.id())).thenReturn(new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
+        when(pasarela.nombre()).thenReturn("openpay");
+        when(pasarela.crearCobro(any())).thenReturn(new CobroCreado("trx2", "https://pago/trx2"));
+
+        PagoEnLinea pago = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
+
+        assertThat(existente.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(existente.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_EN_PROCESO_VENCIDO);
+        assertThat(pago.intentoId()).isNotEqualTo(existente.id());
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(pago.urlPago()).isEqualTo("https://pago/trx2");
+        verify(pasarela).crearCobro(any());
     }
 
     @Test

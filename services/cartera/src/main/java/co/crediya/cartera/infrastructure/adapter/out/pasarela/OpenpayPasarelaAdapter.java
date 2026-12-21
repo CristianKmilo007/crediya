@@ -11,7 +11,6 @@ import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
-import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -250,14 +249,16 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
 
     /**
      * Cuerpo JSON de la página de pago. {@code amount} sale en pesos enteros, redondeado hacia arriba (véase
-     * {@link #montoEnPesosEnteros(BigDecimal)}). Los dos plazos los calcula la aplicación y aquí solo se les da el
-     * formato que pide Openpay, en hora de Colombia:
+     * {@link #montoEnPesosEnteros(BigDecimal)}). El plazo lo calcula la aplicación y aquí solo se le da el formato que
+     * pide Openpay, en hora de Colombia:
      * <ul>
      *   <li>{@code expiration_date}: cuándo se cierra la página, {@code yyyy-MM-dd HH:mm}; se truncan los segundos para
-     *       que la página nunca cierre después que el intento;</li>
-     *   <li>{@code due_date}: plazo para pagar en efectivo en una tienda, ISO 8601 con desfase, por ejemplo
-     *       {@code 2026-12-22T15:04:00-05:00}.</li>
+     *       que la página nunca cierre después que el intento. Es también el plazo para pagar en efectivo: Openpay lo
+     *       muestra como «Paga antes de» y el cobro en tienda lo informa como su {@code due_date}.</li>
      * </ul>
+     *
+     * <p>No se envía {@code due_date}: la API de checkouts lo rechaza con HTTP 400 (error 1001), igual que cualquier
+     * campo que no conoce (comprobado en el sandbox real).
      */
     private Map<String, Object> cuerpoDeLaPagina(SolicitudCobro solicitud) {
         String[] nombreCompleto = nombreYApellido(solicitud.pagador().nombre());
@@ -276,8 +277,6 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
         cuerpo.put("customer", datosCliente);
         cuerpo.put("expiration_date", FORMATO_CIERRE_PAGINA.format(
                 solicitud.cierraPagina().atZone(ZONA_COLOMBIA)));
-        cuerpo.put("due_date", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
-                solicitud.plazoEfectivo().truncatedTo(ChronoUnit.SECONDS).atZone(ZONA_COLOMBIA)));
         cuerpo.put("send_email", "false");
         return cuerpo;
     }

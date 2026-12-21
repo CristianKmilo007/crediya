@@ -62,8 +62,6 @@ class OpenpayPasarelaAdapterTest {
     private static final Instant CREACION = Instant.parse("2026-12-21T20:04:30Z");
     /** La página cierra una hora después; con los segundos truncados. */
     private static final Instant CIERRE_PAGINA = CREACION.plus(Duration.ofMinutes(60));
-    /** El plazo para pagar en efectivo vence 24 horas después. */
-    private static final Instant PLAZO_EFECTIVO = CREACION.plus(Duration.ofHours(24));
 
     private MockRestServiceServer servidor;
     private OpenpayPasarelaAdapter adaptador;
@@ -92,7 +90,7 @@ class OpenpayPasarelaAdapterTest {
     private static SolicitudCobro solicitud(String descripcion, String nombre) {
         return new SolicitudCobro(REFERENCIA, new Dinero(new BigDecimal("936496.68")), descripcion,
                 new Pagador(new ClienteId("CLI-001"), nombre), "http://localhost:8080/creditos/pagos/" + REFERENCIA,
-                CIERRE_PAGINA, PLAZO_EFECTIVO);
+                CIERRE_PAGINA);
     }
 
     private static String respuestaDePagina(String id, String enlace) {
@@ -143,8 +141,10 @@ class OpenpayPasarelaAdapterTest {
                 .andExpect(jsonPath("$.customer.phone_number").doesNotExist())
                 // 20:04:30Z + 60 min = 16:04:30 en Bogotá: el formato de la página trunca los segundos.
                 .andExpect(jsonPath("$.expiration_date").value("2026-12-21 16:04"))
-                // 20:04:30Z + 24 h = 15:04:30 del día siguiente en Bogotá, con desfase -05:00.
-                .andExpect(jsonPath("$.due_date").value("2026-12-22T15:04:30-05:00"))
+                // Openpay rechaza due_date en los checkouts (HTTP 400, error 1001): el plazo para pagar en efectivo es
+                // el expiration_date, así que el cuerpo no debe llevarlo.
+                .andExpect(jsonPath("$.due_date").doesNotExist())
+                .andExpect(content().string(org.hamcrest.Matchers.not(containsString("due_date"))))
                 .andExpect(jsonPath("$.send_email").value("false"))
                 // La página de pago no lleva campos del cobro con tarjeta.
                 .andExpect(jsonPath("$.method").doesNotExist())
@@ -160,17 +160,17 @@ class OpenpayPasarelaAdapterTest {
     }
 
     @Test
-    @DisplayName("crearCobro: los plazos salen en hora de Colombia aunque se calculen en UTC, y sin fracciones de segundo")
-    void plazosEnHoraDeColombia() {
+    @DisplayName("crearCobro: el plazo sale en hora de Colombia aunque se calcule en UTC, sin fracciones de segundo y sin due_date")
+    void plazoEnHoraDeColombia() {
         // 03:30:59.987 UTC del 22 es 22:30:59 del 21 en Bogotá: cambia el día respecto de UTC.
         Instant cierra = Instant.parse("2026-12-22T03:30:59.987Z");
         servidor.expect(requestTo(PAGINAS))
                 .andExpect(jsonPath("$.expiration_date").value("2026-12-21 22:30"))
-                .andExpect(jsonPath("$.due_date").value("2026-12-21T22:30:59-05:00"))
+                .andExpect(jsonPath("$.due_date").doesNotExist())
                 .andRespond(withSuccess(respuestaDePagina("ck1", "https://ck"), MediaType.APPLICATION_JSON));
 
         adaptador.crearCobro(new SolicitudCobro(REFERENCIA, Dinero.pesos(1), "d",
-                new Pagador(new ClienteId("CLI-001"), "Ana"), "http://localhost:8080/r", cierra, cierra));
+                new Pagador(new ClienteId("CLI-001"), "Ana"), "http://localhost:8080/r", cierra));
 
         servidor.verify();
     }
@@ -198,8 +198,7 @@ class OpenpayPasarelaAdapterTest {
                 .andRespond(withSuccess(respuestaDePagina("ck1", "https://ck"), MediaType.APPLICATION_JSON));
 
         adaptador.crearCobro(new SolicitudCobro(REFERENCIA, new Dinero(new BigDecimal(valor)), "d",
-                new Pagador(new ClienteId("CLI-001"), "Ana"), "http://localhost:8080/r", CIERRE_PAGINA,
-                PLAZO_EFECTIVO));
+                new Pagador(new ClienteId("CLI-001"), "Ana"), "http://localhost:8080/r", CIERRE_PAGINA));
 
         servidor.verify();
     }
@@ -276,8 +275,7 @@ class OpenpayPasarelaAdapterTest {
                 .andRespond(withSuccess(respuestaDePagina("ck1", "https://ck"), MediaType.APPLICATION_JSON));
 
         adaptadorConDominio.crearCobro(new SolicitudCobro(REFERENCIA, Dinero.pesos(1), "d",
-                new Pagador(new ClienteId("CLI-A_1 X"), "Ana"), "http://localhost:8080/r", CIERRE_PAGINA,
-                PLAZO_EFECTIVO));
+                new Pagador(new ClienteId("CLI-A_1 X"), "Ana"), "http://localhost:8080/r", CIERRE_PAGINA));
 
         otro.verify();
     }

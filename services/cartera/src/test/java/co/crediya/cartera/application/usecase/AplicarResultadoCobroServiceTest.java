@@ -54,6 +54,8 @@ class AplicarResultadoCobroServiceTest {
     private static final Dinero CUOTA = new Dinero(new BigDecimal("936496.68"));
     private static final ClienteId CLIENTE = new ClienteId("CLI-001");
     private static final Duration VIGENCIA = Duration.ofMinutes(60);
+    /** Lo máximo que se espera a que Openpay termine un pago que informa en marcha, desde que se creó el intento. */
+    private static final Duration VIGENCIA_EN_CURSO = Duration.ofHours(2);
     private static final String COBRO = "trx1";
 
     @Mock
@@ -68,7 +70,7 @@ class AplicarResultadoCobroServiceTest {
     @BeforeEach
     void preparar() {
         servicio = new AplicarResultadoCobroService(intentos, creditos,
-                new AplicarPagoService(creditos, publicador, RELOJ), RELOJ);
+                new AplicarPagoService(creditos, publicador, RELOJ), RELOJ, VIGENCIA_EN_CURSO);
         credito = Credito.desembolsar(CreditoId.nuevo(), new SolicitudId(UUID.randomUUID()), CLIENTE,
                 Dinero.pesos(10_000_000), 12, TasaInteres.deTexto("24.50"), CUOTA,
                 Instant.parse("2026-12-01T10:00:00Z"));
@@ -299,9 +301,9 @@ class AplicarResultadoCobroServiceTest {
     }
 
     @Test
-    @DisplayName("un pago en marcha nunca vence por edad: un intento mucho más viejo que la vigencia sigue PENDIENTE")
-    void enProcesoNoVencePorEdad() {
-        IntentoPago intento = pendiente(VIGENCIA.multipliedBy(30));
+    @DisplayName("un pago en marcha justo en el límite de la vigencia del pago en curso sigue PENDIENTE, sin guardar")
+    void enProcesoEnElLimiteSigueVigente() {
+        IntentoPago intento = pendiente(VIGENCIA_EN_CURSO);
 
         Confirmado confirmado = servicio.aplicar(intento.id(), COBRO, resultado(EstadoCobro.EN_PROCESO, null), VIGENCIA);
 
@@ -310,6 +312,34 @@ class AplicarResultadoCobroServiceTest {
         assertThat(intento.estaPendiente()).isTrue();
         assertThat(intento.motivo()).isNull();
         assertThat(intentos.guardados).isZero();
+    }
+
+    @Test
+    @DisplayName("un pago en marcha más viejo que la vigencia del pago en curso se cierra como RECHAZADO con su propio motivo")
+    void enProcesoVencidoSeCierra() {
+        IntentoPago intento = pendiente(VIGENCIA_EN_CURSO.plusSeconds(1));
+
+        Confirmado confirmado = servicio.aplicar(intento.id(), COBRO, resultado(EstadoCobro.EN_PROCESO, null), VIGENCIA);
+
+        assertThat(confirmado.cambio()).isTrue();
+        assertThat(confirmado.pago().estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(confirmado.pago().motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_EN_PROCESO_VENCIDO);
+        assertThat(intento.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(intentos.guardados).isEqualTo(1);
+        verifyNoInteractions(publicador);
+    }
+
+    @Test
+    @DisplayName("un cobro en efectivo en marcha con el intento ya vencido por edad también se cierra, aunque el plazo siga vigente")
+    void enProcesoEnEfectivoVencidoSeCierra() {
+        IntentoPago intento = pendiente(VIGENCIA_EN_CURSO.plusMinutes(5));
+        ResultadoCobro enTienda = new ResultadoCobro(EstadoCobro.EN_PROCESO, null, AHORA.plusSeconds(60));
+
+        Confirmado confirmado = servicio.aplicar(intento.id(), COBRO, enTienda, VIGENCIA);
+
+        assertThat(confirmado.cambio()).isTrue();
+        assertThat(confirmado.pago().estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(confirmado.pago().motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_EN_PROCESO_VENCIDO);
     }
 
     @Test

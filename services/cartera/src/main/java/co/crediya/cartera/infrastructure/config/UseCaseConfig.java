@@ -117,10 +117,11 @@ class UseCaseConfig {
      */
     @Bean
     @ConditionalOnProperty(prefix = "crediya.pagos", name = "pasarela", havingValue = "openpay")
-    AplicarResultadoCobroService aplicarResultadoCobroService(IntentoPagoRepositoryPort intentos,
+    AplicarResultadoCobroService aplicarResultadoCobroService(PagosProperties pagos,
+                                                              IntentoPagoRepositoryPort intentos,
                                                               CreditoRepositoryPort creditos,
                                                               AplicarPagoService aplicador, Clock reloj) {
-        return new AplicarResultadoCobroService(intentos, creditos, aplicador, reloj);
+        return new AplicarResultadoCobroService(intentos, creditos, aplicador, reloj, pagos.vigenciaPagoEnCurso());
     }
 
     /**
@@ -149,8 +150,7 @@ class UseCaseConfig {
             return new PagoEnLineaDeshabilitadoService();
         }
         return new IniciarPagoEnLineaService(creditos, intentos, pasarela.getObject(), reloj, confirmador.getObject(),
-                pagos.urlRetorno(), pagos.esperaIntentoSinCobro(), pagos.vigenciaIntento(),
-                pagos.vigenciaPagoEfectivo());
+                pagos.urlRetorno(), pagos.esperaIntentoSinCobro(), pagos.vigenciaIntento());
     }
 
     /**

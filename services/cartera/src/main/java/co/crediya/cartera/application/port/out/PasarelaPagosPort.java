@@ -49,12 +49,11 @@ public interface PasarelaPagosPort {
      * @param pagador      quién paga
      * @param urlRetorno   URL a la que la pasarela devuelve al cliente tras pagar
      * @param cierraPagina instante en que la página de pago deja de aceptar pagos; la pasarela la cierra a esa hora
-     *                     (con precisión de minutos, sin pasarse de ella)
-     * @param plazoEfectivo instante límite para pagar en efectivo en un punto de pago; pasado ese plazo la pasarela
-     *                     cancela el pago en efectivo que siga sin pagarse
+     *                     (con precisión de minutos, sin pasarse de ella). Es también el plazo que la página muestra
+     *                     para pagar en efectivo en un punto de pago
      */
     record SolicitudCobro(IntentoPagoId referencia, Dinero valor, String descripcion, Pagador pagador,
-                          String urlRetorno, Instant cierraPagina, Instant plazoEfectivo) {
+                          String urlRetorno, Instant cierraPagina) {
     }
 
     /**

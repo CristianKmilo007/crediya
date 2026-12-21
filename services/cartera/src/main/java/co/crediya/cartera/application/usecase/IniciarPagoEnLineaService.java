@@ -38,8 +38,10 @@ import java.util.Optional;
  *         <li>sin pago todavía y más joven que la vigencia: se reutiliza el intento y su URL, sin crear otra página;</li>
  *         <li>sin pago todavía y más viejo que la vigencia: el intento se da por vencido (RECHAZADO) y se sigue con uno
  *             nuevo;</li>
- *         <li>pago en marcha (el banco confirma, o efectivo por pagar en una tienda): se responde PENDIENTE sin URL y con
- *             un motivo que lo explica, sin crear nada nuevo, para que el cliente no pague dos veces;</li>
+ *         <li>pago en marcha (el banco confirma, o efectivo por pagar en una tienda) y más joven que la vigencia del pago
+ *             en curso: se responde PENDIENTE sin URL y con un motivo que lo explica, sin crear nada nuevo, para que el
+ *             cliente no pague dos veces;</li>
+ *         <li>pago en marcha y más viejo que esa vigencia: el intento se cierra (RECHAZADO) y se sigue con uno nuevo;</li>
  *         <li>pasarela no disponible: se responde 503 y no se cambia nada.</li>
  *       </ul>
  *       Si el intento pendiente no tiene cobro, hay dos casos: si es reciente (se creó hace menos que la espera
@@ -48,8 +50,8 @@ import java.util.Optional;
  *       se lo marca FALLIDO y se sigue.</li>
  *   <li>Guarda un intento nuevo PENDIENTE. El índice único parcial de la base de datos impide dos intentos pendientes
  *       de la misma cuota: la segunda petición simultánea recibe 409 PAGO_EN_CURSO.</li>
- *   <li>Crea la página de pago en la pasarela, que se cierra al cumplirse la vigencia del intento y que admite pagar en
- *       efectivo hasta el plazo configurado. Si falla, marca el intento FALLIDO (el cliente puede reintentar) y relanza el
+ *   <li>Crea la página de pago en la pasarela, que se cierra al cumplirse la vigencia del intento; ese mismo plazo
+ *       es el que tiene el cliente para pagar en efectivo en un punto de pago. Si falla, marca el intento FALLIDO (el cliente puede reintentar) y relanza el
  *       error. Si además falla el registro de ese estado, el error que se lanza sigue siendo el de la pasarela y el otro
  *       se adjunta como suprimido.</li>
  *   <li>Registra en el intento la página de pago y su URL, y la devuelve.</li>
@@ -77,7 +79,6 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
     private final String urlRetornoBase;
     private final Duration esperaIntentoSinCobro;
     private final Duration vigenciaIntento;
-    private final Duration vigenciaPagoEfectivo;
 
     /**
      * @param confirmador           confirma con la pasarela un intento pendiente que ya tiene cobro, antes de reutilizarlo
@@ -85,12 +86,11 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
      * @param esperaIntentoSinCobro tiempo que debe tener un intento pendiente sin cobro para poder reemplazarlo; debe
      *                              ser mayor que los tiempos de conexión y lectura de la pasarela
      * @param vigenciaIntento       cuánto tiempo queda abierta la página de pago desde que se crea el intento
-     * @param vigenciaPagoEfectivo  plazo, desde que se crea el intento, para pagar en efectivo en un punto de pago
      */
     public IniciarPagoEnLineaService(CreditoRepositoryPort creditos, IntentoPagoRepositoryPort intentos,
                                      PasarelaPagosPort pasarela, Clock reloj, ConfirmadorDeCobros confirmador,
                                      String urlRetornoBase, Duration esperaIntentoSinCobro,
-                                     Duration vigenciaIntento, Duration vigenciaPagoEfectivo) {
+                                     Duration vigenciaIntento) {
         this.creditos = creditos;
         this.intentos = intentos;
         this.pasarela = pasarela;
@@ -98,7 +98,6 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
         this.confirmador = confirmador;
         this.esperaIntentoSinCobro = esperaIntentoSinCobro;
         this.vigenciaIntento = vigenciaIntento;
-        this.vigenciaPagoEfectivo = vigenciaPagoEfectivo;
         this.urlRetornoBase = urlRetornoBase.endsWith("/")
                 ? urlRetornoBase.substring(0, urlRetornoBase.length() - 1) : urlRetornoBase;
     }
@@ -144,7 +143,7 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
         try {
             cobro = pasarela.crearCobro(new SolicitudCobro(intento.id(), cuota.valor(), descripcion(creditoId, numeroCuota),
                     new Pagador(clienteId, nombreCliente), urlRetornoBase + "/creditos/pagos/" + intento.id(),
-                    ahora.plus(vigenciaIntento), ahora.plus(vigenciaPagoEfectivo)));
+                    ahora.plus(vigenciaIntento)));
         } catch (PasarelaNoDisponibleException e) {
             try {
                 intento.marcarFallido(MOTIVO_PASARELA, reloj.instant());
