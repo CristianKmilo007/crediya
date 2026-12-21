@@ -33,8 +33,9 @@ public class ConfirmadorDeCobros {
     }
 
     /**
-     * Si el intento está PENDIENTE y ya tiene cobro, lo consulta a la pasarela y aplica el resultado. Cualquier otro
-     * intento (terminado, o pendiente sin cobro) se devuelve tal cual, sin llamar a la pasarela.
+     * Si el intento está PENDIENTE y ya tiene página de pago, consulta a la pasarela cómo va el pago (por la referencia
+     * del intento, que sirve también para los intentos más antiguos) y aplica el resultado. Cualquier otro intento
+     * (terminado, o pendiente sin página de pago) se devuelve tal cual, sin llamar a la pasarela.
      *
      * @throws PasarelaNoDisponibleException si no se pudo consultar el cobro; el intento queda sin cambios
      */
@@ -43,7 +44,7 @@ public class ConfirmadorDeCobros {
             return new Confirmado(PagoEnLinea.de(intento), false);
         }
         String transaccionId = intento.transaccionId();
-        ResultadoCobro resultado = pasarela.consultarCobro(transaccionId);
+        ResultadoCobro resultado = pasarela.consultarCobro(intento.id());
         return aplicador.aplicar(intento.id(), transaccionId, resultado, vigenciaIntento);
     }
 }

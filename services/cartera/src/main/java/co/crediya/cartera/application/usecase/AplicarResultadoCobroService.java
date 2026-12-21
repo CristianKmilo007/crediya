@@ -13,6 +13,9 @@ import co.crediya.cartera.domain.RecursoNoEncontradoException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.Locale;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -40,6 +43,16 @@ public class AplicarResultadoCobroService {
     static final String MOTIVO_CUOTA_YA_PAGADA = "La cuota ya estaba pagada cuando Openpay aprobó el cobro; "
             + "el cobro requiere un reembolso manual.";
 
+    /** Motivo mientras hay un pago en marcha del que no se conoce un plazo (por ejemplo, un pago por PSE). */
+    static final String MOTIVO_EN_PROCESO =
+            "Tiene un pago en curso. Espere unos minutos a que se confirme y vuelva a consultar.";
+    /** Zona horaria en que se le muestra al cliente el plazo para pagar en efectivo. */
+    static final ZoneId ZONA_CLIENTE = ZoneId.of("America/Bogota");
+    /** Formato del plazo: «22 de diciembre a las 3:04 p. m.», en español de Colombia. */
+    private static final DateTimeFormatter FORMATO_PLAZO =
+            DateTimeFormatter.ofPattern("d 'de' MMMM 'a las' h:mm a", Locale.forLanguageTag("es-CO"))
+                    .withZone(ZONA_CLIENTE);
+
     private final IntentoPagoRepositoryPort intentos;
     private final CreditoRepositoryPort creditos;
     private final AplicarPagoService aplicador;
@@ -62,7 +75,11 @@ public class AplicarResultadoCobroService {
      *       marca el intento APROBADO. Si la cuota ya estaba pagada, NO la vuelve a aplicar ni falla: marca el intento
      *       APROBADO con una nota que indica que el cobro requiere un reembolso manual.</li>
      *   <li>Cobro rechazado: marca el intento RECHAZADO con la razón de la pasarela.</li>
-     *   <li>Cobro pendiente: lo deja PENDIENTE, salvo que haya superado la vigencia; entonces lo marca RECHAZADO.</li>
+     *   <li>Sin pago todavía (el cliente no pagó, o sus intentos fallaron): lo deja PENDIENTE, con el motivo del último
+     *       intento fallido si lo hubo, salvo que haya superado la vigencia; entonces lo marca RECHAZADO.</li>
+     *   <li>Pago en marcha (el banco confirma, o el efectivo espera en un punto de pago): lo deja PENDIENTE sin tocar la
+     *       base de datos y responde sin URL de pago, con un motivo que lo explica. Un pago en marcha nunca vence por
+     *       edad: lo termina la pasarela (completado, fallido o cancelado).</li>
      * </ul>
      *
      * @param intentoId     intento a actualizar
@@ -85,9 +102,16 @@ public class AplicarResultadoCobroService {
             case RECHAZADO -> intento.rechazar(motivoDeRechazo(resultado), ahora);
             case PENDIENTE -> {
                 if (!intento.creadoEn().plus(vigencia).isBefore(ahora)) {
-                    return new Confirmado(PagoEnLinea.de(intento), false);
+                    PagoEnLinea vigente = PagoEnLinea.de(intento);
+                    // Si el cliente ya probó y falló, la página sigue abierta: se le dice por qué falló la última vez.
+                    return new Confirmado(resultado.motivo() == null ? vigente : vigente.conMotivo(resultado.motivo()),
+                            false);
                 }
                 intento.rechazar(MOTIVO_VENCIDO, ahora);
+            }
+            case EN_PROCESO -> {
+                // Nunca vence por edad: no se cambia nada y no se entrega la URL, para impedir un segundo pago.
+                return new Confirmado(PagoEnLinea.enMarcha(intento, motivoEnProceso(resultado, ahora)), false);
             }
         }
         intentos.guardar(intento);
@@ -115,6 +139,21 @@ public class AplicarResultadoCobroService {
     private static boolean cuotaYaPagada(Credito credito, int numeroCuota) {
         return credito.estado() == EstadoCredito.PAGADO
                 || credito.cuotas().stream().anyMatch(c -> c.numero() == numeroCuota && c.estaPagada());
+    }
+
+    /**
+     * Qué le dice el cliente a quien tiene un pago en marcha. Con efectivo y un plazo todavía vigente, hasta cuándo
+     * puede pagar en el punto de pago; en cualquier otro caso, que espere la confirmación.
+     */
+    static String motivoEnProceso(ResultadoCobro resultado, Instant ahora) {
+        Instant plazo = resultado.plazoEfectivo();
+        if (plazo == null || !plazo.isAfter(ahora)) {
+            return MOTIVO_EN_PROCESO;
+        }
+        // El JDK separa «p. m.» con espacios especiales (no separables); se cambian por espacios normales. El texto ya
+        // termina en punto («m.»), por eso no se agrega otro.
+        String texto = FORMATO_PLAZO.format(plazo).replaceAll("[\\u00A0\\u202F]", " ");
+        return "Tiene un pago en efectivo en curso. Puede pagarlo en una tienda hasta el " + texto;
     }
 
     private static String motivoDeRechazo(ResultadoCobro resultado) {

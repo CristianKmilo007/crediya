@@ -125,8 +125,8 @@ class ReconciliarPagosEnLineaServiceTest {
         Credito creditoB = credito();
         IntentoPago aprobado = pendiente(creditoA, "trxA", Duration.ofMinutes(10));
         IntentoPago rechazado = pendiente(creditoB, "trxB", Duration.ofMinutes(5));
-        when(pasarela.consultarCobro("trxA")).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
-        when(pasarela.consultarCobro("trxB")).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "Sin fondos"));
+        when(pasarela.consultarCobro(aprobado.id())).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
+        when(pasarela.consultarCobro(rechazado.id())).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "Sin fondos"));
         when(creditos.buscarPorId(creditoA.id())).thenReturn(Optional.of(creditoA));
 
         Resumen resumen = servicio.reconciliar();
@@ -145,8 +145,8 @@ class ReconciliarPagosEnLineaServiceTest {
     void vencimiento() {
         IntentoPago viejo = pendiente(credito(), "trxV", VIGENCIA.plusMinutes(5));
         IntentoPago joven = pendiente(credito(), "trxJ", Duration.ofMinutes(10));
-        when(pasarela.consultarCobro("trxV")).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
-        when(pasarela.consultarCobro("trxJ")).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.consultarCobro(viejo.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.consultarCobro(joven.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
 
         Resumen resumen = servicio.reconciliar();
 
@@ -157,14 +157,30 @@ class ReconciliarPagosEnLineaServiceTest {
     }
 
     @Test
+    @DisplayName("un pago en marcha no vence por edad aunque sea más viejo que la vigencia, y no cuenta como cambio")
+    void enProcesoNoVence() {
+        IntentoPago enMarcha = pendiente(credito(), "trxE", VIGENCIA.plusHours(20));
+        IntentoPago sinPagar = pendiente(credito(), "trxS", VIGENCIA.plusHours(20));
+        when(pasarela.consultarCobro(enMarcha.id())).thenReturn(new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
+        when(pasarela.consultarCobro(sinPagar.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+
+        Resumen resumen = servicio.reconciliar();
+
+        // Solo el que nadie pagó vence; el pago en marcha lo termina la pasarela (completado, fallido o cancelado).
+        assertThat(resumen).isEqualTo(new Resumen(2, 1, 0));
+        assertThat(enMarcha.estaPendiente()).isTrue();
+        assertThat(sinPagar.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+    }
+
+    @Test
     @DisplayName("el fallo de un intento (pasarela caída o error inesperado) no detiene a los demás")
     void aislamientoDeErrores() {
         IntentoPago caido = pendiente(credito(), "trx1", Duration.ofMinutes(30));
         IntentoPago roto = pendiente(credito(), "trx2", Duration.ofMinutes(20));
         IntentoPago sano = pendiente(credito(), "trx3", Duration.ofMinutes(10));
-        when(pasarela.consultarCobro("trx1")).thenThrow(new PasarelaNoDisponibleException());
-        when(pasarela.consultarCobro("trx2")).thenThrow(new IllegalStateException("error inesperado"));
-        when(pasarela.consultarCobro("trx3")).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "Sin fondos"));
+        when(pasarela.consultarCobro(caido.id())).thenThrow(new PasarelaNoDisponibleException());
+        when(pasarela.consultarCobro(roto.id())).thenThrow(new IllegalStateException("error inesperado"));
+        when(pasarela.consultarCobro(sano.id())).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "Sin fondos"));
 
         Resumen resumen = servicio.reconciliar();
 
@@ -180,8 +196,8 @@ class ReconciliarPagosEnLineaServiceTest {
         IntentoPago masAntiguo = pendiente(credito(), "trx1", Duration.ofMinutes(40));
         IntentoPago medio = pendiente(credito(), "trx2", Duration.ofMinutes(30));
         IntentoPago masNuevo = pendiente(credito(), "trx3", Duration.ofMinutes(20));
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "x"));
-        when(pasarela.consultarCobro("trx2")).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "x"));
+        when(pasarela.consultarCobro(masAntiguo.id())).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "x"));
+        when(pasarela.consultarCobro(medio.id())).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "x"));
 
         Resumen resumen = reconciliadorConLote(2).reconciliar();
 
@@ -196,7 +212,7 @@ class ReconciliarPagosEnLineaServiceTest {
     @DisplayName("un intento que otra confirmación ya cerró mientras tanto no cuenta como cambio")
     void yaCerradoPorOtro() {
         IntentoPago intento = pendiente(credito(), "trx1", Duration.ofMinutes(10));
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
         intentos.alBloquear = () -> intento.aprobar(AHORA);
 
         Resumen resumen = servicio.reconciliar();

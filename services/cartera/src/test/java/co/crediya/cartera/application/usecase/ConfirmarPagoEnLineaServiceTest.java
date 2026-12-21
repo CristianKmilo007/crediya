@@ -3,7 +3,6 @@ package co.crediya.cartera.application.usecase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -96,7 +95,7 @@ class ConfirmarPagoEnLineaServiceTest {
     @DisplayName("cobro completado: aplica el pago, aprueba el intento y responde APROBADO sin URL de pago")
     void aprobado() {
         IntentoPago intento = intento(Duration.ofMinutes(5), true);
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
         when(creditos.buscarPorId(credito.id())).thenReturn(Optional.of(credito));
 
         PagoEnLinea pago = servicio.confirmar(intento.id(), CLIENTE);
@@ -115,14 +114,14 @@ class ConfirmarPagoEnLineaServiceTest {
     @DisplayName("confirmar dos veces: la segunda devuelve el mismo estado sin llamar a la pasarela ni aplicar otro pago")
     void confirmarDosVeces() {
         IntentoPago intento = intento(Duration.ofMinutes(5), true);
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
         when(creditos.buscarPorId(credito.id())).thenReturn(Optional.of(credito));
 
         PagoEnLinea primera = servicio.confirmar(intento.id(), CLIENTE);
         PagoEnLinea segunda = servicio.confirmar(intento.id(), CLIENTE);
 
         assertThat(segunda).isEqualTo(primera);
-        verify(pasarela).consultarCobro(anyString()); // una sola vez en total
+        verify(pasarela).consultarCobro(any()); // una sola vez en total
         verify(publicador).publicar(any()); // el pago se aplicó una sola vez
         assertThat(credito.cuotasPagadas()).isEqualTo(1);
     }
@@ -131,7 +130,7 @@ class ConfirmarPagoEnLineaServiceTest {
     @DisplayName("cobro rechazado: responde RECHAZADO con el motivo y la cuota sigue sin pagar")
     void rechazado() {
         IntentoPago intento = intento(Duration.ofMinutes(5), true);
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "Tarjeta rechazada"));
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "Tarjeta rechazada"));
 
         PagoEnLinea pago = servicio.confirmar(intento.id(), CLIENTE);
 
@@ -145,7 +144,7 @@ class ConfirmarPagoEnLineaServiceTest {
     @DisplayName("cobro pendiente: el intento sigue PENDIENTE y conserva su URL de pago")
     void pendiente() {
         IntentoPago intento = intento(Duration.ofMinutes(5), true);
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
 
         PagoEnLinea pago = servicio.confirmar(intento.id(), CLIENTE);
 
@@ -158,12 +157,42 @@ class ConfirmarPagoEnLineaServiceTest {
     @DisplayName("cobro pendiente pasada la vigencia: el intento vence y responde RECHAZADO con el motivo de vencimiento")
     void pendienteVencido() {
         IntentoPago intento = intento(VIGENCIA.plusMinutes(1), true);
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
 
         PagoEnLinea pago = servicio.confirmar(intento.id(), CLIENTE);
 
         assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
         assertThat(pago.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_VENCIDO);
+    }
+
+    @Test
+    @DisplayName("pago en marcha: responde PENDIENTE sin URL y con el motivo, aunque el intento sea más viejo que la vigencia")
+    void enProcesoNoVence() {
+        IntentoPago intento = intento(VIGENCIA.plusHours(5), true);
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
+
+        PagoEnLinea pago = servicio.confirmar(intento.id(), CLIENTE);
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(pago.urlPago()).isNull();
+        assertThat(pago.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_EN_PROCESO);
+        assertThat(intento.estaPendiente()).isTrue();
+        assertThat(intentos.guardados).isZero();
+        verifyNoInteractions(publicador);
+    }
+
+    @Test
+    @DisplayName("sin pago pero con un intento fallido: PENDIENTE con la URL y el motivo del último fallo")
+    void pendienteConFallo() {
+        IntentoPago intento = intento(Duration.ofMinutes(5), true);
+        when(pasarela.consultarCobro(intento.id()))
+                .thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, "Tarjeta rechazada"));
+
+        PagoEnLinea pago = servicio.confirmar(intento.id(), CLIENTE);
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(pago.urlPago()).isEqualTo("https://pago/trx1");
+        assertThat(pago.motivo()).isEqualTo("Tarjeta rechazada");
     }
 
     @Test
@@ -206,7 +235,7 @@ class ConfirmarPagoEnLineaServiceTest {
     @DisplayName("pasarela caída: se lanza PasarelaNoDisponibleException y el intento queda sin cambios")
     void pasarelaCaida() {
         IntentoPago intento = intento(Duration.ofMinutes(5), true);
-        when(pasarela.consultarCobro("trx1")).thenThrow(new PasarelaNoDisponibleException());
+        when(pasarela.consultarCobro(intento.id())).thenThrow(new PasarelaNoDisponibleException());
 
         assertThatThrownBy(() -> servicio.confirmar(intento.id(), CLIENTE))
                 .isInstanceOf(PasarelaNoDisponibleException.class);
@@ -234,7 +263,7 @@ class ConfirmarPagoEnLineaServiceTest {
         // El mensaje solo repite el identificador que pidió el cliente: no delata si el intento existe.
         assertThat(mensajeDeNoEncontrado(ajeno.id(), OTRO)).isEqualTo("No existe el intento de pago " + ajeno.id());
         assertThat(mensajeDeNoEncontrado(inexistente, CLIENTE)).isEqualTo("No existe el intento de pago " + inexistente);
-        verify(pasarela, never()).consultarCobro(anyString());
+        verify(pasarela, never()).consultarCobro(any());
         assertThat(ajeno.estaPendiente()).isTrue();
     }
 

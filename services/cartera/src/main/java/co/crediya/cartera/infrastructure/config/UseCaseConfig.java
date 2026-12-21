@@ -149,7 +149,8 @@ class UseCaseConfig {
             return new PagoEnLineaDeshabilitadoService();
         }
         return new IniciarPagoEnLineaService(creditos, intentos, pasarela.getObject(), reloj, confirmador.getObject(),
-                pagos.urlRetorno(), pagos.esperaIntentoSinCobro());
+                pagos.urlRetorno(), pagos.esperaIntentoSinCobro(), pagos.vigenciaIntento(),
+                pagos.vigenciaPagoEfectivo());
     }
 
     /**

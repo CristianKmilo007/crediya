@@ -64,6 +64,8 @@ class IniciarPagoEnLineaServiceTest {
     private static final Duration ESPERA = Duration.ofSeconds(60);
     /** Vigencia de un intento pendiente con cobro: pasada, se da por vencido. */
     private static final Duration VIGENCIA = Duration.ofMinutes(60);
+    /** Plazo para pagar en efectivo, contado desde que se crea el intento. */
+    private static final Duration VIGENCIA_EFECTIVO = Duration.ofHours(24);
 
     @Mock
     CreditoRepositoryPort creditos;
@@ -131,7 +133,7 @@ class IniciarPagoEnLineaServiceTest {
                 new AplicarPagoService(creditos, publicador, RELOJ), RELOJ);
         ConfirmadorDeCobros confirmador = new ConfirmadorDeCobros(pasarela, aplicarResultado, VIGENCIA);
         servicio = new IniciarPagoEnLineaService(creditos, intentos, pasarela, RELOJ, confirmador,
-                "http://localhost:8080/", ESPERA);
+                "http://localhost:8080/", ESPERA, VIGENCIA, VIGENCIA_EFECTIVO);
     }
 
     private static Credito credito(ClienteId cliente) {
@@ -178,6 +180,9 @@ class IniciarPagoEnLineaServiceTest {
         assertThat(solicitud.getValue().urlRetorno()).isEqualTo("http://localhost:8080/creditos/pagos/" + guardado.id());
         assertThat(solicitud.getValue().pagador().clienteId()).isEqualTo(CLIENTE);
         assertThat(solicitud.getValue().pagador().nombre()).isEqualTo("Ana Pérez");
+        // La aplicación calcula los dos plazos a partir de la creación del intento; el adaptador solo los formatea.
+        assertThat(solicitud.getValue().cierraPagina()).isEqualTo(AHORA.plus(VIGENCIA));
+        assertThat(solicitud.getValue().plazoEfectivo()).isEqualTo(AHORA.plus(VIGENCIA_EFECTIVO));
         assertThat(solicitud.getValue().descripcion())
                 .isEqualTo("CrediYa - cuota 1 del crédito " + credito.id().valor().toString().substring(0, 8));
 
@@ -196,7 +201,7 @@ class IniciarPagoEnLineaServiceTest {
         when(pasarela.nombre()).thenReturn("openpay");
         when(pasarela.crearCobro(any())).thenReturn(new CobroCreado("trx1", "https://pago/trx1"));
         PagoEnLinea primero = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.consultarCobro(primero.intentoId())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
 
         PagoEnLinea segundo = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
 
@@ -350,7 +355,7 @@ class IniciarPagoEnLineaServiceTest {
     void reutilizarConCobroCompletado() {
         Credito credito = creditoPropio();
         IntentoPago existente = pendienteConCobro(credito, Duration.ofMinutes(5));
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
+        when(pasarela.consultarCobro(existente.id())).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
 
         PagoEnLinea pago = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
 
@@ -369,7 +374,7 @@ class IniciarPagoEnLineaServiceTest {
     void reutilizarConCobroRechazado() {
         Credito credito = creditoPropio();
         IntentoPago existente = pendienteConCobro(credito, Duration.ofMinutes(5));
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "Fondos insuficientes"));
+        when(pasarela.consultarCobro(existente.id())).thenReturn(new ResultadoCobro(EstadoCobro.RECHAZADO, "Fondos insuficientes"));
         when(pasarela.nombre()).thenReturn("openpay");
         when(pasarela.crearCobro(any())).thenReturn(new CobroCreado("trx2", "https://pago/trx2"));
 
@@ -389,7 +394,7 @@ class IniciarPagoEnLineaServiceTest {
     void reutilizarPendienteVigente() {
         Credito credito = creditoPropio();
         IntentoPago existente = pendienteConCobro(credito, VIGENCIA.minusMinutes(1));
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.consultarCobro(existente.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
 
         PagoEnLinea pago = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
 
@@ -406,7 +411,7 @@ class IniciarPagoEnLineaServiceTest {
     void reutilizarPendienteVencido() {
         Credito credito = creditoPropio();
         IntentoPago existente = pendienteConCobro(credito, VIGENCIA.plusMinutes(1));
-        when(pasarela.consultarCobro("trx1")).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.consultarCobro(existente.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
         when(pasarela.nombre()).thenReturn("openpay");
         when(pasarela.crearCobro(any())).thenReturn(new CobroCreado("trx2", "https://pago/trx2"));
 
@@ -419,11 +424,84 @@ class IniciarPagoEnLineaServiceTest {
     }
 
     @Test
+    @DisplayName("reutilizar, pago en marcha (PSE o tarjeta): PENDIENTE sin URL y con el motivo, sin crear otra página ni vencer el intento")
+    void reutilizarConPagoEnMarcha() {
+        Credito credito = creditoPropio();
+        // Más viejo que la vigencia: un pago en marcha no vence por edad.
+        IntentoPago existente = pendienteConCobro(credito, VIGENCIA.plusHours(3));
+        when(pasarela.consultarCobro(existente.id())).thenReturn(new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
+
+        PagoEnLinea pago = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
+
+        assertThat(pago.intentoId()).isEqualTo(existente.id());
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(pago.urlPago()).isNull();
+        assertThat(pago.motivo())
+                .isEqualTo("Tiene un pago en curso. Espere unos minutos a que se confirme y vuelva a consultar.");
+        assertThat(existente.estaPendiente()).isTrue();
+        verify(pasarela, never()).crearCobro(any());
+        assertThat(intentos.fotos).isEmpty();
+        assertThat(intentos.guardados).containsExactly(existente);
+    }
+
+    @Test
+    @DisplayName("reutilizar, pago en efectivo en marcha: PENDIENTE sin URL y con el motivo que dice hasta cuándo pagar en una tienda")
+    void reutilizarConEfectivoEnMarcha() {
+        Credito credito = creditoPropio();
+        IntentoPago existente = pendienteConCobro(credito, Duration.ofMinutes(5));
+        // AHORA es 2026-12-17T10:00Z: 5 h después son las 15:00Z, es decir 10:00 a. m. en Bogotá.
+        when(pasarela.consultarCobro(existente.id())).thenReturn(
+                new ResultadoCobro(EstadoCobro.EN_PROCESO, null, AHORA.plus(Duration.ofHours(30))));
+
+        PagoEnLinea pago = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(pago.urlPago()).isNull();
+        // 10:00Z + 30 h = 2026-12-18T16:00Z, que son las 11:00 a. m. en Bogotá.
+        assertThat(pago.motivo()).isEqualTo("Tiene un pago en efectivo en curso. "
+                + "Puede pagarlo en una tienda hasta el 18 de diciembre a las 11:00 a. m.");
+        verify(pasarela, never()).crearCobro(any());
+    }
+
+    @Test
+    @DisplayName("reutilizar, sin pago pero con un intento fallido: se reutiliza la página y la respuesta lleva el motivo del fallo")
+    void reutilizarConUnFallo() {
+        Credito credito = creditoPropio();
+        IntentoPago existente = pendienteConCobro(credito, Duration.ofMinutes(10));
+        when(pasarela.consultarCobro(existente.id()))
+                .thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, "Fondos insuficientes"));
+
+        PagoEnLinea pago = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
+
+        assertThat(pago.intentoId()).isEqualTo(existente.id());
+        assertThat(pago.urlPago()).isEqualTo("https://pago/trx1");
+        assertThat(pago.motivo()).isEqualTo("Fondos insuficientes");
+        verify(pasarela, never()).crearCobro(any());
+    }
+
+    @Test
+    @DisplayName("reutilizar, con un intento fallido y pasada la vigencia: vence y se crea un intento nuevo")
+    void reutilizarConUnFalloVencido() {
+        Credito credito = creditoPropio();
+        IntentoPago existente = pendienteConCobro(credito, VIGENCIA.plusMinutes(1));
+        when(pasarela.consultarCobro(existente.id()))
+                .thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, "Fondos insuficientes"));
+        when(pasarela.nombre()).thenReturn("openpay");
+        when(pasarela.crearCobro(any())).thenReturn(new CobroCreado("trx2", "https://pago/trx2"));
+
+        PagoEnLinea pago = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
+
+        assertThat(existente.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(existente.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_VENCIDO);
+        assertThat(pago.urlPago()).isEqualTo("https://pago/trx2");
+    }
+
+    @Test
     @DisplayName("reutilizar con la pasarela caída: se lanza PasarelaNoDisponibleException y no se cambia nada")
     void reutilizarConPasarelaCaida() {
         Credito credito = creditoPropio();
         IntentoPago existente = pendienteConCobro(credito, Duration.ofMinutes(5));
-        when(pasarela.consultarCobro("trx1")).thenThrow(new PasarelaNoDisponibleException());
+        when(pasarela.consultarCobro(existente.id())).thenThrow(new PasarelaNoDisponibleException());
 
         assertThatThrownBy(() -> servicio.iniciar(credito.id(), CLIENTE, "Ana", 1))
                 .isInstanceOf(PasarelaNoDisponibleException.class);

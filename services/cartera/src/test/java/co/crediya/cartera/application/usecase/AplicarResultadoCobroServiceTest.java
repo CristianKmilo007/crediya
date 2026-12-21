@@ -218,6 +218,101 @@ class AplicarResultadoCobroServiceTest {
     }
 
     @Test
+    @DisplayName("sin pago todavía pero con un intento fallido: sigue PENDIENTE con la URL y el motivo del último fallo, sin guardar")
+    void pendienteConMotivoDelUltimoFallo() {
+        IntentoPago intento = pendiente(Duration.ofMinutes(10));
+
+        Confirmado confirmado = servicio.aplicar(intento.id(), COBRO,
+                resultado(EstadoCobro.PENDIENTE, "Fondos insuficientes"), VIGENCIA);
+
+        assertThat(confirmado.cambio()).isFalse();
+        assertThat(confirmado.pago().estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(confirmado.pago().urlPago()).isEqualTo("https://pago/" + COBRO);
+        assertThat(confirmado.pago().motivo()).isEqualTo("Fondos insuficientes");
+        // El motivo es solo para la respuesta: el intento en la base de datos no cambia.
+        assertThat(intento.motivo()).isNull();
+        assertThat(intentos.guardados).isZero();
+    }
+
+    @Test
+    @DisplayName("sin pago todavía, con un fallo y pasada la vigencia: el intento vence (RECHAZADO) como cualquier pendiente")
+    void pendienteConFalloPeroVencido() {
+        IntentoPago intento = pendiente(VIGENCIA.plusSeconds(1));
+
+        Confirmado confirmado = servicio.aplicar(intento.id(), COBRO,
+                resultado(EstadoCobro.PENDIENTE, "Fondos insuficientes"), VIGENCIA);
+
+        assertThat(confirmado.cambio()).isTrue();
+        assertThat(confirmado.pago().estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(confirmado.pago().motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_VENCIDO);
+    }
+
+    @Test
+    @DisplayName("pago en marcha sin plazo (PSE o tarjeta): PENDIENTE sin URL y con el motivo genérico, sin guardar")
+    void enProcesoSinPlazo() {
+        IntentoPago intento = pendiente(Duration.ofMinutes(10));
+
+        Confirmado confirmado = servicio.aplicar(intento.id(), COBRO, resultado(EstadoCobro.EN_PROCESO, null), VIGENCIA);
+
+        assertThat(confirmado.cambio()).isFalse();
+        assertThat(confirmado.pago().estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(confirmado.pago().urlPago()).isNull();
+        assertThat(confirmado.pago().motivo())
+                .isEqualTo("Tiene un pago en curso. Espere unos minutos a que se confirme y vuelva a consultar.");
+        assertThat(intento.estaPendiente()).isTrue();
+        assertThat(intentos.guardados).isZero();
+        verifyNoInteractions(creditos, publicador);
+    }
+
+    @Test
+    @DisplayName("pago en efectivo en marcha con plazo vigente: el motivo dice hasta cuándo pagar, en hora de Bogotá")
+    void enProcesoConPlazoDeEfectivo() {
+        IntentoPago intento = pendiente(Duration.ofMinutes(10));
+        // 20:04 UTC es 15:04 en Bogotá (UTC-5).
+        ResultadoCobro enTienda = new ResultadoCobro(EstadoCobro.EN_PROCESO, null, Instant.parse("2026-12-22T20:04:00Z"));
+
+        Confirmado confirmado = servicio.aplicar(intento.id(), COBRO, enTienda, VIGENCIA);
+
+        assertThat(confirmado.cambio()).isFalse();
+        assertThat(confirmado.pago().urlPago()).isNull();
+        assertThat(confirmado.pago().motivo()).isEqualTo(
+                "Tiene un pago en efectivo en curso. Puede pagarlo en una tienda hasta el 22 de diciembre a las 3:04 p. m.");
+    }
+
+    @Test
+    @DisplayName("el plazo en efectivo de la mañana usa «a. m.» y hora sin cero a la izquierda")
+    void plazoDeEfectivoPorLaManana() {
+        // 14:09 UTC del 3 de enero es 09:09 en Bogotá.
+        String motivo = AplicarResultadoCobroService.motivoEnProceso(new ResultadoCobro(EstadoCobro.EN_PROCESO, null,
+                Instant.parse("2027-01-03T14:09:00Z")), AHORA);
+
+        assertThat(motivo).endsWith("hasta el 3 de enero a las 9:09 a. m.");
+    }
+
+    @Test
+    @DisplayName("pago en efectivo en marcha con el plazo ya vencido: se usa el motivo genérico")
+    void enProcesoConPlazoVencido() {
+        ResultadoCobro vencido = new ResultadoCobro(EstadoCobro.EN_PROCESO, null, AHORA.minusSeconds(1));
+
+        assertThat(AplicarResultadoCobroService.motivoEnProceso(vencido, AHORA))
+                .isEqualTo(AplicarResultadoCobroService.MOTIVO_EN_PROCESO);
+    }
+
+    @Test
+    @DisplayName("un pago en marcha nunca vence por edad: un intento mucho más viejo que la vigencia sigue PENDIENTE")
+    void enProcesoNoVencePorEdad() {
+        IntentoPago intento = pendiente(VIGENCIA.multipliedBy(30));
+
+        Confirmado confirmado = servicio.aplicar(intento.id(), COBRO, resultado(EstadoCobro.EN_PROCESO, null), VIGENCIA);
+
+        assertThat(confirmado.cambio()).isFalse();
+        assertThat(confirmado.pago().estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(intento.estaPendiente()).isTrue();
+        assertThat(intento.motivo()).isNull();
+        assertThat(intentos.guardados).isZero();
+    }
+
+    @Test
     @DisplayName("segunda comprobación: si otra confirmación ya aprobó el intento mientras se consultaba, no se aplica de nuevo")
     void otraConfirmacionGanoLaCarrera() {
         IntentoPago intento = pendiente(Duration.ofMinutes(5));

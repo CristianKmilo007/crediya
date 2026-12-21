@@ -6,6 +6,9 @@ import co.crediya.cartera.application.port.in.ReconciliarPagosEnLineaUseCase;
 import co.crediya.cartera.application.port.out.PasarelaNoDisponibleException;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort.EstadoCobro;
+import co.crediya.cartera.domain.IntentoPagoId;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -75,17 +78,17 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         }
 
         @Override
-        public ResultadoCobro consultarCobro(String transaccionId) {
+        public ResultadoCobro consultarCobro(IntentoPagoId referencia) {
             consultas.incrementAndGet();
             if (fallarConsultas.get()) {
                 throw new PasarelaNoDisponibleException();
             }
-            return resultados.getOrDefault(transaccionId, new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+            return resultados.getOrDefault(referencia.toString(), new ResultadoCobro(EstadoCobro.PENDIENTE, null));
         }
 
-        /** Fija lo que la pasarela responderá al consultar el cobro de ese intento (el último {@code crearCobro}). */
-        void responder(String transaccionId, EstadoCobro estado, String motivo) {
-            resultados.put(transaccionId, new ResultadoCobro(estado, motivo));
+        /** Fija lo que la pasarela responderá al consultar los cobros de ese intento (su referencia es el intento). */
+        void responder(String intentoId, EstadoCobro estado, String motivo) {
+            resultados.put(intentoId, new ResultadoCobro(estado, motivo));
         }
     }
 
@@ -111,12 +114,6 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
 
     private Respuesta confirmar(String intentoId, String token) throws Exception {
         return enviar("POST", "/api/creditos/pagos/intentos/" + intentoId + "/confirmacion", token, null);
-    }
-
-    /** El cobro que la pasarela falsa creó para el intento: su identificador de transacción en la base de datos. */
-    private String cobroDe(String intentoId) {
-        return jdbc.queryForObject("SELECT transaccion_id FROM intentos_pago WHERE id = ?::uuid", String.class,
-                intentoId);
     }
 
     private String estadoDelIntento(String intentoId) {
@@ -173,6 +170,14 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         assertThat(solicitud.referencia().toString()).isEqualTo(intentoId);
         assertThat(solicitud.urlRetorno()).isEqualTo("http://sitio.prueba/creditos/pagos/" + intentoId);
         assertThat(solicitud.valor().valor()).isEqualByComparingTo("936496.68");
+        // Los plazos salen de la creación del intento: la página cierra a la hora (vigencia-intento) y el efectivo a las 24 h.
+        Instant creado = jdbc.queryForObject("SELECT creado_en FROM intentos_pago WHERE id = ?::uuid",
+                java.sql.Timestamp.class, intentoId).toInstant();
+        // La base de datos guarda microsegundos y el reloj nanosegundos: se compara con 1 ms de tolerancia.
+        assertThat(Duration.between(creado, solicitud.cierraPagina())).isCloseTo(Duration.ofMinutes(60),
+                Duration.ofMillis(1));
+        assertThat(Duration.between(creado, solicitud.plazoEfectivo())).isCloseTo(Duration.ofHours(24),
+                Duration.ofMillis(1));
         assertThat(solicitud.pagador().clienteId().valor()).isEqualTo(cliente);
 
         // En la base: un solo intento pendiente con el cobro registrado, y la cuota sigue sin pagar.
@@ -248,7 +253,7 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         UUID creditoId = crearCredito(cliente);
         String token = tokenCliente(cliente);
         String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
-        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+        pasarelaFalsa.responder(intentoId, EstadoCobro.APROBADO, null);
 
         Respuesta primera = confirmar(intentoId, token);
 
@@ -285,7 +290,7 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         UUID creditoId = crearCredito(cliente);
         String token = tokenCliente(cliente);
         String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
-        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+        pasarelaFalsa.responder(intentoId, EstadoCobro.APROBADO, null);
 
         ExecutorService hilos = Executors.newFixedThreadPool(2);
         try {
@@ -311,7 +316,7 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         UUID creditoId = crearCredito(cliente);
         String token = tokenCliente(cliente);
         String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
-        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+        pasarelaFalsa.responder(intentoId, EstadoCobro.APROBADO, null);
         // Antes de la edad mínima (2 min) el reconciliador no lo mira: se lo envejece 10 minutos.
         jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '10 minutes' WHERE id = ?::uuid",
                 intentoId);
@@ -338,7 +343,7 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         UUID creditoId = crearCredito(cliente);
         String token = tokenCliente(cliente);
         String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
-        // Más viejo que la vigencia (60 min) y dentro de la ventana (24 h); la pasarela sigue diciendo "pendiente".
+        // Más viejo que la vigencia (60 min) y dentro de la ventana (48 h); la pasarela sigue diciendo "pendiente".
         jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '2 hours' WHERE id = ?::uuid", intentoId);
 
         reconciliador.reconciliar();
@@ -360,7 +365,7 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         UUID creditoId = crearCredito(cliente);
         String token = tokenCliente(cliente);
         String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
-        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.RECHAZADO, "Fondos insuficientes");
+        pasarelaFalsa.responder(intentoId, EstadoCobro.RECHAZADO, "Fondos insuficientes");
 
         Respuesta rechazo = confirmar(intentoId, token);
 
@@ -394,13 +399,50 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
     }
 
     @Test
+    @DisplayName("con un pago en marcha: confirmar e iniciar responden PENDIENTE sin URL y con motivo, sin crear otra página ni vencer el intento")
+    void conUnPagoEnMarcha() throws Exception {
+        String cliente = clienteUnico("MARC");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        // Más viejo que la vigencia: un pago en marcha no vence por edad.
+        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '2 hours' WHERE id = ?::uuid", intentoId);
+        pasarelaFalsa.responder(intentoId, EstadoCobro.EN_PROCESO, null);
+        int antes = pasarelaFalsa.cobrosCreados.get();
+
+        Respuesta confirmacion = confirmar(intentoId, token);
+        Respuesta reinicio = pagarEnLinea(creditoId, 1, token);
+
+        for (Respuesta respuesta : new Respuesta[] {confirmacion, reinicio}) {
+            assertThat(respuesta.estado()).as(respuesta.texto()).isEqualTo(200);
+            assertThat(respuesta.json().get("intentoId").asString()).isEqualTo(intentoId);
+            assertThat(respuesta.json().get("estado").asString()).isEqualTo("PENDIENTE");
+            assertThat(respuesta.json().get("urlPago").isNull()).isTrue();
+            assertThat(respuesta.json().get("motivo").asString()).startsWith("Tiene un pago en curso.");
+        }
+        assertThat(pasarelaFalsa.cobrosCreados.get()).isEqualTo(antes);
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("PENDIENTE");
+        assertThat(estadoDeLaCuota(creditoId, 1, token)).isEqualTo("PENDIENTE");
+
+        // El reconciliador tampoco lo vence, por viejo que sea.
+        reconciliador.reconciliar();
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("PENDIENTE");
+
+        // Cuando la pasarela lo completa, la siguiente confirmación aplica el pago una sola vez.
+        pasarelaFalsa.responder(intentoId, EstadoCobro.APROBADO, null);
+        Respuesta aprobado = confirmar(intentoId, token);
+        assertThat(aprobado.json().get("estado").asString()).isEqualTo("APROBADO");
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+    }
+
+    @Test
     @DisplayName("iniciar de nuevo cuando el cobro ya se completó: 200 APROBADO sin URL de pago y el pago aplicado una vez")
     void iniciarConElCobroYaCompletado() throws Exception {
         String cliente = clienteUnico("REUS");
         UUID creditoId = crearCredito(cliente);
         String token = tokenCliente(cliente);
         String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
-        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+        pasarelaFalsa.responder(intentoId, EstadoCobro.APROBADO, null);
         int cobrosAntes = pasarelaFalsa.cobrosCreados.get();
 
         Respuesta respuesta = pagarEnLinea(creditoId, 1, token);
@@ -466,7 +508,7 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         UUID creditoId = crearCredito(cliente);
         String token = tokenCliente(cliente);
         String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
-        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+        pasarelaFalsa.responder(intentoId, EstadoCobro.APROBADO, null);
         // La cuota se paga por otro camino (por ejemplo, el pago simulado de antes de cambiar de modo).
         jdbc.update("UPDATE cuotas SET estado = 'PAGADA', pagada_en = now() WHERE credito_id = ? AND numero = 1",
                 creditoId);

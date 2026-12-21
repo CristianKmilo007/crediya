@@ -2,9 +2,16 @@ package co.crediya.cartera.infrastructure.adapter.out.pasarela;
 
 import co.crediya.cartera.application.port.out.PasarelaNoDisponibleException;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort;
+import co.crediya.cartera.domain.IntentoPagoId;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.http.HttpClient;
+import java.time.Instant;
+import java.time.OffsetDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -32,9 +39,13 @@ import tools.jackson.databind.json.JsonMapper;
  * <p>Usa dos llamadas de la API, ambas autenticadas con la llave privada como usuario de HTTP Basic y contraseña
  * vacía:
  * <ul>
- *   <li>{@code POST /v1/{merchantId}/charges}: crea un cobro con tarjeta y redirección ({@code confirm=false}); la
- *       respuesta trae el identificador del cobro y la URL del formulario de pago.</li>
- *   <li>{@code GET /v1/{merchantId}/charges/{id}}: consulta el estado del cobro.</li>
+ *   <li>{@code POST /v1/{merchantId}/checkouts}: crea la página de pago de Openpay (Webcheckout), donde el cliente
+ *       elige tarjeta, PSE o efectivo en un punto de pago; la respuesta trae el identificador de la página y su
+ *       enlace ({@code checkout_link}). Openpay no crea ningún cobro hasta que el cliente paga.</li>
+ *   <li>{@code GET /v1/{merchantId}/charges?order_id=...}: lista los cobros de un intento (el {@code order_id} es el
+ *       identificador del intento) y el adaptador los resume en un solo resultado. Openpay no documenta una consulta
+ *       ni una cancelación de la página de pago, por eso se pregunta por los cobros que genera. Sirve también para los
+ *       intentos antiguos, que se crearon con un cobro de tarjeta cuyo {@code order_id} es el mismo.</li>
  * </ul>
  *
  * <p>Cualquier error de la pasarela (HTTP 4xx o 5xx, red, tiempo agotado o respuesta incompleta) se traduce a
@@ -57,10 +68,21 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
     static final int MAX_DESCRIPCION = 250;
     /** Longitud máxima del nombre del cliente que acepta Openpay. */
     static final int MAX_NOMBRE = 100;
-    /** Nombre que se envía cuando el token del cliente no trae el suyo. */
-    static final String NOMBRE_GENERICO = "Cliente CrediYa";
     private static final String MOTIVO_RECHAZADO = "El cobro no se pudo completar";
     private static final String MOTIVO_REVERTIDO = "El cobro fue revertido por la pasarela";
+    /** Apellido que se envía cuando el nombre del cliente trae una sola palabra: Openpay exige nombre y apellido. */
+    static final String APELLIDO_GENERICO = "CrediYa";
+    /** Nombre que se envía cuando el token del cliente no trae el suyo (junto con {@link #APELLIDO_GENERICO}). */
+    static final String NOMBRE_SIN_DATOS = "Cliente";
+    /** Cuántos cobros por intento se piden a Openpay; un intento rara vez tiene más que unos pocos reintentos. */
+    static final int MAX_COBROS_CONSULTADOS = 20;
+    /** Zona horaria con que se formatean los plazos que se envían a Openpay (Colombia, UTC-5 todo el año). */
+    static final ZoneId ZONA_COLOMBIA = ZoneId.of("America/Bogota");
+    /** Formato de {@code expiration_date}, tal como lo muestra la documentación de Openpay: {@code 2026-10-31 18:31}. */
+    private static final DateTimeFormatter FORMATO_CIERRE_PAGINA = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
+    /** Formato alterno del {@code due_date} que devuelve Openpay: el desfase sin dos puntos ({@code -0500}). */
+    private static final DateTimeFormatter FORMATO_PLAZO_SIN_DOS_PUNTOS =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss[.SSS]XX");
 
     private final String merchantId;
     private final String dominioCorreoClientes;
@@ -97,48 +119,116 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
 
     @Override
     public CobroCreado crearCobro(SolicitudCobro solicitud) {
-        String cuerpoRespuesta = ejecutar("crear el cobro", () -> cliente.post()
-                .uri("/v1/{merchantId}/charges", merchantId)
+        String cuerpoRespuesta = ejecutar("crear la página de pago", () -> cliente.post()
+                .uri("/v1/{merchantId}/checkouts", merchantId)
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(cuerpoDelCobro(solicitud))
+                .body(cuerpoDeLaPagina(solicitud))
                 .retrieve()
                 .body(String.class));
         JsonNode respuesta = leer(cuerpoRespuesta);
         String id = texto(respuesta.path("id"));
-        String url = texto(respuesta.path("payment_method").path("url"));
+        String url = texto(respuesta.path("checkout_link"));
         if (id == null || url == null) {
-            LOG.warn("Openpay respondió al crear el cobro sin identificador o sin URL de pago");
+            LOG.warn("Openpay respondió al crear la página de pago sin identificador o sin enlace de pago");
             throw new PasarelaNoDisponibleException();
         }
         return new CobroCreado(id, url);
     }
 
     @Override
-    public ResultadoCobro consultarCobro(String transaccionId) {
-        String cuerpoRespuesta = ejecutar("consultar el cobro", () -> cliente.get()
-                .uri("/v1/{merchantId}/charges/{id}", merchantId, transaccionId)
+    public ResultadoCobro consultarCobro(IntentoPagoId referencia) {
+        String cuerpoRespuesta = ejecutar("consultar los cobros", () -> cliente.get()
+                .uri("/v1/{merchantId}/charges?order_id={orderId}&limit={limite}", merchantId, referencia.toString(),
+                        MAX_COBROS_CONSULTADOS)
                 .retrieve()
                 .body(String.class));
-        JsonNode respuesta = leer(cuerpoRespuesta);
-        String estado = texto(respuesta.path("status"));
-        if (estado == null) {
-            LOG.warn("Openpay respondió al consultar el cobro sin estado; se trata como pendiente");
-            return new ResultadoCobro(EstadoCobro.PENDIENTE, null);
+        JsonNode cobros = leer(cuerpoRespuesta);
+        if (!cobros.isArray()) {
+            LOG.warn("Openpay respondió a la consulta de cobros con algo que no es una lista");
+            throw new PasarelaNoDisponibleException();
         }
-        return switch (estado) {
-            case "completed" -> new ResultadoCobro(EstadoCobro.APROBADO, null);
-            case "failed", "cancelled" -> {
-                String motivo = texto(respuesta.path("error_message"));
-                yield new ResultadoCobro(EstadoCobro.RECHAZADO, motivo != null ? motivo : MOTIVO_RECHAZADO);
+        return resumir(cobros);
+    }
+
+    /**
+     * Resume los cobros de un intento (Openpay los devuelve del más nuevo al más viejo) en un solo resultado:
+     * <ol>
+     *   <li>algún cobro {@code completed}: APROBADO;</li>
+     *   <li>si no, algún cobro {@code refunded} o {@code chargeback_accepted}: RECHAZADO (revertido);</li>
+     *   <li>si no, algún cobro en curso ({@code in_progress}, {@code charge_pending}, {@code chargeback_pending} o un
+     *       estado que no se conoce, con un aviso): EN_PROCESO; si es un cobro en tienda, con su {@code due_date};</li>
+     *   <li>si no (ningún cobro, o solo {@code failed} o {@code cancelled}): PENDIENTE. Un intento fallido no cierra
+     *       el intento de pago: el cliente puede reintentar en la misma página hasta que venza. Si hubo fallos, el
+     *       motivo es el mensaje del más reciente.</li>
+     * </ol>
+     */
+    private ResultadoCobro resumir(JsonNode cobros) {
+        boolean enCurso = false;
+        boolean revertido = false;
+        boolean huboFallos = false;
+        String motivoFallo = null;
+        Instant plazoEfectivo = null;
+        for (JsonNode cobro : cobros) {
+            String estado = texto(cobro.path("status"));
+            if ("completed".equals(estado)) {
+                LOG.info("Openpay informa un cobro completado (cobro {})", texto(cobro.path("id")));
+                return new ResultadoCobro(EstadoCobro.APROBADO, null);
             }
-            case "refunded", "chargeback_accepted" -> new ResultadoCobro(EstadoCobro.RECHAZADO, MOTIVO_REVERTIDO);
-            case "charge_pending", "in_progress", "chargeback_pending" ->
-                    new ResultadoCobro(EstadoCobro.PENDIENTE, null);
-            default -> {
-                LOG.warn("Openpay devolvió un estado de cobro desconocido ({}); se trata como pendiente", estado);
-                yield new ResultadoCobro(EstadoCobro.PENDIENTE, null);
+            if (estado == null) {
+                LOG.warn("Openpay devolvió un cobro sin estado; se trata como un pago en curso");
+                enCurso = true;
+                continue;
             }
-        };
+            switch (estado) {
+                case "refunded", "chargeback_accepted" -> revertido = true;
+                case "failed", "cancelled" -> {
+                    // La lista viene del más nuevo al más viejo: el primer fallo es el más reciente.
+                    if (!huboFallos) {
+                        motivoFallo = texto(cobro.path("error_message"));
+                    }
+                    huboFallos = true;
+                }
+                case "in_progress", "charge_pending", "chargeback_pending" -> {
+                    enCurso = true;
+                    if (plazoEfectivo == null && "store".equals(texto(cobro.path("method")))) {
+                        plazoEfectivo = plazoDelCobro(cobro);
+                    }
+                }
+                default -> {
+                    LOG.warn("Openpay devolvió un estado de cobro desconocido ({}); se trata como un pago en curso",
+                            estado);
+                    enCurso = true;
+                }
+            }
+        }
+        if (revertido) {
+            return new ResultadoCobro(EstadoCobro.RECHAZADO, MOTIVO_REVERTIDO);
+        }
+        if (enCurso) {
+            return new ResultadoCobro(EstadoCobro.EN_PROCESO, null, plazoEfectivo);
+        }
+        if (huboFallos) {
+            return new ResultadoCobro(EstadoCobro.PENDIENTE, motivoFallo != null ? motivoFallo : MOTIVO_RECHAZADO);
+        }
+        return new ResultadoCobro(EstadoCobro.PENDIENTE, null);
+    }
+
+    /** El {@code due_date} de un cobro en tienda, o {@code null} (con un aviso) si falta o no se puede interpretar. */
+    private static Instant plazoDelCobro(JsonNode cobro) {
+        String texto = texto(cobro.path("due_date"));
+        if (texto == null) {
+            return null;
+        }
+        try {
+            return OffsetDateTime.parse(texto).toInstant();
+        } catch (DateTimeParseException conDosPuntos) {
+            try {
+                return OffsetDateTime.parse(texto, FORMATO_PLAZO_SIN_DOS_PUNTOS).toInstant();
+            } catch (DateTimeParseException ignorada) {
+                LOG.warn("Openpay devolvió un due_date que no se pudo interpretar; se ignora");
+                return null;
+            }
+        }
     }
 
     // ---- Armado de la solicitud ----
@@ -159,33 +249,51 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
     }
 
     /**
-     * Cuerpo JSON del cobro. {@code amount} sale en pesos enteros, redondeado hacia arriba (véase
-     * {@link #montoEnPesosEnteros(BigDecimal)}).
+     * Cuerpo JSON de la página de pago. {@code amount} sale en pesos enteros, redondeado hacia arriba (véase
+     * {@link #montoEnPesosEnteros(BigDecimal)}). Los dos plazos los calcula la aplicación y aquí solo se les da el
+     * formato que pide Openpay, en hora de Colombia:
+     * <ul>
+     *   <li>{@code expiration_date}: cuándo se cierra la página, {@code yyyy-MM-dd HH:mm}; se truncan los segundos para
+     *       que la página nunca cierre después que el intento;</li>
+     *   <li>{@code due_date}: plazo para pagar en efectivo en una tienda, ISO 8601 con desfase, por ejemplo
+     *       {@code 2026-12-22T15:04:00-05:00}.</li>
+     * </ul>
      */
-    private Map<String, Object> cuerpoDelCobro(SolicitudCobro solicitud) {
+    private Map<String, Object> cuerpoDeLaPagina(SolicitudCobro solicitud) {
+        String[] nombreCompleto = nombreYApellido(solicitud.pagador().nombre());
         Map<String, Object> datosCliente = new LinkedHashMap<>();
-        datosCliente.put("name", nombreDelCliente(solicitud.pagador().nombre()));
+        datosCliente.put("name", nombreCompleto[0]);
+        datosCliente.put("last_name", nombreCompleto[1]);
         datosCliente.put("email", correoDelCliente(solicitud.pagador().clienteId().valor()));
 
         Map<String, Object> cuerpo = new LinkedHashMap<>();
-        cuerpo.put("method", "card");
         cuerpo.put("amount", montoEnPesosEnteros(solicitud.valor().valor()));
         cuerpo.put("currency", "COP");
         cuerpo.put("iva", "0");
         cuerpo.put("description", recortar(solicitud.descripcion(), MAX_DESCRIPCION));
         cuerpo.put("order_id", solicitud.referencia().toString());
-        cuerpo.put("customer", datosCliente);
-        cuerpo.put("confirm", false);
-        cuerpo.put("send_email", false);
         cuerpo.put("redirect_url", solicitud.urlRetorno());
+        cuerpo.put("customer", datosCliente);
+        cuerpo.put("expiration_date", FORMATO_CIERRE_PAGINA.format(
+                solicitud.cierraPagina().atZone(ZONA_COLOMBIA)));
+        cuerpo.put("due_date", DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(
+                solicitud.plazoEfectivo().truncatedTo(ChronoUnit.SECONDS).atZone(ZONA_COLOMBIA)));
+        cuerpo.put("send_email", "false");
         return cuerpo;
     }
 
-    private static String nombreDelCliente(String nombre) {
+    /**
+     * Separa el nombre completo del token en nombre y apellido, que Openpay pide por separado: el nombre es la primera
+     * palabra y el apellido el resto. Con una sola palabra, el apellido es {@value #APELLIDO_GENERICO}; sin nombre, se
+     * usa {@value #NOMBRE_SIN_DATOS} {@value #APELLIDO_GENERICO}. Cada parte se recorta al máximo de Openpay.
+     */
+    private static String[] nombreYApellido(String nombre) {
         if (nombre == null || nombre.isBlank()) {
-            return NOMBRE_GENERICO;
+            return new String[] {NOMBRE_SIN_DATOS, APELLIDO_GENERICO};
         }
-        return recortar(nombre.strip(), MAX_NOMBRE);
+        String[] partes = nombre.strip().split("\\s+", 2);
+        String apellido = partes.length > 1 ? partes[1].replaceAll("\\s+", " ") : APELLIDO_GENERICO;
+        return new String[] {recortar(partes[0], MAX_NOMBRE), recortar(apellido, MAX_NOMBRE)};
     }
 
     /**

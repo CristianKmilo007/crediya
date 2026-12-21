@@ -127,7 +127,7 @@ crediya:
     retencion: 30d
   pagos:
     # Cómo se paga una cuota: "simulada" (por defecto: el cliente confirma un diálogo y la cuota se marca pagada, sin
-    # pasarela) u "openpay" (el cliente paga con tarjeta en el formulario de Openpay). Con "openpay" el pago simulado
+    # pasarela) u "openpay" (el cliente paga en la página de Openpay: tarjeta, PSE o efectivo). Con "openpay" el pago simulado
     # se rechaza, y con "simulada" se rechaza el pago en línea.
     pasarela: ${PAGOS_PASARELA:simulada}
     # Dirección pública del sitio, sin barra final: Openpay devuelve al cliente a <url>/creditos/pagos/<intento>.
@@ -139,6 +139,10 @@ crediya:
     # Cuánto puede esperar un intento pendiente (con cobro) a que el cliente pague. Pasado ese tiempo, si Openpay todavía
     # lo reporta pendiente, se cierra como vencido (RECHAZADO) y el cliente puede empezar un pago nuevo. Mayor que cero.
     vigencia-intento: ${PAGOS_VIGENCIA_INTENTO:60m}
+    # Plazo, desde que se crea el intento, para pagar en efectivo en un punto de pago (el due_date del cobro en efectivo
+    # de Openpay). Un pago en marcha no vence por edad, así que este plazo es el que cierra el pago en efectivo. Mayor que
+    # cero, y la ventana del reconciliador debe superarlo por al menos 1 h (si no, el servicio no arranca).
+    vigencia-pago-efectivo: ${PAGOS_VIGENCIA_PAGO_EFECTIVO:24h}
     # Reconciliador: tarea programada (solo con "openpay") que confirma con Openpay los pagos a los que el cliente no
     # volvió, por ejemplo porque cerró la pestaña antes de la redirección. Todos los valores deben ser mayores que cero.
     reconciliacion:
@@ -148,8 +152,9 @@ crediya:
       intervalo: ${PAGOS_RECONCILIACION_INTERVALO:60s}
       # Un intento se revisa recién cuando tiene al menos esta edad: da tiempo a que el cliente vuelva por su cuenta.
       edad-minima: 2m
-      # Y solo mientras tenga como máximo esta edad. Debe ser mayor que vigencia-intento, para poder cerrar los vencidos.
-      ventana: 24h
+      # Y solo mientras tenga como máximo esta edad. Debe ser mayor que vigencia-intento, para poder cerrar los vencidos,
+      # y superar por al menos 1 h a vigencia-pago-efectivo, para ver los pagos en efectivo hechos hasta su plazo.
+      ventana: 48h
       # Máximo de intentos que se revisan por pasada.
       lote: 20
     openpay:
