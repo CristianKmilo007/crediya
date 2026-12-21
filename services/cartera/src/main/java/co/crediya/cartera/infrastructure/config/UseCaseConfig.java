@@ -2,12 +2,16 @@ package co.crediya.cartera.infrastructure.config;
 
 import co.crediya.cartera.application.port.in.ConfirmarPagoEnLineaUseCase;
 import co.crediya.cartera.application.port.in.DesembolsarCreditoUseCase;
+import co.crediya.cartera.application.port.in.EliminarTarjetaUseCase;
+import co.crediya.cartera.application.port.in.GuardarTarjetaUseCase;
 import co.crediya.cartera.application.port.in.IniciarPagoEnLineaUseCase;
 import co.crediya.cartera.application.port.in.ListarMisCreditosUseCase;
 import co.crediya.cartera.application.port.in.ListarMovimientosUseCase;
+import co.crediya.cartera.application.port.in.ListarTarjetasUseCase;
 import co.crediya.cartera.application.port.in.ObtenerCreditoUseCase;
 import co.crediya.cartera.application.port.in.PagarCuotaUseCase;
 import co.crediya.cartera.application.port.in.ReconciliarPagosEnLineaUseCase;
+import co.crediya.cartera.application.port.out.ClientePasarelaRepositoryPort;
 import co.crediya.cartera.application.port.out.CreditoRepositoryPort;
 import co.crediya.cartera.application.port.out.EventosProcesadosPort;
 import co.crediya.cartera.application.port.out.IdempotenciaPagoPort;
@@ -15,20 +19,26 @@ import co.crediya.cartera.application.port.out.IntentoPagoRepositoryPort;
 import co.crediya.cartera.application.port.out.MovimientoQueryPort;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort;
 import co.crediya.cartera.application.port.out.PublicadorEventosPort;
+import co.crediya.cartera.application.port.out.TarjetasPasarelaPort;
 import co.crediya.cartera.application.usecase.AplicarPagoService;
 import co.crediya.cartera.application.usecase.AplicarResultadoCobroService;
 import co.crediya.cartera.application.usecase.ConfirmadorDeCobros;
 import co.crediya.cartera.application.usecase.ConfirmarPagoEnLineaDeshabilitadoService;
 import co.crediya.cartera.application.usecase.ConfirmarPagoEnLineaService;
 import co.crediya.cartera.application.usecase.DesembolsarCreditoService;
+import co.crediya.cartera.application.usecase.EliminarTarjetaService;
+import co.crediya.cartera.application.usecase.GuardarTarjetaService;
 import co.crediya.cartera.application.usecase.IniciarPagoEnLineaService;
 import co.crediya.cartera.application.usecase.ListarMisCreditosService;
 import co.crediya.cartera.application.usecase.ListarMovimientosService;
+import co.crediya.cartera.application.usecase.ListarTarjetasService;
 import co.crediya.cartera.application.usecase.ObtenerCreditoService;
 import co.crediya.cartera.application.usecase.PagarCuotaService;
 import co.crediya.cartera.application.usecase.PagoEnLineaDeshabilitadoService;
 import co.crediya.cartera.application.usecase.PagoSimuladoDeshabilitadoService;
 import co.crediya.cartera.application.usecase.ReconciliarPagosEnLineaService;
+import co.crediya.cartera.application.usecase.TarjetasDeshabilitadoService;
+import co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayProperties;
 import co.crediya.cartera.infrastructure.config.PagosProperties.TipoPasarela;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
@@ -178,5 +188,51 @@ class UseCaseConfig {
         PagosProperties.Reconciliacion ajustes = pagos.reconciliacion();
         return new ReconciliarPagosEnLineaService(intentos, confirmador, reloj, ajustes.edadMinima(),
                 ajustes.ventana(), ajustes.lote());
+    }
+
+    /**
+     * Si guardar tarjetas está disponible y con qué datos públicos se configura Openpay.js: solo con {@code openpay} y
+     * {@code OPENPAY_PUBLIC_KEY}. Lo usan los tres casos de uso de tarjetas y el endpoint de la pasarela.
+     */
+    @Bean
+    TarjetasConfiguracion tarjetasConfiguracion(PagosProperties pagos, OpenpayProperties openpay) {
+        return TarjetasConfiguracion.de(pagos, openpay);
+    }
+
+    /**
+     * Casos de uso de tarjetas. El adaptador de Openpay existe con {@code openpay} (sin importar la llave pública), por
+     * eso se pide con {@link ObjectProvider}; cuando las tarjetas no están disponibles se registra un único caso de uso
+     * que rechaza todo con 409 TARJETAS_NO_DISPONIBLES.
+     */
+    @Bean
+    GuardarTarjetaUseCase guardarTarjetaUseCase(TarjetasConfiguracion tarjetas,
+                                                ClientePasarelaRepositoryPort clientes,
+                                                ObjectProvider<TarjetasPasarelaPort> pasarela, Clock reloj) {
+        if (!tarjetas.disponible()) {
+            return TarjetasDeshabilitadoService.guardar();
+        }
+        return new GuardarTarjetaService(clientes, pasarela.getObject(), reloj);
+    }
+
+    /** Caso de uso: listar las tarjetas del cliente (ver {@link #guardarTarjetaUseCase}). */
+    @Bean
+    ListarTarjetasUseCase listarTarjetasUseCase(TarjetasConfiguracion tarjetas,
+                                                ClientePasarelaRepositoryPort clientes,
+                                                ObjectProvider<TarjetasPasarelaPort> pasarela, Clock reloj) {
+        if (!tarjetas.disponible()) {
+            return TarjetasDeshabilitadoService.listar();
+        }
+        return new ListarTarjetasService(clientes, pasarela.getObject(), reloj);
+    }
+
+    /** Caso de uso: borrar una tarjeta del cliente (ver {@link #guardarTarjetaUseCase}). */
+    @Bean
+    EliminarTarjetaUseCase eliminarTarjetaUseCase(TarjetasConfiguracion tarjetas,
+                                                  ClientePasarelaRepositoryPort clientes,
+                                                  ObjectProvider<TarjetasPasarelaPort> pasarela, Clock reloj) {
+        if (!tarjetas.disponible()) {
+            return TarjetasDeshabilitadoService.eliminar();
+        }
+        return new EliminarTarjetaService(clientes, pasarela.getObject(), reloj);
     }
 }

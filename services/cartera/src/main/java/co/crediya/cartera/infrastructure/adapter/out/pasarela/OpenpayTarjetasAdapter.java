@@ -1,0 +1,336 @@
+package co.crediya.cartera.infrastructure.adapter.out.pasarela;
+
+import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.JSON;
+import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.correoDelCliente;
+import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.leer;
+import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.nombreYApellido;
+import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.registrarErrorHttp;
+import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.texto;
+
+import co.crediya.cartera.application.port.out.PasarelaNoDisponibleException;
+import co.crediya.cartera.application.port.out.TarjetasPasarelaPort;
+import co.crediya.cartera.domain.ClienteId;
+import co.crediya.cartera.domain.CodigoError;
+import co.crediya.cartera.domain.ConflictoDeEstadoException;
+import co.crediya.cartera.domain.RecursoNoEncontradoException;
+import co.crediya.cartera.domain.ReglaDeNegocioException;
+import co.crediya.cartera.domain.Tarjeta;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.IntFunction;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.databind.JsonNode;
+
+/**
+ * Adaptador de salida: implementa {@link TarjetasPasarelaPort} con la API de clientes y tarjetas de Openpay Colombia.
+ *
+ * <p>Solo existe con {@code crediya.pagos.pasarela=openpay}. Se autentica como {@link OpenpayPasarelaAdapter}: HTTP
+ * Basic con la llave privada como usuario y contraseña vacía. Usa cuatro llamadas, todas bajo
+ * {@code /v1/{merchantId}/customers}:
+ * <ul>
+ *   <li>{@code POST /customers}: crea al cliente ({@code requires_account=false}), con el identificador de CrediYa como
+ *       {@code external_id}. Si ya existe, Openpay responde 409 con el error 2003 y el cliente se busca con
+ *       {@code GET /customers?external_id=};</li>
+ *   <li>{@code POST /customers/{id}/cards}: guarda la tarjeta que corresponde a un token ({@code token_id}) y a la sesión
+ *       del dispositivo ({@code device_session_id});</li>
+ *   <li>{@code GET /customers/{id}/cards}: lista las tarjetas;</li>
+ *   <li>{@code DELETE /customers/{id}/cards/{tarjeta}}: borra una tarjeta.</li>
+ * </ul>
+ * Todos los identificadores van como variables de la plantilla de la URL, que Spring codifica: nunca se arma una URL
+ * pegando texto.
+ *
+ * <p>Seguridad: el número de la tarjeta nunca llega aquí (solo el token) y no se registra ningún cuerpo, token, sesión de
+ * dispositivo ni llave. De un error de Openpay se registra, a nivel WARN, el estado, el código, la descripción y el
+ * identificador de la petición.
+ *
+ * <p>Los errores de Openpay se traducen a excepciones de negocio según su código ({@code error_code}); los tiempos
+ * agotados, los errores 5xx, los de red y cualquier código que no se conozca se traducen a
+ * {@link PasarelaNoDisponibleException}. La respuesta de una tarjeta se lee con tolerancia: cualquier campo puede faltar.
+ */
+@Component
+@ConditionalOnProperty(prefix = "crediya.pagos", name = "pasarela", havingValue = "openpay")
+class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
+
+    private static final Logger LOG = LoggerFactory.getLogger(OpenpayTarjetasAdapter.class);
+
+    /** Cuántas tarjetas se piden a Openpay al listar (valor comprobado en el sandbox real). */
+    static final int MAX_TARJETAS = 10;
+
+    /** Errores de Openpay que significan «el token no sirve» al guardar una tarjeta (no está documentado cuáles son). */
+    private static final int ERROR_PETICION_INVALIDA = 1001;
+    private static final int ERROR_NO_AUTORIZADO_O_DATO_INVALIDO = 1003;
+    private static final int ERROR_NO_ENCONTRADO = 1005;
+    private static final int ERROR_CLIENTE_EXTERNO_REPETIDO = 2003;
+    private static final int ERROR_TARJETA_YA_GUARDADA = 2002;
+    private static final int ERROR_NUMERO_INVALIDO = 2004;
+    private static final int ERROR_TARJETA_VENCIDA = 2005;
+    private static final int ERROR_CVV_INVALIDO = 2006;
+    private static final int ERROR_CVV_INVALIDO_ALTERNO = 2009;
+    private static final int ERROR_TARJETA_DE_PRUEBA = 2007;
+
+    static final String MENSAJE_YA_GUARDADA = "Esta tarjeta ya está guardada.";
+    static final String MENSAJE_NUMERO_INVALIDO = "El número de la tarjeta no es válido.";
+    static final String MENSAJE_TARJETA_DE_PRUEBA = "Esta tarjeta no se puede usar en este ambiente.";
+    static final String MENSAJE_VENCIDA = "La tarjeta está vencida.";
+    static final String MENSAJE_CVV_INVALIDO = "El código de seguridad de la tarjeta no es válido.";
+    static final String MENSAJE_RECHAZADA = "El banco no aceptó la tarjeta. Pruebe con otra o consulte con su banco.";
+    static final String MENSAJE_TOKEN_INVALIDO = "No se pudo leer la tarjeta. Escríbala de nuevo e intente otra vez.";
+    static final String MENSAJE_NO_ENCONTRADA = "No se encontró la tarjeta.";
+
+    private final String merchantId;
+    private final String dominioCorreoClientes;
+    private final RestClient cliente;
+
+    /** Constructor de producción: arma el cliente HTTP con los tiempos de conexión y de lectura configurados. */
+    @Autowired
+    OpenpayTarjetasAdapter(OpenpayProperties propiedades) {
+        this(propiedades, RestClient.builder().requestFactory(OpenpayPasarelaAdapter.fabricaConTiempos(propiedades)));
+    }
+
+    /**
+     * Constructor con un {@link RestClient.Builder} ya preparado. Lo usan las pruebas para enlazar un servidor simulado
+     * ({@code MockRestServiceServer}) y así no llamar nunca a Openpay de verdad.
+     */
+    OpenpayTarjetasAdapter(OpenpayProperties propiedades, RestClient.Builder constructor) {
+        OpenpayPasarelaAdapter.validar(propiedades);
+        this.merchantId = propiedades.merchantId();
+        this.dominioCorreoClientes = propiedades.dominioCorreoClientes();
+        this.cliente = constructor
+                .baseUrl(propiedades.urlBase())
+                .defaultHeaders(cabeceras -> {
+                    // Basic: la llave privada es el usuario y la contraseña va vacía.
+                    cabeceras.setBasicAuth(propiedades.privateKey(), "");
+                    cabeceras.setAccept(List.of(MediaType.APPLICATION_JSON));
+                })
+                .build();
+    }
+
+    @Override
+    public String nombre() {
+        return OpenpayPasarelaAdapter.NOMBRE;
+    }
+
+    // ---- Cliente ----
+
+    @Override
+    public String crearOBuscarCliente(ClienteId clienteId, String nombreCliente) {
+        String externo = clienteId.valor();
+        try {
+            String cuerpo = ejecutar("crear el cliente", () -> cliente.post()
+                    .uri("/v1/{merchantId}/customers", merchantId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(cuerpoDelCliente(externo, nombreCliente))
+                    .retrieve()
+                    .body(String.class), codigo -> codigo == ERROR_CLIENTE_EXTERNO_REPETIDO
+                    ? new ClienteYaExiste() : new PasarelaNoDisponibleException());
+            return idDelCliente(leer(cuerpo));
+        } catch (ClienteYaExiste yaExiste) {
+            // Otra petición (o un intento anterior que no llegó a registrarse) ya lo creó: se busca por external_id.
+            return buscarCliente(externo);
+        }
+    }
+
+    /**
+     * Cuerpo del cliente: nombre, apellido y correo sintético se arman igual que en el cliente de la página de pago
+     * ({@link OpenpayPasarelaAdapter}). {@code requires_account=false}: no se le abre una cuenta de saldo.
+     */
+    private Map<String, Object> cuerpoDelCliente(String externo, String nombreCliente) {
+        String[] nombreCompleto = nombreYApellido(nombreCliente);
+        Map<String, Object> cuerpo = new LinkedHashMap<>();
+        cuerpo.put("name", nombreCompleto[0]);
+        cuerpo.put("last_name", nombreCompleto[1]);
+        cuerpo.put("email", correoDelCliente(externo, dominioCorreoClientes));
+        cuerpo.put("requires_account", false);
+        cuerpo.put("external_id", externo);
+        return cuerpo;
+    }
+
+    private String buscarCliente(String externo) {
+        String cuerpo = ejecutar("buscar el cliente", () -> cliente.get()
+                .uri("/v1/{merchantId}/customers?external_id={externo}", merchantId, externo)
+                .retrieve()
+                .body(String.class), codigo -> new PasarelaNoDisponibleException());
+        JsonNode clientes = leer(cuerpo);
+        if (clientes.isArray()) {
+            for (JsonNode candidato : clientes) {
+                // Se exige que la referencia coincida: nunca se toma el primer cliente que devuelva la lista.
+                if (externo.equals(texto(candidato.path("external_id")))) {
+                    return idDelCliente(candidato);
+                }
+            }
+        }
+        LOG.warn("Openpay informó que el cliente ya existe, pero la búsqueda por external_id no lo devolvió");
+        throw new PasarelaNoDisponibleException();
+    }
+
+    private static String idDelCliente(JsonNode cliente) {
+        String id = texto(cliente.path("id"));
+        if (id == null) {
+            LOG.warn("Openpay respondió sin el identificador del cliente");
+            throw new PasarelaNoDisponibleException();
+        }
+        return id;
+    }
+
+    // ---- Tarjetas ----
+
+    @Override
+    public Tarjeta guardarTarjeta(String clientePasarelaId, String tokenId, String deviceSessionId) {
+        Map<String, Object> cuerpo = new LinkedHashMap<>();
+        cuerpo.put("token_id", tokenId);
+        cuerpo.put("device_session_id", deviceSessionId);
+        String respuesta = ejecutar("guardar la tarjeta", () -> cliente.post()
+                .uri("/v1/{merchantId}/customers/{clienteId}/cards", merchantId, clientePasarelaId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(cuerpo)
+                .retrieve()
+                .body(String.class), OpenpayTarjetasAdapter::errorAlGuardar);
+        Tarjeta tarjeta = aTarjeta(leer(respuesta));
+        if (tarjeta == null) {
+            LOG.warn("Openpay respondió al guardar la tarjeta sin el identificador de la tarjeta");
+            throw new PasarelaNoDisponibleException();
+        }
+        return tarjeta;
+    }
+
+    /** Traduce el código de error de Openpay al guardar una tarjeta. */
+    private static RuntimeException errorAlGuardar(int codigo) {
+        return switch (codigo) {
+            case ERROR_TARJETA_YA_GUARDADA ->
+                    new ConflictoDeEstadoException(CodigoError.TARJETA_YA_GUARDADA, MENSAJE_YA_GUARDADA);
+            case ERROR_NUMERO_INVALIDO ->
+                    new ReglaDeNegocioException(CodigoError.TARJETA_NUMERO_INVALIDO, MENSAJE_NUMERO_INVALIDO);
+            case ERROR_TARJETA_DE_PRUEBA ->
+                    new ReglaDeNegocioException(CodigoError.TARJETA_NUMERO_INVALIDO, MENSAJE_TARJETA_DE_PRUEBA);
+            case ERROR_TARJETA_VENCIDA ->
+                    new ReglaDeNegocioException(CodigoError.TARJETA_VENCIDA, MENSAJE_VENCIDA);
+            case ERROR_CVV_INVALIDO, ERROR_CVV_INVALIDO_ALTERNO ->
+                    new ReglaDeNegocioException(CodigoError.TARJETA_CVV_INVALIDO, MENSAJE_CVV_INVALIDO);
+            // El banco rechazó la tarjeta (HTTP 402): 3001 a 3005 y 3009 a 3012.
+            case 3001, 3002, 3003, 3004, 3005, 3009, 3010, 3011, 3012 ->
+                    new ReglaDeNegocioException(CodigoError.TARJETA_RECHAZADA, MENSAJE_RECHAZADA);
+            // Un token inválido o ya usado no está documentado: se tratan como token inválido los errores genéricos.
+            case ERROR_PETICION_INVALIDA, ERROR_NO_AUTORIZADO_O_DATO_INVALIDO, ERROR_NO_ENCONTRADO ->
+                    new ReglaDeNegocioException(CodigoError.TARJETA_TOKEN_INVALIDO, MENSAJE_TOKEN_INVALIDO);
+            default -> new PasarelaNoDisponibleException();
+        };
+    }
+
+    @Override
+    public List<Tarjeta> listarTarjetas(String clientePasarelaId) {
+        String cuerpo = ejecutar("listar las tarjetas", () -> cliente.get()
+                .uri("/v1/{merchantId}/customers/{clienteId}/cards?offset=0&limit={limite}", merchantId,
+                        clientePasarelaId, MAX_TARJETAS)
+                .retrieve()
+                .body(String.class), codigo -> new PasarelaNoDisponibleException());
+        JsonNode tarjetas = leer(cuerpo);
+        if (!tarjetas.isArray()) {
+            LOG.warn("Openpay respondió a la lista de tarjetas con algo que no es una lista");
+            throw new PasarelaNoDisponibleException();
+        }
+        List<Tarjeta> resultado = new ArrayList<>();
+        for (JsonNode nodo : tarjetas) {
+            Tarjeta tarjeta = aTarjeta(nodo);
+            if (tarjeta != null) {
+                resultado.add(tarjeta);
+            }
+        }
+        return resultado;
+    }
+
+    @Override
+    public void eliminarTarjeta(String clientePasarelaId, String tarjetaId) {
+        ejecutar("borrar la tarjeta", () -> cliente.delete()
+                .uri("/v1/{merchantId}/customers/{clienteId}/cards/{tarjetaId}", merchantId, clientePasarelaId,
+                        tarjetaId)
+                .retrieve()
+                .toBodilessEntity(), codigo -> codigo == ERROR_NO_ENCONTRADO
+                ? new RecursoNoEncontradoException(CodigoError.TARJETA_NO_ENCONTRADA, MENSAJE_NO_ENCONTRADA)
+                : new PasarelaNoDisponibleException());
+    }
+
+    /**
+     * La tarjeta que describe el JSON de Openpay, o {@code null} si no trae identificador. Cualquier otro campo puede
+     * faltar o ser nulo. La terminación son los últimos 4 caracteres del número enmascarado; marca y tipo se pasan a
+     * minúsculas.
+     */
+    static Tarjeta aTarjeta(JsonNode nodo) {
+        String id = texto(nodo.path("id"));
+        if (id == null) {
+            return null;
+        }
+        String numero = texto(nodo.path("card_number"));
+        String terminacion = numero != null && numero.length() >= 4 ? numero.substring(numero.length() - 4) : null;
+        return new Tarjeta(id, minusculas(texto(nodo.path("brand"))), terminacion, texto(nodo.path("holder_name")),
+                valor(nodo.path("expiration_month")), valor(nodo.path("expiration_year")),
+                texto(nodo.path("bank_name")), minusculas(texto(nodo.path("type"))));
+    }
+
+    private static String minusculas(String texto) {
+        return texto == null ? null : texto.toLowerCase(Locale.ROOT);
+    }
+
+    /** El texto del nodo o, si es un número (Openpay puede enviar el mes y el año como número), su texto; si no, nulo. */
+    private static String valor(JsonNode nodo) {
+        if (nodo != null && nodo.isNumber()) {
+            return nodo.asString();
+        }
+        return texto(nodo);
+    }
+
+    // ---- Ejecución y manejo de errores ----
+
+    /** El cliente ya existe en Openpay (error 2003); solo se usa dentro de este adaptador para buscarlo. */
+    private static final class ClienteYaExiste extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        ClienteYaExiste() {
+            super("El cliente ya existe en la pasarela", null, false, false);
+        }
+    }
+
+    /**
+     * Ejecuta la llamada y traduce cualquier fallo. Un error HTTP se registra con los campos del objeto de error de
+     * Openpay (sin cuerpos de petición, encabezados ni llaves); un error 5xx es siempre
+     * {@link PasarelaNoDisponibleException}; con cualquier otro, {@code traductor} decide qué excepción lanzar a partir
+     * del {@code error_code} (0 si el cuerpo no lo trae). Un fallo de red o de tiempo se registra con el tipo de
+     * excepción y se conserva como causa.
+     */
+    private <T> T ejecutar(String accion, Supplier<T> llamada, IntFunction<RuntimeException> traductor) {
+        try {
+            return llamada.get();
+        } catch (RestClientResponseException e) {
+            registrarErrorHttp(accion, e);
+            if (e.getStatusCode().is5xxServerError()) {
+                throw new PasarelaNoDisponibleException();
+            }
+            throw traductor.apply(codigoDeError(e));
+        } catch (RestClientException e) {
+            LOG.warn("No se pudo {} en Openpay: {}", accion, e.getClass().getSimpleName());
+            throw new PasarelaNoDisponibleException(e);
+        }
+    }
+
+    /** El {@code error_code} del objeto de error de Openpay, o 0 si el cuerpo no lo trae. */
+    private static int codigoDeError(RestClientResponseException e) {
+        try {
+            JsonNode codigo = JSON.readTree(e.getResponseBodyAsString()).path("error_code");
+            return codigo.isNumber() ? codigo.asInt() : 0;
+        } catch (RuntimeException ignorada) {
+            // El cuerpo no es el objeto de error de Openpay (por ejemplo, una página HTML de un proxy).
+            return 0;
+        }
+    }
+}

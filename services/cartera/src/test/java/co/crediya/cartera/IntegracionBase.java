@@ -170,6 +170,19 @@ public abstract class IntegracionBase {
         return new Respuesta(r.statusCode(), r.body(), cuerpo);
     }
 
+    /** Igual que {@link #enviar}, pero con un cuerpo JSON (por ejemplo, para guardar una tarjeta). */
+    protected Respuesta enviarJson(String metodo, String ruta, String token, String cuerpoJson) throws Exception {
+        HttpRequest.Builder peticion = HttpRequest.newBuilder(URI.create("http://localhost:" + puerto + ruta))
+                .header("Content-Type", "application/json");
+        if (token != null) {
+            peticion.header("Authorization", "Bearer " + token);
+        }
+        peticion.method(metodo, HttpRequest.BodyPublishers.ofString(cuerpoJson, StandardCharsets.UTF_8));
+        HttpResponse<String> r = http.send(peticion.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+        JsonNode cuerpo = r.body() == null || r.body().isBlank() ? null : json.readTree(r.body());
+        return new Respuesta(r.statusCode(), r.body(), cuerpo);
+    }
+
     protected Respuesta pagar(UUID creditoId, int cuota, String token, String llave) throws Exception {
         return enviar("POST", "/api/creditos/" + creditoId + "/cuotas/" + cuota + "/pago", token, llave);
     }

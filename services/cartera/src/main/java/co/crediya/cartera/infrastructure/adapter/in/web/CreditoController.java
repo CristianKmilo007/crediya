@@ -10,6 +10,7 @@ import co.crediya.cartera.domain.ClienteId;
 import co.crediya.cartera.domain.CreditoId;
 import co.crediya.cartera.domain.IntentoPagoId;
 import co.crediya.cartera.infrastructure.config.PagosProperties;
+import co.crediya.cartera.infrastructure.config.TarjetasConfiguracion;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -52,11 +53,13 @@ class CreditoController {
     private final IniciarPagoEnLineaUseCase iniciarPagoEnLinea;
     private final ConfirmarPagoEnLineaUseCase confirmarPagoEnLinea;
     private final PagosProperties pagos;
+    private final TarjetasConfiguracion tarjetas;
 
     CreditoController(ListarMisCreditosUseCase listarMios, ObtenerCreditoUseCase obtener,
                       ListarMovimientosUseCase listarMovimientos, PagarCuotaUseCase pagar,
                       IniciarPagoEnLineaUseCase iniciarPagoEnLinea,
-                      ConfirmarPagoEnLineaUseCase confirmarPagoEnLinea, PagosProperties pagos) {
+                      ConfirmarPagoEnLineaUseCase confirmarPagoEnLinea, PagosProperties pagos,
+                      TarjetasConfiguracion tarjetas) {
         this.listarMios = listarMios;
         this.obtener = obtener;
         this.listarMovimientos = listarMovimientos;
@@ -64,6 +67,7 @@ class CreditoController {
         this.iniciarPagoEnLinea = iniciarPagoEnLinea;
         this.confirmarPagoEnLinea = confirmarPagoEnLinea;
         this.pagos = pagos;
+        this.tarjetas = tarjetas;
     }
 
     /** Los créditos del cliente, el más reciente primero. */
@@ -130,10 +134,17 @@ class CreditoController {
         return PagoEnLineaResponse.de(confirmarPagoEnLinea.confirmar(new IntentoPagoId(intentoId), cliente(token)));
     }
 
-    /** Qué modo de pago está activo ({@code simulada} u {@code openpay}); el frontend decide con él cómo pagar. */
+    /**
+     * Qué modo de pago está activo ({@code simulada} u {@code openpay}); el frontend decide con él cómo pagar. Con
+     * {@code openpay} y una llave pública configurada, trae además los datos públicos con los que el navegador configura
+     * Openpay.js para guardar tarjetas (nunca la llave privada); en cualquier otro caso, {@code tarjetas} es nulo.
+     */
     @GetMapping("/pagos/pasarela")
     PasarelaResponse pasarela() {
-        return new PasarelaResponse(pagos.pasarela().nombre());
+        PasarelaResponse.Tarjetas datos = tarjetas.disponible()
+                ? new PasarelaResponse.Tarjetas(tarjetas.merchantId(), tarjetas.llavePublica(), tarjetas.sandbox())
+                : null;
+        return new PasarelaResponse(pagos.pasarela().nombre(), datos);
     }
 
     private static ClienteId cliente(Jwt token) {

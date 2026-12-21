@@ -49,6 +49,7 @@ import co.crediya.cartera.domain.TipoMovimiento;
 import co.crediya.cartera.infrastructure.config.ConfiguracionWebDePrueba;
 import co.crediya.cartera.infrastructure.config.PagosProperties;
 import co.crediya.cartera.infrastructure.config.PagosProperties.TipoPasarela;
+import co.crediya.cartera.infrastructure.config.TarjetasConfiguracion;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -100,6 +101,8 @@ class CreditoControllerTest {
     ConfirmarPagoEnLineaUseCase confirmarPagoEnLinea;
     @MockitoBean
     PagosProperties pagos;
+    @MockitoBean
+    TarjetasConfiguracion tarjetas;
 
     /**
      * Endpoint que solo existe en pruebas: cartera no recibe cuerpos JSON, así que sin él no habría cómo provocar un
@@ -427,6 +430,29 @@ class CreditoControllerTest {
         mvc.perform(get("/api/creditos/pagos/pasarela").with(cliente()))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.pasarela").value("simulada"));
+    }
+
+    @Test
+    @DisplayName("200: GET /api/creditos/pagos/pasarela trae tarjetas nulo si no están disponibles, y los datos públicos si lo están")
+    void consultaLaPasarelaConTarjetas() throws Exception {
+        when(pagos.pasarela()).thenReturn(TipoPasarela.OPENPAY);
+        // Sin llave pública (el doble responde disponible=false): el campo viaja, pero nulo.
+        mvc.perform(get("/api/creditos/pagos/pasarela").with(cliente()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.tarjetas").value(nullValue()));
+
+        when(tarjetas.disponible()).thenReturn(true);
+        when(tarjetas.merchantId()).thenReturn("mprueba");
+        when(tarjetas.llavePublica()).thenReturn("pk_prueba");
+        when(tarjetas.sandbox()).thenReturn(true);
+        mvc.perform(get("/api/creditos/pagos/pasarela").with(cliente()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.pasarela").value("openpay"))
+                .andExpect(jsonPath("$.tarjetas.merchantId").value("mprueba"))
+                .andExpect(jsonPath("$.tarjetas.llavePublica").value("pk_prueba"))
+                .andExpect(jsonPath("$.tarjetas.sandbox").value(true))
+                // Solo estos tres datos: nada más sale hacia el navegador.
+                .andExpect(jsonPath("$.tarjetas.length()").value(3));
     }
 
     // ---- 400: formato ----

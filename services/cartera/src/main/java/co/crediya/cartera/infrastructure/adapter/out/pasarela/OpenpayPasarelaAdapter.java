@@ -59,7 +59,7 @@ import tools.jackson.databind.json.JsonMapper;
 class OpenpayPasarelaAdapter implements PasarelaPagosPort {
 
     private static final Logger LOG = LoggerFactory.getLogger(OpenpayPasarelaAdapter.class);
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    static final JsonMapper JSON = JsonMapper.builder().build();
 
     /** Nombre corto que se guarda en cada intento de pago. */
     static final String NOMBRE = "openpay";
@@ -265,7 +265,7 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
         Map<String, Object> datosCliente = new LinkedHashMap<>();
         datosCliente.put("name", nombreCompleto[0]);
         datosCliente.put("last_name", nombreCompleto[1]);
-        datosCliente.put("email", correoDelCliente(solicitud.pagador().clienteId().valor()));
+        datosCliente.put("email", correoDelCliente(solicitud.pagador().clienteId().valor(), dominioCorreoClientes));
 
         Map<String, Object> cuerpo = new LinkedHashMap<>();
         cuerpo.put("amount", montoEnPesosEnteros(solicitud.valor().valor()));
@@ -286,7 +286,7 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
      * palabra y el apellido el resto. Con una sola palabra, el apellido es {@value #APELLIDO_GENERICO}; sin nombre, se
      * usa {@value #NOMBRE_SIN_DATOS} {@value #APELLIDO_GENERICO}. Cada parte se recorta al máximo de Openpay.
      */
-    private static String[] nombreYApellido(String nombre) {
+    static String[] nombreYApellido(String nombre) {
         if (nombre == null || nombre.isBlank()) {
             return new String[] {NOMBRE_SIN_DATOS, APELLIDO_GENERICO};
         }
@@ -298,14 +298,14 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
     /**
      * Correo sintético {@code <cliente>@<dominio>}: el token no trae correo y Openpay lo exige. Los caracteres que
      * no son válidos en la parte local se cambian por guiones. Con {@code send_email=false} nunca se envía nada a
-     * esa dirección.
+     * esa dirección. También lo usa {@link OpenpayTarjetasAdapter} para crear al cliente en Openpay.
      */
-    private String correoDelCliente(String clienteId) {
+    static String correoDelCliente(String clienteId, String dominioCorreoClientes) {
         String local = clienteId.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9._+-]", "-");
         return local + "@" + dominioCorreoClientes;
     }
 
-    private static String recortar(String texto, int maximo) {
+    static String recortar(String texto, int maximo) {
         if (texto == null) {
             return "";
         }
@@ -338,13 +338,15 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
     }
 
     /** Registra el error devuelto por Openpay: estado HTTP, código, descripción e identificador de la petición. */
-    private static void registrarErrorHttp(String accion, RestClientResponseException e) {
+    static void registrarErrorHttp(String accion, RestClientResponseException e) {
         String codigo = null;
         String descripcion = null;
         String peticion = null;
         try {
             JsonNode error = JSON.readTree(e.getResponseBodyAsString());
-            codigo = texto(error.path("error_code"));
+            // Openpay envía error_code como número; se acepta también como texto.
+            JsonNode nodoCodigo = error.path("error_code");
+            codigo = nodoCodigo.isNumber() ? nodoCodigo.asString() : texto(nodoCodigo);
             descripcion = texto(error.path("description"));
             peticion = texto(error.path("request_id"));
         } catch (RuntimeException ignorada) {
@@ -355,7 +357,7 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
                 e.getStatusCode().value(), accion, codigo, descripcion, peticion);
     }
 
-    private static JsonNode leer(String cuerpo) {
+    static JsonNode leer(String cuerpo) {
         if (cuerpo == null || cuerpo.isBlank()) {
             LOG.warn("Openpay respondió con un cuerpo vacío");
             throw new PasarelaNoDisponibleException();
@@ -369,7 +371,7 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
     }
 
     /** El texto del nodo, o {@code null} si falta, es nulo, no es texto o está en blanco. */
-    private static String texto(JsonNode nodo) {
+    static String texto(JsonNode nodo) {
         if (nodo == null || !nodo.isString()) {
             return null;
         }
@@ -380,7 +382,7 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
     // ---- Configuración ----
 
     /** Fabrica de peticiones del JDK con los tiempos de conexión y de lectura configurados. */
-    private static JdkClientHttpRequestFactory fabricaConTiempos(OpenpayProperties propiedades) {
+    static JdkClientHttpRequestFactory fabricaConTiempos(OpenpayProperties propiedades) {
         HttpClient http = HttpClient.newBuilder().connectTimeout(propiedades.tiempoConexion()).build();
         JdkClientHttpRequestFactory fabrica = new JdkClientHttpRequestFactory(http);
         fabrica.setReadTimeout(propiedades.tiempoLectura());
@@ -391,7 +393,7 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
      * Falla al arrancar si la configuración de Openpay es inutilizable. Los mensajes nombran la variable de entorno
      * que hay que revisar y nunca incluyen los valores.
      */
-    private static void validar(OpenpayProperties propiedades) {
+    static void validar(OpenpayProperties propiedades) {
         if (propiedades.merchantId() == null || propiedades.merchantId().isBlank()) {
             throw new IllegalStateException(
                     "PAGOS_PASARELA=openpay requiere OPENPAY_MERCHANT_ID (el identificador del comercio en Openpay)");

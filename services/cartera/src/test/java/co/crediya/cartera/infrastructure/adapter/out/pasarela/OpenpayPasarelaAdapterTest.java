@@ -69,7 +69,7 @@ class OpenpayPasarelaAdapterTest {
     private final Logger loggerDelAdaptador = (Logger) LoggerFactory.getLogger(OpenpayPasarelaAdapter.class);
 
     private static OpenpayProperties propiedades(String merchantId, String llave, String urlBase) {
-        return new OpenpayProperties(merchantId, llave, urlBase, "example.com", Duration.ofSeconds(5),
+        return new OpenpayProperties(merchantId, llave, null, urlBase, "example.com", Duration.ofSeconds(5),
                 Duration.ofSeconds(20));
     }
 
@@ -267,7 +267,7 @@ class OpenpayPasarelaAdapterTest {
     void correoDelCliente() {
         RestClient.Builder constructor = RestClient.builder();
         MockRestServiceServer otro = MockRestServiceServer.bindTo(constructor).build();
-        var propiedades = new OpenpayProperties("mprueba", LLAVE, BASE, "demo.crediya.test", Duration.ofSeconds(5),
+        var propiedades = new OpenpayProperties("mprueba", LLAVE, null, BASE, "demo.crediya.test", Duration.ofSeconds(5),
                 Duration.ofSeconds(20));
         var adaptadorConDominio = new OpenpayPasarelaAdapter(propiedades, constructor);
         otro.expect(requestTo(PAGINAS))

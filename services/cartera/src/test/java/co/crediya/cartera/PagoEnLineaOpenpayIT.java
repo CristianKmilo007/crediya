@@ -564,4 +564,17 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos WHERE credito_id = ? AND tipo = 'PAGO'",
                 Integer.class, creditoId)).isZero();
     }
+
+    @Test
+    @DisplayName("openpay sin OPENPAY_PUBLIC_KEY: tarjetas es nulo en la pasarela y las tarjetas responden 409 TARJETAS_NO_DISPONIBLES")
+    void tarjetasSinLlavePublica() throws Exception {
+        String token = tokenCliente(clienteUnico("TARSIN"));
+
+        Respuesta pasarela = enviar("GET", "/api/creditos/pagos/pasarela", token, null);
+        assertThat(pasarela.json().get("pasarela").asString()).isEqualTo("openpay");
+        assertThat(pasarela.json().get("tarjetas").isNull()).isTrue();
+        assertCodigo(enviar("GET", "/api/creditos/tarjetas", token, null), 409, "TARJETAS_NO_DISPONIBLES");
+        assertCodigo(enviarJson("POST", "/api/creditos/tarjetas", token,
+                "{\"tokenId\":\"kqh8abc123\",\"deviceSessionId\":\"sesion1\"}"), 409, "TARJETAS_NO_DISPONIBLES");
+    }
 }

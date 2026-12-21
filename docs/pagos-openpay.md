@@ -77,6 +77,7 @@ cuota. Pasado `PAGOS_VIGENCIA_PAGO_EN_CURSO`, el intento se cierra como
 | `PAGOS_PASARELA` | `simulada` | Modo de pago: `simulada` u `openpay`. |
 | `OPENPAY_MERCHANT_ID` | vacío | Identificador del comercio. Obligatorio con `openpay`. |
 | `OPENPAY_PRIVATE_KEY` | vacío | Llave privada (`sk_...`). Obligatoria con `openpay`. |
+| `OPENPAY_PUBLIC_KEY` | vacío | Llave pública (`pk_...`), opcional: sin ella no se pueden guardar tarjetas (los endpoints de `/api/creditos/tarjetas` responden 409). cartera no arranca si empieza por `sk_`, es igual a la llave privada o no empieza por `pk_`. |
 | `OPENPAY_URL_BASE` | `https://sandbox-api.openpay.co` | Dirección de la API. Debe empezar por `https://`, porque la llave viaja en cada petición. |
 | `PAGOS_URL_RETORNO` | `http://localhost:8080` | Dirección pública del sitio, sin barra final. Openpay devuelve al cliente a `<PAGOS_URL_RETORNO>/creditos/pagos/{intentoId}`. cartera la arma en el servidor y nunca a partir de la petición, para evitar una redirección abierta. |
 | `PAGOS_ESPERA_INTENTO_SIN_COBRO` | `60s` | Cuánto debe tener un intento pendiente **sin cobro** para que otra petición lo reemplace. Mientras sea más reciente puede estar esperando a Openpay. |

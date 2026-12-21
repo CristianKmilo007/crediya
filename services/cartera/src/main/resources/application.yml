@@ -163,5 +163,9 @@ crediya:
       # servicio no arranca). Se definen en .env (local) o en un Secret (Kubernetes); nunca se escriben aquí.
       merchant-id: ${OPENPAY_MERCHANT_ID:}
       private-key: ${OPENPAY_PRIVATE_KEY:}
+      # Llave pública (pk_...), OPCIONAL: con ella el cliente puede guardar tarjetas (el navegador la usa con Openpay.js
+      # para convertir la tarjeta en un token; el número nunca llega a CrediYa). Sin ella, guardar tarjetas responde 409.
+      # No es un secreto, pero el servicio no arranca si empieza por sk_, es igual a la llave privada o no empieza por pk_.
+      llave-publica: ${OPENPAY_PUBLIC_KEY:}
       # API del sandbox; para producción sería https://api.openpay.co. Debe ser HTTPS.
       url-base: ${OPENPAY_URL_BASE:https://sandbox-api.openpay.co}

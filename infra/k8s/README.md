@@ -44,7 +44,9 @@ en Compose (`postgres`, `redis`, `rabbitmq`, `solicitudes`, `cartera`,
    `infra/k8s/secrets.env` lo ignora Git (`*.env`). Las claves son `DB_USER`,
    `DB_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` y `JWT_SECRET`. Para los
    pagos con Openpay (opcionales, solo con `PAGOS_PASARELA=openpay`) se suman
-   `OPENPAY_MERCHANT_ID` y `OPENPAY_PRIVATE_KEY`; ver
+   `OPENPAY_MERCHANT_ID` y `OPENPAY_PRIVATE_KEY`, y, para guardar tarjetas,
+   `OPENPAY_PUBLIC_KEY` (opcional; el Deployment de cartera ya lee todo el Secret
+   con `envFrom`, así que una clave que falte simplemente no se define); ver
    [`docs/pagos-openpay.md`](../../docs/pagos-openpay.md). Con Openpay, el cliente
    elige en su página de pago tarjeta, PSE o efectivo en tienda. Los plazos
    `PAGOS_VIGENCIA_INTENTO` (60 min) y `PAGOS_VIGENCIA_PAGO_EN_CURSO` (2 h) no
