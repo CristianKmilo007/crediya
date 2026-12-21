@@ -61,6 +61,10 @@ configMapGenerator:
       # Proxies de confianza de nginx (lo usa el Deployment web). Por defecto solo
       # el propio pod: no se confía en ninguna IP externa.
       - CREDIYA_REAL_IP_FROM=127.0.0.1/32
+      # Pago de cuotas en cartera: "simulada" (sin pasarela) u "openpay". Las llaves de Openpay NO van aquí: están
+      # en el Secret crediya-secrets (ver secrets.env.example) y solo se exigen con "openpay".
+      - PAGOS_PASARELA=simulada
+      - OPENPAY_URL_BASE=https://sandbox-api.openpay.co
   # Script que crea las tres bases de datos. Es una copia de
   # infra/docker/postgres/init/01-crear-bases.sql porque kustomize solo lee
   # archivos dentro de su carpeta.

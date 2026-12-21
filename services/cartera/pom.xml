@@ -154,12 +154,14 @@
 			</plugin>
 			<!-- Surefire ejecuta *Test en "mvn test". Failsafe ejecuta *IT en "mvn verify". -->
 			<!-- Las pruebas usan un secreto JWT propio (solo para pruebas) en lugar del archivo .env local. -->
+			<!-- PAGOS_PASARELA=simulada aísla las pruebas de las llaves reales de Openpay del .env local: las variables del sistema prevalecen sobre el archivo importado. -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
 				<configuration>
 					<environmentVariables>
 						<JWT_SECRET>${test.jwt.secret}</JWT_SECRET>
+						<PAGOS_PASARELA>simulada</PAGOS_PASARELA>
 					</environmentVariables>
 				</configuration>
 			</plugin>
@@ -169,6 +171,7 @@
 				<configuration>
 					<environmentVariables>
 						<JWT_SECRET>${test.jwt.secret}</JWT_SECRET>
+						<PAGOS_PASARELA>simulada</PAGOS_PASARELA>
 					</environmentVariables>
 				</configuration>
 			</plugin>

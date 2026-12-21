@@ -125,3 +125,17 @@ crediya:
     # Registro de eventos entrantes ya procesados (idempotencia del consumidor): se borran los de más de 30 días.
     # La restricción UNIQUE de creditos.solicitud_id sigue bloqueando una aprobación tardía repetida.
     retencion: 30d
+  pagos:
+    # Cómo se paga una cuota: "simulada" (por defecto: el cliente confirma un diálogo y la cuota se marca pagada, sin
+    # pasarela) u "openpay" (el cliente paga con tarjeta en el formulario de Openpay). Con "openpay" el pago simulado
+    # se rechaza, y con "simulada" se rechaza el pago en línea.
+    pasarela: ${PAGOS_PASARELA:simulada}
+    # Dirección pública del sitio, sin barra final: Openpay devuelve al cliente a <url>/creditos/pagos/<intento>.
+    url-retorno: ${PAGOS_URL_RETORNO:http://localhost:8080}
+    openpay:
+      # Llaves del sandbox de Openpay. SIN valor por defecto: solo se exigen con PAGOS_PASARELA=openpay (si faltan, el
+      # servicio no arranca). Se definen en .env (local) o en un Secret (Kubernetes); nunca se escriben aquí.
+      merchant-id: ${OPENPAY_MERCHANT_ID:}
+      private-key: ${OPENPAY_PRIVATE_KEY:}
+      # API del sandbox; para producción sería https://api.openpay.co. Debe ser HTTPS.
+      url-base: ${OPENPAY_URL_BASE:https://sandbox-api.openpay.co}

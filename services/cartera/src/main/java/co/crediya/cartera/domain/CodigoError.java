@@ -26,5 +26,7 @@ public enum CodigoError {
      */
     INTENTO_PAGO_ESTADO_INVALIDO,
     /** 409: ya existe un intento de pago pendiente para esa cuota; hay que terminarlo antes de iniciar otro. */
-    PAGO_EN_CURSO
+    PAGO_EN_CURSO,
+    /** 503: la pasarela de pagos en línea no respondió o devolvió un error; el cliente puede reintentar más tarde. */
+    PASARELA_NO_DISPONIBLE
 }

@@ -26,6 +26,14 @@ images:
   - name: crediya/web
     newTag: local
 
+configMapGenerator:
+  # "merge" agrega o reemplaza claves del ConfigMap crediya-config de la base.
+  - name: crediya-config
+    behavior: merge
+    literals:
+      # Dirección a la que Openpay devuelve al cliente después de pagar: la misma web del NodePort de abajo.
+      - PAGOS_URL_RETORNO=http://localhost:30080
+
 patches:
   # La web se expone fuera del cluster en el puerto 30080 de esta máquina.
   # Un NodePort abre ese puerto en el nodo (en Docker Desktop, localhost).
