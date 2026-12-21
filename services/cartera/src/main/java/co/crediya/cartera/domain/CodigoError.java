@@ -19,5 +19,12 @@ public enum CodigoError {
     /** 409: la misma llave de idempotencia ya se usó para otro pago. */
     PAGO_DUPLICADO,
     /** 422: las cuotas se pagan en orden; hay una cuota anterior pendiente. */
-    CUOTA_FUERA_DE_ORDEN
+    CUOTA_FUERA_DE_ORDEN,
+    /**
+     * 409: la transición pedida no es válida para el estado actual de un intento de pago en línea (por ejemplo,
+     * aprobar uno ya rechazado). Es un código propio, distinto de {@link #ESTADO_INVALIDO}, que habla del crédito.
+     */
+    INTENTO_PAGO_ESTADO_INVALIDO,
+    /** 409: ya existe un intento de pago pendiente para esa cuota; hay que terminarlo antes de iniciar otro. */
+    PAGO_EN_CURSO
 }
