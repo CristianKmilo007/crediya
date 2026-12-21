@@ -28,5 +28,9 @@ public enum CodigoError {
     /** 409: ya existe un intento de pago pendiente para esa cuota; hay que terminarlo antes de iniciar otro. */
     PAGO_EN_CURSO,
     /** 503: la pasarela de pagos en línea no respondió o devolvió un error; el cliente puede reintentar más tarde. */
-    PASARELA_NO_DISPONIBLE
+    PASARELA_NO_DISPONIBLE,
+    /** 409: el pago en línea no está habilitado (el modo de pago activo es el simulado). */
+    PAGO_EN_LINEA_DESHABILITADO,
+    /** 409: el pago simulado no está habilitado (el modo de pago activo es una pasarela en línea). */
+    PAGO_SIMULADO_DESHABILITADO
 }

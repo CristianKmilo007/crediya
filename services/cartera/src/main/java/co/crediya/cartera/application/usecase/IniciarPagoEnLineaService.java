@@ -1,0 +1,116 @@
+package co.crediya.cartera.application.usecase;
+
+import co.crediya.cartera.application.port.in.IniciarPagoEnLineaUseCase;
+import co.crediya.cartera.application.port.out.CreditoRepositoryPort;
+import co.crediya.cartera.application.port.out.IntentoPagoRepositoryPort;
+import co.crediya.cartera.application.port.out.PasarelaNoDisponibleException;
+import co.crediya.cartera.application.port.out.PasarelaPagosPort;
+import co.crediya.cartera.application.port.out.PasarelaPagosPort.CobroCreado;
+import co.crediya.cartera.application.port.out.PasarelaPagosPort.Pagador;
+import co.crediya.cartera.application.port.out.PasarelaPagosPort.SolicitudCobro;
+import co.crediya.cartera.domain.ClienteId;
+import co.crediya.cartera.domain.Credito;
+import co.crediya.cartera.domain.CreditoId;
+import co.crediya.cartera.domain.Cuota;
+import co.crediya.cartera.domain.IntentoPago;
+import co.crediya.cartera.domain.IntentoPagoId;
+import co.crediya.cartera.domain.RecursoNoEncontradoException;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.Optional;
+
+/**
+ * Caso de uso: empezar a pagar una cuota por la pasarela en línea.
+ *
+ * <p>Flujo:
+ * <ol>
+ *   <li>Carga el crédito del cliente (de otro cliente responde 404) y valida que la cuota se pueda pagar
+ *       ({@link Credito#validarPago}); sin esa validación se cobraría una cuota que luego no se podría aplicar.</li>
+ *   <li>Si la cuota ya tiene un intento PENDIENTE con cobro, lo devuelve sin llamar a la pasarela. Si el intento
+ *       pendiente no llegó a tener cobro (el servicio se interrumpió a medias), lo marca FALLIDO y sigue.</li>
+ *   <li>Guarda un intento nuevo PENDIENTE. El índice único parcial de la base de datos impide dos intentos pendientes
+ *       de la misma cuota: la segunda petición simultánea recibe 409 PAGO_EN_CURSO.</li>
+ *   <li>Crea el cobro en la pasarela. Si falla, marca el intento FALLIDO (el cliente puede reintentar) y relanza el
+ *       error.</li>
+ *   <li>Registra en el intento el cobro y la URL del formulario, y la devuelve.</li>
+ * </ol>
+ *
+ * <p>Esta clase NO es transaccional, a propósito: la llamada HTTP a la pasarela no debe ocurrir dentro de una
+ * transacción de base de datos (mantendría una conexión ocupada mientras se espera a un tercero). Cada
+ * {@code guardar} del puerto es su propia transacción corta, y el estado queda siempre consistente entre una y otra.
+ */
+public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
+
+    /** Razón con la que se cierra un intento pendiente que nunca llegó a tener cobro en la pasarela. */
+    static final String MOTIVO_INTERRUMPIDO = "El intento anterior se interrumpió antes de crear el cobro";
+    /** Razón cuando la pasarela no pudo crear el cobro. */
+    static final String MOTIVO_PASARELA = "La pasarela no pudo crear el cobro";
+
+    private final CreditoRepositoryPort creditos;
+    private final IntentoPagoRepositoryPort intentos;
+    private final PasarelaPagosPort pasarela;
+    private final Clock reloj;
+    private final String urlRetornoBase;
+
+    /**
+     * @param urlRetornoBase dirección pública del sitio; se le quita la barra final si la trae
+     */
+    public IniciarPagoEnLineaService(CreditoRepositoryPort creditos, IntentoPagoRepositoryPort intentos,
+                                     PasarelaPagosPort pasarela, Clock reloj, String urlRetornoBase) {
+        this.creditos = creditos;
+        this.intentos = intentos;
+        this.pasarela = pasarela;
+        this.reloj = reloj;
+        this.urlRetornoBase = urlRetornoBase.endsWith("/")
+                ? urlRetornoBase.substring(0, urlRetornoBase.length() - 1) : urlRetornoBase;
+    }
+
+    @Override
+    public PagoEnLinea iniciar(CreditoId creditoId, ClienteId clienteId, String nombreCliente, int numeroCuota) {
+        Credito credito = creditos.buscarPorId(creditoId)
+                .filter(c -> c.clienteId().equals(clienteId))
+                .orElseThrow(() -> RecursoNoEncontradoException.credito(creditoId));
+        Cuota cuota = credito.validarPago(numeroCuota);
+
+        Optional<IntentoPago> pendiente = intentos.buscarPendiente(creditoId, numeroCuota);
+        if (pendiente.isPresent()) {
+            IntentoPago existente = pendiente.get();
+            if (existente.tieneCobro()) {
+                // Repetición (doble clic, recarga, otra pestaña): se reutiliza el cobro, sin tocar la pasarela.
+                return vista(existente);
+            }
+            existente.marcarFallido(MOTIVO_INTERRUMPIDO, reloj.instant());
+            intentos.guardar(existente);
+        }
+
+        Instant ahora = reloj.instant();
+        IntentoPago intento = IntentoPago.iniciar(IntentoPagoId.nuevo(), creditoId, clienteId, numeroCuota,
+                cuota.valor(), pasarela.nombre(), ahora);
+        intentos.guardar(intento);
+
+        CobroCreado cobro;
+        try {
+            cobro = pasarela.crearCobro(new SolicitudCobro(intento.id(), cuota.valor(), descripcion(creditoId, numeroCuota),
+                    new Pagador(clienteId, nombreCliente), urlRetornoBase + "/creditos/pagos/" + intento.id()));
+        } catch (PasarelaNoDisponibleException e) {
+            intento.marcarFallido(MOTIVO_PASARELA, reloj.instant());
+            intentos.guardar(intento);
+            throw e;
+        }
+
+        intento.registrarCobro(cobro.transaccionId(), cobro.urlPago(), reloj.instant());
+        intentos.guardar(intento);
+        return vista(intento);
+    }
+
+    /** Texto que verá el cliente en el formulario de pago: la cuota y los primeros 8 caracteres del crédito. */
+    private static String descripcion(CreditoId creditoId, int numeroCuota) {
+        String corto = creditoId.valor().toString().substring(0, 8);
+        return "CrediYa - cuota " + numeroCuota + " del crédito " + corto;
+    }
+
+    private static PagoEnLinea vista(IntentoPago intento) {
+        return new PagoEnLinea(intento.id(), intento.creditoId(), intento.numeroCuota(), intento.valor(),
+                intento.estado(), intento.urlPago());
+    }
+}

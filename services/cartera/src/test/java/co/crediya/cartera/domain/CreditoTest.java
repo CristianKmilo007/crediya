@@ -305,4 +305,78 @@ class CreditoTest {
         assertThat(copia.saldoPendiente()).isEqualTo(original.saldoPendiente());
         assertThat(copia.proximaCuota()).hasValueSatisfying(c -> assertThat(c.numero()).isEqualTo(2));
     }
+
+    // ---- validarPago ----
+
+    @Test
+    @DisplayName("validarPago: devuelve la cuota siguiente sin cambiar nada del crédito")
+    void validarPagoNoMuta() {
+        Credito credito = credito12();
+
+        Cuota cuota = credito.validarPago(1);
+
+        assertThat(cuota.numero()).isEqualTo(1);
+        assertThat(cuota.valor()).isEqualTo(CUOTA);
+        assertThat(cuota.estaPagada()).isFalse();
+        assertThat(credito.cuotasPagadas()).isZero();
+        assertThat(credito.extraerEventos()).hasSize(1); // solo el de desembolso
+        assertThat(credito.extraerMovimientosNuevos()).hasSize(1); // solo el desembolso
+    }
+
+    @Test
+    @DisplayName("validarPago: una cuota inexistente responde CUOTA_NO_ENCONTRADA")
+    void validarPagoCuotaInexistente() {
+        Credito credito = credito12();
+
+        for (int numero : new int[] {0, 13, -1}) {
+            assertThatThrownBy(() -> credito.validarPago(numero))
+                    .isInstanceOf(RecursoNoEncontradoException.class)
+                    .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.CUOTA_NO_ENCONTRADA);
+        }
+    }
+
+    @Test
+    @DisplayName("validarPago: una cuota ya pagada responde CUOTA_YA_PAGADA")
+    void validarPagoCuotaYaPagada() {
+        Credito credito = credito12();
+        credito.aplicarPago(1, DESEMBOLSO.plusSeconds(1));
+
+        assertThatThrownBy(() -> credito.validarPago(1))
+                .isInstanceOf(ConflictoDeEstadoException.class)
+                .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.CUOTA_YA_PAGADA);
+    }
+
+    @Test
+    @DisplayName("validarPago: una cuota que no es la siguiente responde CUOTA_FUERA_DE_ORDEN")
+    void validarPagoFueraDeOrden() {
+        Credito credito = credito12();
+
+        assertThatThrownBy(() -> credito.validarPago(3))
+                .isInstanceOf(ReglaDeNegocioException.class)
+                .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.CUOTA_FUERA_DE_ORDEN);
+    }
+
+    @Test
+    @DisplayName("validarPago: un crédito pagado responde ESTADO_INVALIDO (antes que CUOTA_YA_PAGADA)")
+    void validarPagoCreditoPagado() {
+        Credito credito = credito12();
+        for (int numero = 1; numero <= 12; numero++) {
+            credito.aplicarPago(numero, DESEMBOLSO.plusSeconds(numero));
+        }
+
+        assertThatThrownBy(() -> credito.validarPago(12))
+                .isInstanceOf(ConflictoDeEstadoException.class)
+                .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.ESTADO_INVALIDO);
+    }
+
+    @Test
+    @DisplayName("validarPago: la cuota inexistente se comprueba antes que el estado del crédito")
+    void validarPagoRespetaElOrdenDeLasReglas() {
+        Credito credito = credito12();
+        for (int numero = 1; numero <= 12; numero++) {
+            credito.aplicarPago(numero, DESEMBOLSO.plusSeconds(numero));
+        }
+
+        assertThatThrownBy(() -> credito.validarPago(99)).isInstanceOf(RecursoNoEncontradoException.class);
+    }
 }

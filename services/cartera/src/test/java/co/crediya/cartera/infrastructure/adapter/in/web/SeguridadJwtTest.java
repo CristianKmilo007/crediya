@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import co.crediya.cartera.TokensDePrueba;
+import co.crediya.cartera.application.port.in.IniciarPagoEnLineaUseCase;
 import co.crediya.cartera.application.port.in.ListarMisCreditosUseCase;
 import co.crediya.cartera.application.port.in.ListarMovimientosUseCase;
 import co.crediya.cartera.application.port.in.ObtenerCreditoUseCase;
@@ -51,6 +52,8 @@ class SeguridadJwtTest {
     ListarMovimientosUseCase listarMovimientos;
     @MockitoBean
     PagarCuotaUseCase pagar;
+    @MockitoBean
+    IniciarPagoEnLineaUseCase iniciarPagoEnLinea;
 
     private TokensDePrueba tokens;
 

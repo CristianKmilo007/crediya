@@ -123,17 +123,18 @@ public final class Credito {
     }
 
     /**
-     * Paga la cuota {@code numeroCuota} completa. Reglas, en este orden:
+     * Comprueba, sin cambiar nada, que la cuota {@code numeroCuota} se puede pagar ahora, y la devuelve. Reglas, en
+     * este orden:
      * <ol>
      *   <li>La cuota debe existir (404 CUOTA_NO_ENCONTRADA).</li>
      *   <li>El crédito no puede estar ya PAGADO (409 ESTADO_INVALIDO).</li>
      *   <li>La cuota no puede estar ya pagada (409 CUOTA_YA_PAGADA).</li>
      *   <li>Debe ser la siguiente cuota pendiente: las cuotas se pagan en orden (422 CUOTA_FUERA_DE_ORDEN).</li>
      * </ol>
-     * Si todas se cumplen, baja el saldo, registra el movimiento PAGO y el evento {@link PagoAplicado}; cuando se
-     * paga la última cuota el crédito pasa a PAGADO.
+     * Lo usa {@link #aplicarPago} y también el pago en línea, que debe rechazar una cuota inválida antes de crear un
+     * cobro en la pasarela.
      */
-    public void aplicarPago(int numeroCuota, Instant ahora) {
+    public Cuota validarPago(int numeroCuota) {
         Cuota cuota = cuotas.stream().filter(c -> c.numero() == numeroCuota).findFirst()
                 .orElseThrow(() -> RecursoNoEncontradoException.cuota(numeroCuota));
         if (estado == EstadoCredito.PAGADO) {
@@ -149,6 +150,16 @@ public final class Credito {
             throw new ReglaDeNegocioException(CodigoError.CUOTA_FUERA_DE_ORDEN,
                     "Las cuotas se pagan en orden: primero debe pagar la cuota " + siguiente.numero());
         }
+        return cuota;
+    }
+
+    /**
+     * Paga la cuota {@code numeroCuota} completa. Primero aplica las reglas de {@link #validarPago(int)}; si todas se
+     * cumplen, baja el saldo, registra el movimiento PAGO y el evento {@link PagoAplicado}; cuando se paga la última
+     * cuota el crédito pasa a PAGADO.
+     */
+    public void aplicarPago(int numeroCuota, Instant ahora) {
+        Cuota cuota = validarPago(numeroCuota);
         cuota.marcarPagada(ahora);
         Dinero saldo = saldoPendiente();
         if (cuotas.stream().allMatch(Cuota::estaPagada)) {

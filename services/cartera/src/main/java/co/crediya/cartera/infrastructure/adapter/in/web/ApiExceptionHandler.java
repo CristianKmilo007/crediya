@@ -1,5 +1,6 @@
 package co.crediya.cartera.infrastructure.adapter.in.web;
 
+import co.crediya.cartera.application.port.out.PasarelaNoDisponibleException;
 import co.crediya.cartera.domain.ConflictoDeEstadoException;
 import co.crediya.cartera.domain.RecursoNoEncontradoException;
 import co.crediya.cartera.domain.ReglaDeNegocioException;
@@ -39,7 +40,7 @@ import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExcep
  *
  * <p>Mapa de estados (igual en todos los servicios): 400 formato inválido, 404 no existe, 405 método no permitido,
  * 406 tipo de respuesta no soportado, 409 conflicto de estado o de concurrencia, 415 tipo de contenido no soportado,
- * 422 regla de negocio violada, 500 error inesperado (SOLO para lo que nadie previó). Los errores 401 y 403 los
+ * 422 regla de negocio violada, 500 error inesperado (SOLO para lo que nadie previó), 503 pasarela de pagos no disponible. Los errores 401 y 403 los
  * producen los manejadores de Spring Security (ver {@code ManejadoresSeguridad}) porque ocurren antes de llegar a un
  * controlador.
  */
@@ -63,6 +64,15 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(RecursoNoEncontradoException.class)
     ResponseEntity<ErrorRespuesta> noEncontrado(RecursoNoEncontradoException e) {
         return responder(HttpStatus.NOT_FOUND, e.codigo().name(), e.getMessage(), List.of());
+    }
+
+    /**
+     * La pasarela de pagos no respondió o devolvió un error: 503, para que el cliente sepa que puede reintentar. El
+     * mensaje es fijo y no incluye detalles del proveedor (esos quedan en el registro del servidor).
+     */
+    @ExceptionHandler(PasarelaNoDisponibleException.class)
+    ResponseEntity<ErrorRespuesta> pasarelaNoDisponible(PasarelaNoDisponibleException e) {
+        return responder(HttpStatus.SERVICE_UNAVAILABLE, e.codigo().name(), e.getMessage(), List.of());
     }
 
     /** Dos transacciones modificaron el mismo crédito a la vez (bloqueo optimista de JPA). */

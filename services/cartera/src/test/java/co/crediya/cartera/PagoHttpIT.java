@@ -212,4 +212,20 @@ class PagoHttpIT extends IntegracionBase {
         Respuesta repetida = enviar("GET", "/api/creditos/" + creditoId + "/movimientos?limite=100", token, null);
         assertThat(repetida.texto()).isEqualTo(primera.texto());
     }
+
+    @Test
+    @DisplayName("modo simulada (por defecto): el pago en línea responde 409 PAGO_EN_LINEA_DESHABILITADO y la pasarela activa es simulada")
+    void pagoEnLineaDeshabilitadoPorDefecto() throws Exception {
+        String cliente = clienteUnico("SIMU");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+
+        assertCodigo(enviar("POST", "/api/creditos/" + creditoId + "/cuotas/1/pago-en-linea", token, null), 409,
+                "PAGO_EN_LINEA_DESHABILITADO");
+        Respuesta pasarela = enviar("GET", "/api/creditos/pagos/pasarela", token, null);
+        assertThat(pasarela.estado()).as(pasarela.texto()).isEqualTo(200);
+        assertThat(pasarela.json().get("pasarela").asString()).isEqualTo("simulada");
+        // El pago simulado sigue funcionando.
+        assertThat(pagar(creditoId, 1, token, "llave-" + UUID.randomUUID()).estado()).isEqualTo(200);
+    }
 }
