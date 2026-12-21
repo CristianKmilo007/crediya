@@ -69,6 +69,12 @@ hace que el límite de simulaciones por IP use la IP real del cliente: nginx
 sobrescribe `X-Forwarded-For` con la dirección que ve, así que el navegador no
 puede falsificarla.
 
+Compose también pasa a cartera las variables de los pagos en línea
+(`PAGOS_PASARELA`, `PAGOS_URL_RETORNO`, `OPENPAY_MERCHANT_ID`,
+`OPENPAY_PRIVATE_KEY` y `OPENPAY_URL_BASE`), que lee del `.env` de la raíz. Por
+defecto el pago es simulado; la llave privada nunca se escribe en el archivo de
+Compose. Guía: [`docs/pagos-openpay.md`](../../docs/pagos-openpay.md).
+
 ### nginx (imagen `web`)
 
 La configuración de nginx es una **plantilla**: `frontend/nginx/default.conf.template`.

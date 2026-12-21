@@ -42,7 +42,10 @@ en Compose (`postgres`, `redis`, `rabbitmq`, `solicitudes`, `cartera`,
    ```
 
    `infra/k8s/secrets.env` lo ignora Git (`*.env`). Las claves son `DB_USER`,
-   `DB_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` y `JWT_SECRET`.
+   `DB_PASSWORD`, `RABBITMQ_USER`, `RABBITMQ_PASSWORD` y `JWT_SECRET`. Para los
+   pagos con Openpay (opcionales, solo con `PAGOS_PASARELA=openpay`) se suman
+   `OPENPAY_MERCHANT_ID` y `OPENPAY_PRIVATE_KEY`; ver
+   [`docs/pagos-openpay.md`](../../docs/pagos-openpay.md).
 
    > **Cambiar las credenciales después del primer arranque.** PostgreSQL y
    > RabbitMQ aplican el usuario y la clave **solo cuando su carpeta de datos está

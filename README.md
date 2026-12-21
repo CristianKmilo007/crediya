@@ -166,6 +166,16 @@ sin cluster: `kubectl kustomize infra/k8s/overlays/local`. Guía:
 Son solo de demostración (en memoria, con clave BCrypt). Un cliente simula (sin
 ingresar), solicita y paga; el analista aprueba o rechaza desde `/analista`.
 
+### Pagos en línea con Openpay (modo de prueba)
+
+Por defecto, pagar una cuota usa el **pago simulado**: el cliente confirma un
+diálogo y la cuota queda pagada, sin pasarela. Si prefiere un pago con tarjeta
+de verdad, pero sin dinero real, puede activar el *sandbox* de Openpay Colombia
+con `PAGOS_PASARELA=openpay` y las variables `OPENPAY_MERCHANT_ID` y
+`OPENPAY_PRIVATE_KEY` (van en el `.env`, nunca en el repositorio). La guía
+completa, con configuración, pruebas y límites, está en
+[`docs/pagos-openpay.md`](docs/pagos-openpay.md).
+
 ## Pruebas
 
 ```powershell
@@ -193,7 +203,7 @@ Niveles, qué prueba cada uno y cómo correrlo: [`docs/pruebas.md`](docs/pruebas
 | Carpeta | Contenido |
 |---|---|
 | `.github/workflows/` | Flujos de GitHub Actions: `ci.yml`, `cd.yml`, `deploy.yml` |
-| `docs/` | Arquitectura, pruebas, CI/CD, GHCR y EC2 |
+| `docs/` | Arquitectura, pruebas, CI/CD, GHCR, EC2 y pagos con Openpay |
 | `frontend/` | La SPA Angular 21 (`src/app`, `nginx`, `Dockerfile`) |
 | `infra/docker/` | Guía de Compose y scripts SQL de inicio de PostgreSQL |
 | `infra/ec2/` | `bootstrap.sh`: prepara k3s en la instancia |
