@@ -91,7 +91,10 @@ fijados en el `Dockerfile`:
 | `CREDIYA_NOTIFICACIONES_UPSTREAM` | `notificaciones:8083` | |
 | `CREDIYA_REAL_IP_FROM` | `127.0.0.1/32` | Proxies de los que se acepta `X-Forwarded-For`. El valor por defecto no confía en nadie. |
 
-Además: `server_tokens off` (la cabecera `Server` no muestra la versión); las
+Además: las visitas de página del navegador (`Sec-Fetch-Mode: navigate`) que
+llegan por `127.0.0.1` se redirigen con `307` a `localhost` con el mismo puerto,
+porque el entorno de pruebas de Openpay devuelve al cliente a `127.0.0.1` y la
+sesión pertenece al origen `localhost`; `server_tokens off` (la cabecera `Server` no muestra la versión); las
 cabeceras `X-Forwarded-Host`, `-Port`, `-Prefix` y `Forwarded` que mande el
 cliente se descartan; solo los archivos con hash en el nombre
 (`main-XXXXXXXX.js`, fuentes) llevan `immutable`, el resto (`favicon.ico`,

@@ -168,12 +168,14 @@ ConfigMap (o en un parche del overlay) y reinicie el Deployment de cartera.
 
 ## Cómo probarlo
 
-1. **Abra <http://localhost:8080>**, no `127.0.0.1`. Hay dos razones: la sesión
-   vive en `sessionStorage`, que pertenece a un solo origen (`localhost` y
-   `127.0.0.1` son orígenes distintos), y Openpay devuelve al cliente a
-   `PAGOS_URL_RETORNO`, cuyo valor por defecto es `http://localhost:8080`. Si la
-   sesión se perdió al volver, ingrese de nuevo: el cliente regresa a la página
-   de resultado.
+1. **Abra <http://localhost:8080>**, no `127.0.0.1`. La sesión vive en
+   `sessionStorage`, que pertenece a un solo origen (`localhost` y `127.0.0.1`
+   son orígenes distintos). Openpay devuelve al cliente a `PAGOS_URL_RETORNO`
+   (por defecto `http://localhost:8080`), pero su entorno de pruebas cambia
+   `localhost` por `127.0.0.1` en la dirección de retorno. El servidor web de
+   CrediYa envía las visitas del navegador que llegan por `127.0.0.1` a la misma
+   dirección en `localhost`, de modo que el cliente vuelve al origen donde está
+   su sesión.
 2. **Ingrese como cliente.** Las credenciales de demostración están en la tabla
    «Usuarios de demostración» del [README](../README.md#usuarios-de-demostración).
 3. **Abra un crédito**, pulse «Pagar cuota» y luego «Continuar a Openpay». El
@@ -324,6 +326,9 @@ Todos usan el formato `{"codigo": "…", "mensaje": "…", "detalles": []}`.
 - **El reconciliador revisa primero los 20 intentos más antiguos.** Con Openpay
   caído mucho tiempo, los más nuevos esperan hasta que los viejos venzan.
 - **Correo ficticio** (`<clienteId>@example.com`): limitación de la demostración.
+- **La redirección de `127.0.0.1` a `localhost` solo cubre cargas de página del
+  navegador** (cabecera `Sec-Fetch-Mode: navigate`). Las llamadas a `/api`, curl,
+  JMeter y la sonda de salud no se redirigen. Tampoco se reescriben otros hosts.
 
 ## Problemas frecuentes
 
@@ -338,5 +343,7 @@ Todos usan el formato `{"codigo": "…", "mensaje": "…", "detalles": []}`.
 - **409 `PAGO_EN_LINEA_DESHABILITADO`.** El modo es `simulada`.
 - **409 `PAGO_EN_CURSO`.** Fue un doble clic o una petición simultánea. Espere unos
   segundos y reintente.
-- **La sesión se perdió al volver de Openpay.** Abrió el sitio con `127.0.0.1` o
-  con otra dirección distinta de `PAGOS_URL_RETORNO`. Use `http://localhost:8080`.
+- **La sesión se perdió al volver de Openpay.** El servidor web envía a
+  `localhost` las visitas que llegan por `127.0.0.1`. Si la página aún pide
+  ingresar, el cliente inició sesión desde otra dirección, o en otra ventana u
+  otro navegador. Ingrese desde `http://localhost:8080` y repita el pago.
