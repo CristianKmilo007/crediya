@@ -1,8 +1,10 @@
 # Pagos en línea con Openpay (modo de prueba)
 
-Esta guía explica cómo pagar una cuota con tarjeta a través de Openpay, la
-pasarela de pagos, en su ambiente de pruebas (*sandbox*). Cubre qué hace, cómo
-activarlo, cómo probarlo y qué límites tiene.
+Esta guía explica cómo pagar una cuota a través de Openpay, la pasarela de
+pagos, en su ambiente de pruebas (*sandbox*). El cliente elige cómo pagar en la
+página de pago de Openpay: tarjeta (crédito o débito), PSE (cuenta de ahorros o
+corriente) o efectivo en una tienda. Cubre qué hace, cómo activarlo, cómo
+probarlo y qué límites tiene.
 
 ## Qué hace y los dos modos
 
@@ -12,7 +14,7 @@ decide la variable `PAGOS_PASARELA`:
 | Modo | Qué ocurre al pagar |
 |---|---|
 | `simulada` (por defecto) | El cliente confirma un diálogo y la cuota queda pagada. No interviene ninguna pasarela. |
-| `openpay` | El cliente paga con tarjeta en el formulario de Openpay Colombia. Es el *sandbox*: **no se mueve dinero real**. |
+| `openpay` | El cliente paga en la página de pago de Openpay Colombia, con tarjeta, PSE o efectivo en tienda. Es el *sandbox*: **no se mueve dinero real**. |
 
 Cada modo rechaza el camino del otro con un error 409, para que nunca se pague
 por una vía que no corresponde (ver [Referencia de la API](#referencia-de-la-api)).
@@ -20,18 +22,39 @@ por una vía que no corresponde (ver [Referencia de la API](#referencia-de-la-ap
 ### El flujo con Openpay
 
 1. **Inicio.** El cliente pulsa «Pagar cuota» y luego «Continuar a Openpay».
-   cartera crea un intento de pago y, en Openpay, un cobro con tarjeta. El
-   identificador del intento viaja a Openpay como `order_id`.
-2. **Formulario de Openpay.** El navegador va al formulario alojado por Openpay.
-   La tarjeta se escribe allí: nunca pasa por CrediYa.
-3. **Retorno.** Al terminar, Openpay devuelve al cliente a
-   `<PAGOS_URL_RETORNO>/creditos/pagos/{intentoId}`.
-4. **Confirmación de servidor a servidor.** Esa página le pide a cartera que
-   confirme el intento. cartera le pregunta a Openpay, con su llave privada, cómo
-   quedó el cobro. Nunca se confía en los parámetros de la URL de retorno.
-5. **Pago aplicado una sola vez.** Si el cobro se completó, cartera registra el
+   cartera crea un intento de pago y, en Openpay, un *checkout* (una página de
+   pago). El identificador del intento viaja a Openpay como `order_id`.
+2. **Página de pago de Openpay.** El navegador va a la página alojada por Openpay,
+   donde el cliente elige el medio: «Pago con tarjeta», «PSE (Cuentas de ahorro y
+   corriente)» o «Pago en tienda». Los datos de la tarjeta o de la cuenta se
+   escriben allí: nunca pasan por CrediYa. CrediYa tampoco puede cambiar el
+   aspecto de esa página.
+3. **Retorno.** Tras un pago con tarjeta o PSE, Openpay devuelve al cliente a
+   `<PAGOS_URL_RETORNO>/creditos/pagos/{intentoId}`. Con «Pago en tienda»,
+   Openpay muestra su propio comprobante, con una referencia, y **no** devuelve
+   al cliente a CrediYa.
+4. **Confirmación de servidor a servidor.** La página de retorno le pide a cartera
+   que confirme el intento. cartera consulta a Openpay, con su llave privada, los
+   cobros que llevan ese `order_id` (`GET /charges?order_id=…`), y no confía en
+   los parámetros de la URL de retorno. El reconciliador hace la misma consulta
+   para los clientes que no volvieron (ver [El reconciliador](#el-reconciliador)).
+5. **Pago aplicado una sola vez.** Si algún cobro se completó, cartera registra el
    pago de la cuota, el movimiento y el evento `pago.aplicado`. Confirmar dos
    veces, o a la vez, aplica el pago una sola vez.
+
+### Plazos
+
+Hay tres plazos distintos, y el arranque comprueba su orden:
+
+| Plazo | Por defecto | Qué controla |
+|---|---|---|
+| `PAGOS_VIGENCIA_INTENTO` | `60m` | Cuánto queda abierta la página de pago. Es también el plazo para pagar en efectivo: Openpay lo muestra como «Paga antes de». |
+| `PAGOS_VIGENCIA_PAGO_EN_CURSO` | `2h` | Lo máximo que CrediYa espera a que termine un pago en curso (por ejemplo, una referencia de efectivo o un PSE que el banco aún confirma). Debe ser **mayor** que `PAGOS_VIGENCIA_INTENTO`. |
+| Ventana del reconciliador | `48h` | Hasta qué edad se revisa un intento. Debe superar en al menos 1 h a `PAGOS_VIGENCIA_PAGO_EN_CURSO`. |
+
+Mientras hay un pago en curso, CrediYa no permite un segundo pago de la misma
+cuota. Pasado `PAGOS_VIGENCIA_PAGO_EN_CURSO`, el intento se cierra como
+`RECHAZADO` y el cliente puede empezar uno nuevo.
 
 ## Requisitos
 
@@ -57,11 +80,14 @@ por una vía que no corresponde (ver [Referencia de la API](#referencia-de-la-ap
 | `OPENPAY_URL_BASE` | `https://sandbox-api.openpay.co` | Dirección de la API. Debe empezar por `https://`, porque la llave viaja en cada petición. |
 | `PAGOS_URL_RETORNO` | `http://localhost:8080` | Dirección pública del sitio, sin barra final. Openpay devuelve al cliente a `<PAGOS_URL_RETORNO>/creditos/pagos/{intentoId}`. cartera la arma en el servidor y nunca a partir de la petición, para evitar una redirección abierta. |
 | `PAGOS_ESPERA_INTENTO_SIN_COBRO` | `60s` | Cuánto debe tener un intento pendiente **sin cobro** para que otra petición lo reemplace. Mientras sea más reciente puede estar esperando a Openpay. |
-| `PAGOS_VIGENCIA_INTENTO` | `60m` | Cuánto puede esperar un intento pendiente (con cobro) a que el cliente pague. Pasado ese tiempo, si Openpay lo sigue reportando pendiente, se cierra como vencido (`RECHAZADO`). |
+| `PAGOS_VIGENCIA_INTENTO` | `60m` | Cuánto queda abierta la página de pago, y también el plazo para pagar en efectivo. Pasado ese tiempo, si Openpay lo sigue reportando pendiente, el intento se cierra como vencido (`RECHAZADO`). |
+| `PAGOS_VIGENCIA_PAGO_EN_CURSO` | `2h` | Lo máximo que se espera a que Openpay termine un pago en curso (efectivo en tienda, PSE). Pasado ese tiempo el intento se cierra como `RECHAZADO` y se puede pagar de nuevo. Debe ser mayor que `PAGOS_VIGENCIA_INTENTO`. |
 | `PAGOS_RECONCILIACION_INTERVALO` | `60s` | Tiempo entre una pasada del reconciliador y la siguiente. |
 
 Las duraciones se escriben con la sintaxis de Spring Boot, por ejemplo `30s`,
-`2m` o `24h`.
+`2m` o `2h`. Docker Compose y Kubernetes no pasan hoy las variables de plazos
+(`PAGOS_VIGENCIA_INTENTO`, `PAGOS_VIGENCIA_PAGO_EN_CURSO`): rigen sus valores por
+defecto, salvo que se agreguen al entorno de cartera.
 
 ### Ajustes solo de Spring
 
@@ -73,7 +99,7 @@ Spring (por ejemplo `CREDIYA_PAGOS_RECONCILIACION_LOTE=40` o el argumento
 |---|---|---|
 | `crediya.pagos.reconciliacion.habilitada` | `true` | Enciende el reconciliador. Apagarlo solo tiene sentido en pruebas. |
 | `crediya.pagos.reconciliacion.edad-minima` | `2m` | Edad mínima de un intento para revisarlo: da tiempo a que el cliente vuelva por su cuenta. |
-| `crediya.pagos.reconciliacion.ventana` | `24h` | Edad máxima de un intento para revisarlo. |
+| `crediya.pagos.reconciliacion.ventana` | `48h` | Edad máxima de un intento para revisarlo. |
 | `crediya.pagos.reconciliacion.lote` | `20` | Máximo de intentos que se revisan por pasada. |
 | `crediya.pagos.openpay.dominio-correo-clientes` | `example.com` | Dominio con el que se arma el correo del cliente (ver [Correo del cliente](#correo-del-cliente)). |
 | `crediya.pagos.openpay.tiempo-conexion` | `5s` | Tiempo máximo para conectar con Openpay. |
@@ -87,11 +113,15 @@ nombra el ajuste y nunca imprime un valor:
 - En modo `openpay` son obligatorios `OPENPAY_MERCHANT_ID` y
   `OPENPAY_PRIVATE_KEY`; la llave debe empezar por `sk_`; y `OPENPAY_URL_BASE`
   debe empezar por `https://`.
+- `PAGOS_VIGENCIA_PAGO_EN_CURSO` debe ser **mayor** que
+  `PAGOS_VIGENCIA_INTENTO`.
 - `crediya.pagos.reconciliacion.ventana` debe ser **mayor** que
-  `PAGOS_VIGENCIA_INTENTO`. Si no, el reconciliador nunca llegaría a cerrar los
-  intentos vencidos.
+  `PAGOS_VIGENCIA_INTENTO` y superar en al menos 1 h a
+  `PAGOS_VIGENCIA_PAGO_EN_CURSO`. Si no, el reconciliador no llegaría a cerrar
+  los intentos vencidos ni los pagos en curso abandonados.
 - `PAGOS_ESPERA_INTENTO_SIN_COBRO`, `PAGOS_VIGENCIA_INTENTO`,
-  `PAGOS_RECONCILIACION_INTERVALO`, `edad-minima` y `ventana` deben ser mayores
+  `PAGOS_VIGENCIA_PAGO_EN_CURSO`, `PAGOS_RECONCILIACION_INTERVALO`, `edad-minima` y
+  `ventana` deben ser mayores
   que cero, y `lote` también.
 - `PAGOS_ESPERA_INTENTO_SIN_COBRO` debe ser **mayor** que los tiempos de
   conexión y de lectura de Openpay juntos (5 s + 20 s por defecto). El arranque
@@ -179,11 +209,25 @@ ConfigMap (o en un parche del overlay) y reinicie el Deployment de cartera.
 2. **Ingrese como cliente.** Las credenciales de demostración están en la tabla
    «Usuarios de demostración» del [README](../README.md#usuarios-de-demostración).
 3. **Abra un crédito**, pulse «Pagar cuota» y luego «Continuar a Openpay». El
-   diálogo muestra el valor de la cuota y lo que Openpay cobrará.
-4. **Pague con una tarjeta de prueba.** Openpay publica tarjetas aprobadas y
-   rechazadas en <https://documents.openpay.co/pruebas>. Úselas con una fecha de
-   vencimiento futura y un CVV de tres dígitos.
-5. **Vuelva a CrediYa.** Openpay devuelve al cliente a la página de resultado.
+   diálogo explica las opciones de la página de pago y muestra el valor de la
+   cuota y lo que Openpay cobrará.
+4. **Elija cómo pagar** en la página de Openpay (ver abajo).
+5. **Vuelva a CrediYa.** Tras una tarjeta o PSE, Openpay devuelve al cliente a la
+   página de resultado.
+
+### Probar cada opción en el *sandbox*
+
+- **Tarjeta.** Openpay publica tarjetas aprobadas y rechazadas en
+  <https://documents.openpay.co/pruebas>. Úselas con una fecha de vencimiento
+  futura y un CVV de tres dígitos.
+- **Efectivo («Pago en tienda»).** Openpay entrega una referencia y un
+  comprobante propio, y no devuelve al cliente a CrediYa. En CrediYa, la cuota
+  muestra el aviso «Tiene un pago en efectivo en curso…» con la fecha límite, y
+  **no permite un segundo pago** hasta que Openpay termine ese cobro o pase
+  `PAGOS_VIGENCIA_PAGO_EN_CURSO`.
+- **PSE y pagar una referencia de efectivo en el *sandbox*.** CrediYa **no ha
+  verificado** cómo completa el *sandbox* de Openpay estos pagos, así que esta
+  guía no da pasos para ellos. Consulte la documentación de Openpay.
 
 ### Qué muestra la página de resultado
 
@@ -193,7 +237,8 @@ La página `/creditos/pagos/{intentoId}` confirma el pago al abrirse y muestra:
 |---|---|
 | Consultando | «Estamos confirmando su pago con Openpay…» |
 | Aprobado | «Su pago fue aprobado», con la cuota y el valor, y un botón para ver el crédito. Si la cuota ya estaba pagada, añade un aviso «Tenga en cuenta» (ver [Confirmación](#confirmación)). |
-| Pendiente | «Openpay todavía está procesando su pago.» La página consulta sola hasta 3 veces, cada 3 s. Después ofrece «Verificar de nuevo» y «Volver al formulario de pago». |
+| Pendiente, página de pago abierta | «Su pago todavía no se completó», con el último error de Openpay si lo hay. La página consulta sola hasta 3 veces, cada 3 s. Después ofrece «Verificar de nuevo» y «Volver a la página de pago». |
+| Pendiente, pago en curso | «Su pago está en curso», con el aviso de Openpay (por ejemplo, el plazo para pagar en tienda). Consulta igual, pero no ofrece volver a la página de pago. |
 | Rechazado | «El pago no fue aprobado.», con el motivo si lo hay. La cuota sigue pendiente. |
 | Fallido | «No se pudo completar el pago.» |
 | No existe | «No encontramos ese intento de pago.» (también si el intento es de otro cliente) |
@@ -242,21 +287,27 @@ lo arma como `<clienteId>@<dominio>`, con `example.com` como dominio por defecto
 Si el cliente vuelve a pulsar «Pagar cuota» y ya hay un intento pendiente con
 cobro, cartera consulta primero a Openpay:
 
-- cobro pagado: el intento queda `APROBADO` y no se pide otro formulario;
-- cobro rechazado o vencido: el intento se cierra y se crea uno nuevo;
-- cobro pendiente y dentro de su vigencia: se reutiliza el mismo formulario.
+- cobro pagado: el intento queda `APROBADO` y no se pide otra página de pago;
+- sin cobros, o solo cobros fallidos o cancelados, y dentro de su vigencia: se
+  reutiliza la misma página de pago (el cliente puede reintentar en ella);
+- pago en curso (efectivo o PSE): la respuesta es `PENDIENTE` **sin** `urlPago` y
+  con un `motivo` que lo explica; no se permite un segundo pago;
+- cobro revertido, o intento vencido: el intento se cierra y se crea uno nuevo.
 
 ### El reconciliador
 
 Cubre al cliente que nunca volvió, por ejemplo porque cerró la pestaña antes de
 la redirección. Corre solo en modo `openpay`.
 
-- Cada `PAGOS_RECONCILIACION_INTERVALO` (60 s) revisa los intentos pendientes con
-  cobro cuya edad está entre `edad-minima` (2 min) y `ventana` (24 h), hasta
-  `lote` (20) por pasada, los más antiguos primero.
-- Aplica los cobros completados y cierra los rechazados.
+- Cada `PAGOS_RECONCILIACION_INTERVALO` (60 s) revisa los intentos pendientes
+  cuya edad está entre `edad-minima` (2 min) y `ventana` (48 h), hasta `lote` (20)
+  por pasada, los más antiguos primero.
+- Aplica los cobros completados y cierra los revertidos.
 - Cierra como vencidos (`RECHAZADO`) los que superan `PAGOS_VIGENCIA_INTENTO`
-  (60 min) y Openpay sigue reportando pendientes.
+  (60 min) sin pago en curso.
+- Cierra como `RECHAZADO` los pagos en curso que superan
+  `PAGOS_VIGENCIA_PAGO_EN_CURSO` (2 h), para que una referencia de efectivo
+  abandonada no bloquee la cuota para siempre.
 - El fallo de un intento no detiene la pasada.
 
 ## Referencia de la API
@@ -285,12 +336,16 @@ Las dos últimas devuelven el mismo JSON:
 
 | `estado` | Significado | `urlPago` | `motivo` |
 |---|---|---|---|
-| `PENDIENTE` | El cliente aún no pagó, u Openpay sigue procesando. | Presente: el formulario de Openpay. | Nulo. |
+| `PENDIENTE` | El cliente aún no pagó, o hay un pago en curso. | Presente si la página de pago sigue abierta; nulo si hay un pago en curso. | Con URL: el último error de Openpay si el cliente lo intentó, o nulo. Sin URL: el aviso del pago en curso. |
 | `APROBADO` | El pago se aplicó a la cuota. | Nulo. | Solo si la cuota ya estaba pagada (devolución manual). |
-| `RECHAZADO` | Openpay rechazó el cobro, o el intento venció. | Nulo. | Razón del rechazo o del vencimiento, si la hay. |
+| `RECHAZADO` | El cobro se revirtió, o el intento venció o superó el plazo del pago en curso. | Nulo. | Razón del rechazo o del vencimiento, si la hay. |
 | `FALLIDO` | No se pudo crear el cobro en Openpay. | Nulo. | Razón, si la hay. |
 
-`urlPago` solo se devuelve mientras el intento está `PENDIENTE`.
+`urlPago` solo se devuelve mientras el intento está `PENDIENTE` y la página de pago
+sigue abierta. Con un pago en curso (efectivo, PSE) es nulo y el `motivo` lo
+explica; por ejemplo: «Tiene un pago en efectivo en curso. Puede pagarlo en una
+tienda hasta el 21 de diciembre a las 6:58 p. m.» o «Tiene un pago en curso.
+Espere unos minutos a que se confirme y vuelva a consultar.»
 
 ### Errores
 
@@ -318,10 +373,17 @@ Todos usan el formato `{"codigo": "…", "mensaje": "…", "detalles": []}`.
   la respuesta no llega a tiempo, el intento queda `FALLIDO` y el cobro queda sin
   seguimiento. Es raro. Se puede encontrar en el panel de Openpay buscando por
   `order_id`, que es el UUID del intento.
-- **Pagar un formulario vencido.** Si el cliente paga más tarde el formulario de un
-  intento ya vencido, queda un cobro que ningún intento sigue.
+- **Pagar una página vencida.** Si el cliente paga más tarde la página de pago de
+  un intento ya vencido, queda un cobro que ningún intento sigue.
+- **Pago confirmado tarde.** Un pago que Openpay confirma después de
+  `PAGOS_VIGENCIA_PAGO_EN_CURSO` no se aplica automáticamente: el intento ya se
+  cerró y hace falta una revisión manual en el panel de Openpay.
+- **Medios de pago.** Openpay no ofrece Nequi ni Daviplata. Bre-B requiere que el
+  soporte de Openpay habilite los cobros con QR. CrediYa no puede cambiar el
+  aspecto de la página de Openpay.
 - **El monto cobrado no se compara** con el valor de la cuota.
-- **Fuera de alcance:** devoluciones, pagos parciales, PSE y efectivo.
+- **Fuera de alcance:** devoluciones, pagos parciales y mostrar en CrediYa la referencia de efectivo (la muestra Openpay).
+- **Sin verificar:** cómo completa el *sandbox* los pagos con PSE y las referencias de efectivo.
 - **El modo se guarda en el navegador** hasta que se recarga la página.
 - **El reconciliador revisa primero los 20 intentos más antiguos.** Con Openpay
   caído mucho tiempo, los más nuevos esperan hasta que los viejos venzan.

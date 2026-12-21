@@ -169,10 +169,13 @@ ingresar), solicita y paga; el analista aprueba o rechaza desde `/analista`.
 ### Pagos en línea con Openpay (modo de prueba)
 
 Por defecto, pagar una cuota usa el **pago simulado**: el cliente confirma un
-diálogo y la cuota queda pagada, sin pasarela. Si prefiere un pago con tarjeta
-de verdad, pero sin dinero real, puede activar el *sandbox* de Openpay Colombia
-con `PAGOS_PASARELA=openpay` y las variables `OPENPAY_MERCHANT_ID` y
-`OPENPAY_PRIVATE_KEY` (van en el `.env`, nunca en el repositorio). La guía
+diálogo y la cuota queda pagada, sin pasarela. Si prefiere un pago de verdad,
+pero sin dinero real, puede activar el *sandbox* de Openpay Colombia con
+`PAGOS_PASARELA=openpay` y las variables `OPENPAY_MERCHANT_ID` y
+`OPENPAY_PRIVATE_KEY` (van en el `.env`, nunca en el repositorio). En la página
+de pago de Openpay el cliente elige tarjeta (crédito o débito), PSE o efectivo
+en una tienda. Un pago en curso se limita con `PAGOS_VIGENCIA_PAGO_EN_CURSO`
+(2 h por defecto, mayor que `PAGOS_VIGENCIA_INTENTO`). La guía
 completa, con configuración, pruebas y límites, está en
 [`docs/pagos-openpay.md`](docs/pagos-openpay.md).
 

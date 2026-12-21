@@ -73,7 +73,10 @@ Compose también pasa a cartera las variables de los pagos en línea
 (`PAGOS_PASARELA`, `PAGOS_URL_RETORNO`, `OPENPAY_MERCHANT_ID`,
 `OPENPAY_PRIVATE_KEY` y `OPENPAY_URL_BASE`), que lee del `.env` de la raíz. Por
 defecto el pago es simulado; la llave privada nunca se escribe en el archivo de
-Compose. Guía: [`docs/pagos-openpay.md`](../../docs/pagos-openpay.md).
+Compose. Con Openpay, el cliente elige en su página de pago tarjeta, PSE o
+efectivo en tienda. Los plazos (`PAGOS_VIGENCIA_INTENTO`, 60 min, y
+`PAGOS_VIGENCIA_PAGO_EN_CURSO`, 2 h) no se pasan desde Compose: rigen sus
+valores por defecto. Guía: [`docs/pagos-openpay.md`](../../docs/pagos-openpay.md).
 
 ### nginx (imagen `web`)
 
