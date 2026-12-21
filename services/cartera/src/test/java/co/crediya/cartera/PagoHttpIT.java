@@ -222,6 +222,8 @@ class PagoHttpIT extends IntegracionBase {
 
         assertCodigo(enviar("POST", "/api/creditos/" + creditoId + "/cuotas/1/pago-en-linea", token, null), 409,
                 "PAGO_EN_LINEA_DESHABILITADO");
+        assertCodigo(enviar("POST", "/api/creditos/pagos/intentos/" + UUID.randomUUID() + "/confirmacion", token, null),
+                409, "PAGO_EN_LINEA_DESHABILITADO");
         Respuesta pasarela = enviar("GET", "/api/creditos/pagos/pasarela", token, null);
         assertThat(pasarela.estado()).as(pasarela.texto()).isEqualTo(200);
         assertThat(pasarela.json().get("pasarela").asString()).isEqualTo("simulada");

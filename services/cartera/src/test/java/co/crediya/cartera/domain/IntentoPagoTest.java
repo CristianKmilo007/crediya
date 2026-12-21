@@ -212,6 +212,33 @@ class IntentoPagoTest {
     }
 
     @Test
+    @DisplayName("aprobar con motivo deja la nota, la trunca si es muy larga y no la cambia si ya estaba APROBADO")
+    void apruebaConNota() {
+        IntentoPago intento = conCobro();
+
+        assertThat(intento.aprobar("Requiere reembolso manual", T2)).isTrue();
+
+        assertThat(intento.estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+        assertThat(intento.motivo()).isEqualTo("Requiere reembolso manual");
+        assertThat(intento.aprobar("Otra nota", T2.plusSeconds(5))).isFalse();
+        assertThat(intento.motivo()).isEqualTo("Requiere reembolso manual");
+
+        IntentoPago largo = conCobro();
+        largo.aprobar("x".repeat(IntentoPago.MAX_MOTIVO + 50), T2);
+        assertThat(largo.motivo()).hasSize(IntentoPago.MAX_MOTIVO);
+    }
+
+    @Test
+    @DisplayName("aprobar sin motivo no deja nota")
+    void apruebaSinNota() {
+        IntentoPago intento = conCobro();
+
+        intento.aprobar(T2);
+
+        assertThat(intento.motivo()).isNull();
+    }
+
+    @Test
     @DisplayName("aprobar falla si el intento está RECHAZADO o FALLIDO")
     void aprobarProhibido() {
         IntentoPago rechazado = nuevo();

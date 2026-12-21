@@ -2,11 +2,18 @@ package co.crediya.cartera;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import co.crediya.cartera.application.port.in.ReconciliarPagosEnLineaUseCase;
 import co.crediya.cartera.application.port.out.PasarelaNoDisponibleException;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort;
+import co.crediya.cartera.application.port.out.PasarelaPagosPort.EstadoCobro;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
@@ -20,7 +27,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 
 /**
- * Flujo HTTP del pago en línea con el modo {@code openpay} activo, sin llamar jamás a Openpay: las llaves son falsas
+ * Flujo HTTP del pago en línea (iniciar, confirmar y reconciliar) con el modo {@code openpay} activo, sin llamar jamás a Openpay: las llaves son falsas
  * (solo pasan la validación de arranque) y la pasarela real se reemplaza por una pasarela falsa {@code @Primary}.
  *
  * <p>Las propiedades de {@code @SpringBootTest} prevalecen sobre el archivo {@code .env} local y sobre las variables
@@ -33,15 +40,24 @@ import org.springframework.context.annotation.Primary;
                 "crediya.pagos.pasarela=openpay",
                 "crediya.pagos.openpay.merchant-id=mprueba",
                 "crediya.pagos.openpay.private-key=sk_prueba",
-                "crediya.pagos.url-retorno=http://sitio.prueba"})
+                "crediya.pagos.url-retorno=http://sitio.prueba",
+                // El reconciliador programado se apaga para que las pruebas sean deterministas: la prueba de
+                // reconciliación invoca su caso de uso a mano.
+                "crediya.pagos.reconciliacion.habilitada=false"})
 @Import(PagoEnLineaOpenpayIT.PasarelaFalsaConfiguracion.class)
 class PagoEnLineaOpenpayIT extends IntegracionBase {
 
-    /** Pasarela falsa: cuenta las llamadas, entrega URLs predecibles y puede fallar la próxima vez. */
+    /**
+     * Pasarela falsa: cuenta las llamadas, entrega URLs predecibles, puede fallar la próxima vez y responde a cada
+     * consulta con el resultado que la prueba fije para ese cobro (por defecto, pendiente).
+     */
     static final class PasarelaFalsa implements PasarelaPagosPort {
         final AtomicInteger cobrosCreados = new AtomicInteger();
+        final AtomicInteger consultas = new AtomicInteger();
         final AtomicBoolean fallarLaProxima = new AtomicBoolean();
+        final AtomicBoolean fallarConsultas = new AtomicBoolean();
         final List<SolicitudCobro> solicitudes = new ArrayList<>();
+        final Map<String, ResultadoCobro> resultados = new ConcurrentHashMap<>();
 
         @Override
         public String nombre() {
@@ -60,7 +76,16 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
 
         @Override
         public ResultadoCobro consultarCobro(String transaccionId) {
-            return new ResultadoCobro(EstadoCobro.PENDIENTE, null);
+            consultas.incrementAndGet();
+            if (fallarConsultas.get()) {
+                throw new PasarelaNoDisponibleException();
+            }
+            return resultados.getOrDefault(transaccionId, new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        }
+
+        /** Fija lo que la pasarela responderá al consultar el cobro de ese intento (el último {@code crearCobro}). */
+        void responder(String transaccionId, EstadoCobro estado, String motivo) {
+            resultados.put(transaccionId, new ResultadoCobro(estado, motivo));
         }
     }
 
@@ -75,10 +100,37 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
 
     @Autowired
     PasarelaFalsa pasarelaFalsa;
+    @Autowired
+    ReconciliarPagosEnLineaUseCase reconciliador;
 
     @BeforeEach
     void reiniciarLaPasarelaFalsa() {
         pasarelaFalsa.fallarLaProxima.set(false);
+        pasarelaFalsa.fallarConsultas.set(false);
+    }
+
+    private Respuesta confirmar(String intentoId, String token) throws Exception {
+        return enviar("POST", "/api/creditos/pagos/intentos/" + intentoId + "/confirmacion", token, null);
+    }
+
+    /** El cobro que la pasarela falsa creó para el intento: su identificador de transacción en la base de datos. */
+    private String cobroDe(String intentoId) {
+        return jdbc.queryForObject("SELECT transaccion_id FROM intentos_pago WHERE id = ?::uuid", String.class,
+                intentoId);
+    }
+
+    private String estadoDelIntento(String intentoId) {
+        return jdbc.queryForObject("SELECT estado FROM intentos_pago WHERE id = ?::uuid", String.class, intentoId);
+    }
+
+    private int eventosPagoAplicado(UUID creditoId) {
+        return jdbc.queryForObject("SELECT count(*) FROM outbox_eventos WHERE tipo = 'pago.aplicado' AND datos LIKE ?",
+                Integer.class, "%" + creditoId + "%");
+    }
+
+    private String estadoDeLaCuota(UUID creditoId, int numero, String token) throws Exception {
+        Respuesta detalle = enviar("GET", "/api/creditos/" + creditoId, token, null);
+        return detalle.json().get("cuotas").get(numero - 1).get("estado").asString();
     }
 
     private Respuesta pagarEnLinea(UUID creditoId, int cuota, String token) throws Exception {
@@ -185,5 +237,248 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
         UUID creditoId = crearCredito(clienteUnico("ANA"));
 
         assertCodigo(pagarEnLinea(creditoId, 1, new TokensDePrueba(jwt.secret()).analista()), 403, "ACCESO_DENEGADO");
+    }
+
+    // ---- Confirmación y reconciliación ----
+
+    @Test
+    @DisplayName("iniciar, la pasarela completa el cobro y confirmar: la cuota queda pagada y pago.aplicado sale una sola vez")
+    void confirmarAplicaElPagoUnaSolaVez() throws Exception {
+        String cliente = clienteUnico("CONF");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+
+        Respuesta primera = confirmar(intentoId, token);
+
+        assertThat(primera.estado()).as(primera.texto()).isEqualTo(200);
+        assertThat(primera.json().get("intentoId").asString()).isEqualTo(intentoId);
+        assertThat(primera.json().get("creditoId").asString()).isEqualTo(creditoId.toString());
+        assertThat(primera.json().get("numeroCuota").asInt()).isEqualTo(1);
+        assertThat(primera.json().get("estado").asString()).isEqualTo("APROBADO");
+        assertThat(primera.json().get("urlPago").isNull()).isTrue();
+        assertThat(primera.json().get("motivo").isNull()).isTrue();
+        assertThat(primera.texto()).contains("\"valor\":936496.68");
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("APROBADO");
+        assertThat(estadoDeLaCuota(creditoId, 1, token)).isEqualTo("PAGADA");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos WHERE credito_id = ? AND tipo = 'PAGO'",
+                Integer.class, creditoId)).isEqualTo(1);
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+
+        // Confirmar de nuevo: la misma respuesta, sin tocar la pasarela ni aplicar otro pago.
+        int consultasAntes = pasarelaFalsa.consultas.get();
+        Respuesta segunda = confirmar(intentoId, token);
+
+        assertThat(segunda.estado()).as(segunda.texto()).isEqualTo(200);
+        assertThat(segunda.texto()).isEqualTo(primera.texto());
+        assertThat(pasarelaFalsa.consultas.get()).isEqualTo(consultasAntes);
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos WHERE credito_id = ? AND tipo = 'PAGO'",
+                Integer.class, creditoId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("dos confirmaciones simultáneas del mismo intento aplican el pago una sola vez (bloqueo de la fila)")
+    void confirmacionesSimultaneas() throws Exception {
+        String cliente = clienteUnico("CONC");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+
+        ExecutorService hilos = Executors.newFixedThreadPool(2);
+        try {
+            Future<Respuesta> a = hilos.submit(() -> confirmar(intentoId, token));
+            Future<Respuesta> b = hilos.submit(() -> confirmar(intentoId, token));
+            for (Respuesta respuesta : List.of(a.get(), b.get())) {
+                assertThat(respuesta.estado()).as(respuesta.texto()).isEqualTo(200);
+                assertThat(respuesta.json().get("estado").asString()).isEqualTo("APROBADO");
+            }
+        } finally {
+            hilos.shutdownNow();
+        }
+
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos WHERE credito_id = ? AND tipo = 'PAGO'",
+                Integer.class, creditoId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("el reconciliador confirma un pendiente al que el cliente no volvió y aplica el pago una sola vez")
+    void elReconciliadorConfirma() throws Exception {
+        String cliente = clienteUnico("RECON");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+        // Antes de la edad mínima (2 min) el reconciliador no lo mira: se lo envejece 10 minutos.
+        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '10 minutes' WHERE id = ?::uuid",
+                intentoId);
+
+        ReconciliarPagosEnLineaUseCase.Resumen resumen = reconciliador.reconciliar();
+
+        assertThat(resumen.cambiados()).isGreaterThanOrEqualTo(1);
+        assertThat(resumen.fallidos()).isZero();
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("APROBADO");
+        assertThat(estadoDeLaCuota(creditoId, 1, token)).isEqualTo("PAGADA");
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+
+        // Otra pasada, y luego confirmar desde la página de retorno: el pago no se vuelve a aplicar.
+        reconciliador.reconciliar();
+        Respuesta confirmacion = confirmar(intentoId, token);
+        assertThat(confirmacion.json().get("estado").asString()).isEqualTo("APROBADO");
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("el reconciliador vence un intento más viejo que la vigencia que la pasarela aún reporta pendiente")
+    void elReconciliadorVenceUnIntento() throws Exception {
+        String cliente = clienteUnico("VENC");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        // Más viejo que la vigencia (60 min) y dentro de la ventana (24 h); la pasarela sigue diciendo "pendiente".
+        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '2 hours' WHERE id = ?::uuid", intentoId);
+
+        reconciliador.reconciliar();
+
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("RECHAZADO");
+        Respuesta confirmacion = confirmar(intentoId, token);
+        assertThat(confirmacion.json().get("estado").asString()).isEqualTo("RECHAZADO");
+        assertThat(confirmacion.json().get("motivo").asString())
+                .isEqualTo("El intento de pago venció sin completarse. Inicie un nuevo pago.");
+        assertThat(confirmacion.json().get("urlPago").isNull()).isTrue();
+        assertThat(estadoDeLaCuota(creditoId, 1, token)).isEqualTo("PENDIENTE");
+        assertThat(eventosPagoAplicado(creditoId)).isZero();
+    }
+
+    @Test
+    @DisplayName("confirmar con el cobro rechazado: RECHAZADO con el motivo, la cuota sigue sin pagar y el cliente puede reintentar")
+    void confirmarUnRechazo() throws Exception {
+        String cliente = clienteUnico("RECH");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.RECHAZADO, "Fondos insuficientes");
+
+        Respuesta rechazo = confirmar(intentoId, token);
+
+        assertThat(rechazo.estado()).as(rechazo.texto()).isEqualTo(200);
+        assertThat(rechazo.json().get("estado").asString()).isEqualTo("RECHAZADO");
+        assertThat(rechazo.json().get("motivo").asString()).isEqualTo("Fondos insuficientes");
+        assertThat(rechazo.json().get("urlPago").isNull()).isTrue();
+        assertThat(estadoDeLaCuota(creditoId, 1, token)).isEqualTo("PENDIENTE");
+        assertThat(eventosPagoAplicado(creditoId)).isZero();
+
+        Respuesta reintento = pagarEnLinea(creditoId, 1, token);
+        assertThat(reintento.estado()).as(reintento.texto()).isEqualTo(200);
+        assertThat(reintento.json().get("estado").asString()).isEqualTo("PENDIENTE");
+        assertThat(reintento.json().get("intentoId").asString()).isNotEqualTo(intentoId);
+    }
+
+    @Test
+    @DisplayName("confirmar con el cobro todavía pendiente: sigue PENDIENTE con su URL de pago y sin motivo")
+    void confirmarUnPendiente() throws Exception {
+        String cliente = clienteUnico("PEND");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        Respuesta inicio = pagarEnLinea(creditoId, 1, token);
+
+        Respuesta confirmacion = confirmar(inicio.json().get("intentoId").asString(), token);
+
+        assertThat(confirmacion.estado()).as(confirmacion.texto()).isEqualTo(200);
+        assertThat(confirmacion.json().get("estado").asString()).isEqualTo("PENDIENTE");
+        assertThat(confirmacion.json().get("urlPago").asString()).isEqualTo(inicio.json().get("urlPago").asString());
+        assertThat(confirmacion.json().get("motivo").isNull()).isTrue();
+    }
+
+    @Test
+    @DisplayName("iniciar de nuevo cuando el cobro ya se completó: 200 APROBADO sin URL de pago y el pago aplicado una vez")
+    void iniciarConElCobroYaCompletado() throws Exception {
+        String cliente = clienteUnico("REUS");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+        int cobrosAntes = pasarelaFalsa.cobrosCreados.get();
+
+        Respuesta respuesta = pagarEnLinea(creditoId, 1, token);
+
+        assertThat(respuesta.estado()).as(respuesta.texto()).isEqualTo(200);
+        assertThat(respuesta.json().get("intentoId").asString()).isEqualTo(intentoId);
+        assertThat(respuesta.json().get("estado").asString()).isEqualTo("APROBADO");
+        assertThat(respuesta.json().get("urlPago").isNull()).isTrue();
+        assertThat(pasarelaFalsa.cobrosCreados.get()).isEqualTo(cobrosAntes);
+        assertThat(estadoDeLaCuota(creditoId, 1, token)).isEqualTo("PAGADA");
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("el intento de otro cliente y uno inexistente responden 404 CREDITO_NO_ENCONTRADO, sin llamar a la pasarela")
+    void confirmarUnIntentoAjeno() throws Exception {
+        String dueno = clienteUnico("AJEN");
+        UUID creditoId = crearCredito(dueno);
+        String intentoId = pagarEnLinea(creditoId, 1, tokenCliente(dueno)).json().get("intentoId").asString();
+        String otro = tokenCliente(clienteUnico("OTRO"));
+        int consultasAntes = pasarelaFalsa.consultas.get();
+
+        Respuesta ajeno = confirmar(intentoId, otro);
+        Respuesta inexistente = confirmar(UUID.randomUUID().toString(), otro);
+
+        assertCodigo(ajeno, 404, "CREDITO_NO_ENCONTRADO");
+        assertCodigo(inexistente, 404, "CREDITO_NO_ENCONTRADO");
+        assertThat(pasarelaFalsa.consultas.get()).isEqualTo(consultasAntes);
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("PENDIENTE");
+        assertCodigo(confirmar("no-es-un-uuid", otro), 400, "DATOS_INVALIDOS");
+    }
+
+    @Test
+    @DisplayName("confirmar con la pasarela caída: 503 PASARELA_NO_DISPONIBLE y el intento no cambia")
+    void confirmarConLaPasarelaCaida() throws Exception {
+        String cliente = clienteUnico("CAID");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        pasarelaFalsa.fallarConsultas.set(true);
+
+        assertCodigo(confirmar(intentoId, token), 503, "PASARELA_NO_DISPONIBLE");
+        // Iniciar de nuevo también consulta antes de reutilizar: mismo 503 y nada cambia.
+        assertCodigo(pagarEnLinea(creditoId, 1, token), 503, "PASARELA_NO_DISPONIBLE");
+
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("PENDIENTE");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM intentos_pago WHERE credito_id = ?", Integer.class,
+                creditoId)).isEqualTo(1);
+        assertThat(estadoDeLaCuota(creditoId, 1, token)).isEqualTo("PENDIENTE");
+    }
+
+    @Test
+    @DisplayName("un analista no puede confirmar un pago en línea: 403")
+    void analistaNoConfirma() throws Exception {
+        assertCodigo(confirmar(UUID.randomUUID().toString(), new TokensDePrueba(jwt.secret()).analista()), 403,
+                "ACCESO_DENEGADO");
+    }
+
+    @Test
+    @DisplayName("si la cuota ya estaba pagada cuando la pasarela aprobó el cobro: APROBADO con la nota de reembolso manual y un solo pago")
+    void cuotaPagadaPorOtroCamino() throws Exception {
+        String cliente = clienteUnico("DOBLE");
+        UUID creditoId = crearCredito(cliente);
+        String token = tokenCliente(cliente);
+        String intentoId = pagarEnLinea(creditoId, 1, token).json().get("intentoId").asString();
+        pasarelaFalsa.responder(cobroDe(intentoId), EstadoCobro.APROBADO, null);
+        // La cuota se paga por otro camino (por ejemplo, el pago simulado de antes de cambiar de modo).
+        jdbc.update("UPDATE cuotas SET estado = 'PAGADA', pagada_en = now() WHERE credito_id = ? AND numero = 1",
+                creditoId);
+
+        Respuesta respuesta = confirmar(intentoId, token);
+
+        assertThat(respuesta.estado()).as(respuesta.texto()).isEqualTo(200);
+        assertThat(respuesta.json().get("estado").asString()).isEqualTo("APROBADO");
+        assertThat(respuesta.json().get("motivo").asString()).contains("reembolso manual");
+        assertThat(respuesta.json().get("urlPago").isNull()).isTrue();
+        assertThat(eventosPagoAplicado(creditoId)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos WHERE credito_id = ? AND tipo = 'PAGO'",
+                Integer.class, creditoId)).isZero();
     }
 }

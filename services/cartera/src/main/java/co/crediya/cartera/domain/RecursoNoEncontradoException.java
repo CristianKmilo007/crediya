@@ -15,6 +15,16 @@ public class RecursoNoEncontradoException extends CrediYaException {
         return new RecursoNoEncontradoException(CodigoError.CREDITO_NO_ENCONTRADO, "No existe el crédito " + id);
     }
 
+    /**
+     * El intento de pago no existe o es de otro cliente. Responde como un crédito inexistente (mismo código
+     * {@code CREDITO_NO_ENCONTRADO}) y con el mismo mensaje en ambos casos, para no revelar que el intento de otra
+     * persona existe. El mensaje solo repite el identificador que el propio cliente envió.
+     */
+    public static RecursoNoEncontradoException intentoPago(IntentoPagoId id) {
+        return new RecursoNoEncontradoException(CodigoError.CREDITO_NO_ENCONTRADO,
+                "No existe el intento de pago " + id);
+    }
+
     public static RecursoNoEncontradoException cuota(int numero) {
         return new RecursoNoEncontradoException(CodigoError.CUOTA_NO_ENCONTRADA,
                 "El crédito no tiene una cuota número " + numero);

@@ -14,6 +14,7 @@ import co.crediya.cartera.domain.ConflictoDeEstadoException;
 import co.crediya.cartera.domain.Credito;
 import co.crediya.cartera.domain.CreditoId;
 import co.crediya.cartera.domain.Cuota;
+import co.crediya.cartera.domain.EstadoIntentoPago;
 import co.crediya.cartera.domain.IntentoPago;
 import co.crediya.cartera.domain.IntentoPagoId;
 import co.crediya.cartera.domain.RecursoNoEncontradoException;
@@ -29,11 +30,20 @@ import java.util.Optional;
  * <ol>
  *   <li>Carga el crédito del cliente (de otro cliente responde 404) y valida que la cuota se pueda pagar
  *       ({@link Credito#validarPago}); sin esa validación se cobraría una cuota que luego no se podría aplicar.</li>
- *   <li>Si la cuota ya tiene un intento PENDIENTE con cobro, lo devuelve sin llamar a la pasarela. Si el intento
- *       pendiente no tiene cobro, hay dos casos: si es reciente (se creó hace menos que la espera configurada), otra
- *       petición puede estar esperando a la pasarela en ese mismo momento, así que se responde 409 PAGO_EN_CURSO sin
- *       tocarlo ni llamar a la pasarela; si ya pasó la espera, el servicio se interrumpió a medias, y se lo marca
- *       FALLIDO y se sigue.</li>
+ *   <li>Si la cuota ya tiene un intento PENDIENTE con cobro, antes de reutilizarlo lo confirma con la pasarela (la
+ *       consulta ocurre fuera de toda transacción, por {@link ConfirmadorDeCobros}):
+ *       <ul>
+ *         <li>cobro completado: se aplica el pago, el intento queda APROBADO y se responde con él, sin URL de pago;</li>
+ *         <li>cobro rechazado: el intento queda RECHAZADO y se sigue con un intento y un cobro nuevos;</li>
+ *         <li>cobro pendiente y más joven que la vigencia: se reutiliza el intento y su URL, sin crear otro cobro;</li>
+ *         <li>cobro pendiente y más viejo que la vigencia: el intento se da por vencido (RECHAZADO) y se sigue con uno
+ *             nuevo;</li>
+ *         <li>pasarela no disponible: se responde 503 y no se cambia nada.</li>
+ *       </ul>
+ *       Si el intento pendiente no tiene cobro, hay dos casos: si es reciente (se creó hace menos que la espera
+ *       configurada), otra petición puede estar esperando a la pasarela en ese mismo momento, así que se responde 409
+ *       PAGO_EN_CURSO sin tocarlo ni llamar a la pasarela; si ya pasó la espera, el servicio se interrumpió a medias, y
+ *       se lo marca FALLIDO y se sigue.</li>
  *   <li>Guarda un intento nuevo PENDIENTE. El índice único parcial de la base de datos impide dos intentos pendientes
  *       de la misma cuota: la segunda petición simultánea recibe 409 PAGO_EN_CURSO.</li>
  *   <li>Crea el cobro en la pasarela. Si falla, marca el intento FALLIDO (el cliente puede reintentar) y relanza el
@@ -60,21 +70,24 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
     private final IntentoPagoRepositoryPort intentos;
     private final PasarelaPagosPort pasarela;
     private final Clock reloj;
+    private final ConfirmadorDeCobros confirmador;
     private final String urlRetornoBase;
     private final Duration esperaIntentoSinCobro;
 
     /**
+     * @param confirmador           confirma con la pasarela un intento pendiente que ya tiene cobro, antes de reutilizarlo
      * @param urlRetornoBase        dirección pública del sitio; se le quita la barra final si la trae
      * @param esperaIntentoSinCobro tiempo que debe tener un intento pendiente sin cobro para poder reemplazarlo; debe
      *                              ser mayor que los tiempos de conexión y lectura de la pasarela
      */
     public IniciarPagoEnLineaService(CreditoRepositoryPort creditos, IntentoPagoRepositoryPort intentos,
-                                     PasarelaPagosPort pasarela, Clock reloj, String urlRetornoBase,
-                                     Duration esperaIntentoSinCobro) {
+                                     PasarelaPagosPort pasarela, Clock reloj, ConfirmadorDeCobros confirmador,
+                                     String urlRetornoBase, Duration esperaIntentoSinCobro) {
         this.creditos = creditos;
         this.intentos = intentos;
         this.pasarela = pasarela;
         this.reloj = reloj;
+        this.confirmador = confirmador;
         this.esperaIntentoSinCobro = esperaIntentoSinCobro;
         this.urlRetornoBase = urlRetornoBase.endsWith("/")
                 ? urlRetornoBase.substring(0, urlRetornoBase.length() - 1) : urlRetornoBase;
@@ -91,16 +104,24 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
         if (pendiente.isPresent()) {
             IntentoPago existente = pendiente.get();
             if (existente.tieneCobro()) {
-                // Repetición (doble clic, recarga, otra pestaña): se reutiliza el cobro, sin tocar la pasarela.
-                return vista(existente);
+                // Repetición (doble clic, recarga, otra pestaña, o el cliente que no volvió de la pasarela): antes de
+                // reutilizar el cobro se le pregunta a la pasarela cómo va. Si falla, se propaga el 503 sin cambios.
+                PagoEnLinea actual = confirmador.confirmar(existente).pago();
+                if (actual.estado() == EstadoIntentoPago.PENDIENTE || actual.estado() == EstadoIntentoPago.APROBADO) {
+                    // PENDIENTE: sigue vigente, se reutiliza su URL sin crear otro cobro.
+                    // APROBADO: ya se cobró y se aplicó, no hay nada más que pagar (sin URL de pago).
+                    return actual;
+                }
+                // RECHAZADO (por la pasarela o por vencimiento): el cliente puede empezar de nuevo, abajo.
+            } else {
+                if (!existente.puedeReclamarse(reloj.instant(), esperaIntentoSinCobro)) {
+                    // Es reciente: otra petición lo creó y puede seguir esperando a la pasarela. Reemplazarlo dejaría
+                    // un cobro sin ningún intento que lo registre, así que se pide reintentar en unos segundos.
+                    throw new ConflictoDeEstadoException(CodigoError.PAGO_EN_CURSO, MENSAJE_PAGO_EN_CURSO);
+                }
+                existente.marcarFallido(MOTIVO_INTERRUMPIDO, reloj.instant());
+                intentos.guardar(existente);
             }
-            if (!existente.puedeReclamarse(reloj.instant(), esperaIntentoSinCobro)) {
-                // Es reciente: otra petición lo creó y puede seguir esperando a la pasarela. Reemplazarlo dejaría un
-                // cobro sin ningún intento que lo registre, así que se pide reintentar en unos segundos.
-                throw new ConflictoDeEstadoException(CodigoError.PAGO_EN_CURSO, MENSAJE_PAGO_EN_CURSO);
-            }
-            existente.marcarFallido(MOTIVO_INTERRUMPIDO, reloj.instant());
-            intentos.guardar(existente);
         }
 
         Instant ahora = reloj.instant();
@@ -125,17 +146,12 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
 
         intento.registrarCobro(cobro.transaccionId(), cobro.urlPago(), reloj.instant());
         intentos.guardar(intento);
-        return vista(intento);
+        return PagoEnLinea.de(intento);
     }
 
     /** Texto que verá el cliente en el formulario de pago: la cuota y los primeros 8 caracteres del crédito. */
     private static String descripcion(CreditoId creditoId, int numeroCuota) {
         String corto = creditoId.valor().toString().substring(0, 8);
         return "CrediYa - cuota " + numeroCuota + " del crédito " + corto;
-    }
-
-    private static PagoEnLinea vista(IntentoPago intento) {
-        return new PagoEnLinea(intento.id(), intento.creditoId(), intento.numeroCuota(), intento.valor(),
-                intento.estado(), intento.urlPago());
     }
 }

@@ -134,6 +134,18 @@ public final class IntentoPago {
      * @throws ConflictoDeEstadoException si el intento está RECHAZADO o FALLIDO
      */
     public boolean aprobar(Instant ahora) {
+        return aprobar(null, ahora);
+    }
+
+    /**
+     * Igual que {@link #aprobar(Instant)}, pero deja una nota en {@code motivo}. Se usa cuando la pasarela cobró y aun
+     * así el pago no se pudo aplicar a la cuota (por ejemplo, porque ya estaba pagada), para que quede escrito que el
+     * cobro necesita atención manual. La nota se <b>trunca</b> si supera {@value #MAX_MOTIVO} caracteres. Si el intento
+     * ya estaba APROBADO no cambia nada, tampoco la nota.
+     *
+     * @throws ConflictoDeEstadoException si el intento está RECHAZADO o FALLIDO
+     */
+    public boolean aprobar(String motivo, Instant ahora) {
         if (estado == EstadoIntentoPago.APROBADO) {
             return false;
         }
@@ -141,6 +153,7 @@ public final class IntentoPago {
             throw transicionInvalida("aprobar");
         }
         this.estado = EstadoIntentoPago.APROBADO;
+        this.motivo = truncar(motivo);
         this.actualizadoEn = ahora;
         return true;
     }
@@ -241,7 +254,7 @@ public final class IntentoPago {
         return urlPago;
     }
 
-    /** Motivo del rechazo o del fallo; es nulo mientras el intento no termine mal. */
+    /** Motivo del rechazo o del fallo, o la nota de un cobro aprobado que requiere atención; es nulo si no hay nada que explicar. */
     public String motivo() {
         return motivo;
     }

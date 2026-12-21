@@ -3,6 +3,7 @@ package co.crediya.cartera.infrastructure.adapter.in.web;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.matchesPattern;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -20,6 +21,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import co.crediya.cartera.application.port.in.ConfirmarPagoEnLineaUseCase;
 import co.crediya.cartera.application.port.in.IniciarPagoEnLineaUseCase;
 import co.crediya.cartera.application.port.in.IniciarPagoEnLineaUseCase.PagoEnLinea;
 import co.crediya.cartera.application.port.in.ListarMisCreditosUseCase;
@@ -94,6 +96,8 @@ class CreditoControllerTest {
     PagarCuotaUseCase pagar;
     @MockitoBean
     IniciarPagoEnLineaUseCase iniciarPagoEnLinea;
+    @MockitoBean
+    ConfirmarPagoEnLineaUseCase confirmarPagoEnLinea;
     @MockitoBean
     PagosProperties pagos;
 
@@ -269,7 +273,7 @@ class CreditoControllerTest {
         IntentoPagoId intento = IntentoPagoId.nuevo();
         when(iniciarPagoEnLinea.iniciar(new CreditoId(CREDITO_ID), CLIENTE, "Ana Pérez", 1)).thenReturn(
                 new PagoEnLinea(intento, new CreditoId(CREDITO_ID), 1, new Dinero(new BigDecimal("936496.68")),
-                        EstadoIntentoPago.PENDIENTE, "https://sandbox-api.openpay.co/pay/trx1"));
+                        EstadoIntentoPago.PENDIENTE, "https://sandbox-api.openpay.co/pay/trx1", null));
 
         mvc.perform(post("/api/creditos/{id}/cuotas/{numero}/pago-en-linea", CREDITO_ID, 1).with(clienteConNombre()))
                 .andExpect(status().isOk())
@@ -278,6 +282,7 @@ class CreditoControllerTest {
                 .andExpect(jsonPath("$.numeroCuota").value(1))
                 .andExpect(jsonPath("$.estado").value("PENDIENTE"))
                 .andExpect(jsonPath("$.urlPago").value("https://sandbox-api.openpay.co/pay/trx1"))
+                .andExpect(jsonPath("$.motivo").value(nullValue()))
                 .andExpect(content().string(containsString("\"valor\":936496.68")));
     }
 
@@ -286,7 +291,7 @@ class CreditoControllerTest {
     void sinNombreEnElToken() throws Exception {
         when(iniciarPagoEnLinea.iniciar(any(), any(), isNull(), anyInt())).thenReturn(
                 new PagoEnLinea(IntentoPagoId.nuevo(), new CreditoId(CREDITO_ID), 1, Dinero.pesos(1),
-                        EstadoIntentoPago.PENDIENTE, "https://pago"));
+                        EstadoIntentoPago.PENDIENTE, "https://pago", null));
 
         mvc.perform(post("/api/creditos/{id}/cuotas/{numero}/pago-en-linea", CREDITO_ID, 1).with(cliente()))
                 .andExpect(status().isOk());
@@ -341,7 +346,66 @@ class CreditoControllerTest {
                 .andExpect(status().isForbidden()).andExpect(jsonPath("$.codigo").value("ACCESO_DENEGADO"));
         mvc.perform(get("/api/creditos/pagos/pasarela").with(analista()))
                 .andExpect(status().isForbidden());
-        verifyNoInteractions(iniciarPagoEnLinea);
+        mvc.perform(post("/api/creditos/pagos/intentos/{id}/confirmacion", UUID.randomUUID()).with(analista()))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(iniciarPagoEnLinea, confirmarPagoEnLinea);
+    }
+
+    // ---- Confirmación del pago en línea ----
+
+    @Test
+    @DisplayName("200: confirmar un pago aprobado devuelve el intento sin URL de pago; el cliente sale del token")
+    void confirmaElPago() throws Exception {
+        IntentoPagoId intento = IntentoPagoId.nuevo();
+        when(confirmarPagoEnLinea.confirmar(intento, CLIENTE)).thenReturn(
+                new PagoEnLinea(intento, new CreditoId(CREDITO_ID), 1, new Dinero(new BigDecimal("936496.68")),
+                        EstadoIntentoPago.APROBADO, null, null));
+
+        mvc.perform(post("/api/creditos/pagos/intentos/{id}/confirmacion", intento.valor()).with(cliente()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.intentoId").value(intento.toString()))
+                .andExpect(jsonPath("$.creditoId").value(CREDITO_ID.toString()))
+                .andExpect(jsonPath("$.numeroCuota").value(1))
+                .andExpect(jsonPath("$.estado").value("APROBADO"))
+                .andExpect(jsonPath("$.urlPago").value(nullValue()))
+                .andExpect(jsonPath("$.motivo").value(nullValue()))
+                .andExpect(content().string(containsString("\"valor\":936496.68")));
+    }
+
+    @Test
+    @DisplayName("200: un intento rechazado trae el motivo")
+    void confirmaUnRechazo() throws Exception {
+        IntentoPagoId intento = IntentoPagoId.nuevo();
+        when(confirmarPagoEnLinea.confirmar(intento, CLIENTE)).thenReturn(
+                new PagoEnLinea(intento, new CreditoId(CREDITO_ID), 1, Dinero.pesos(1), EstadoIntentoPago.RECHAZADO,
+                        null, "Fondos insuficientes"));
+
+        mvc.perform(post("/api/creditos/pagos/intentos/{id}/confirmacion", intento.valor()).with(cliente()))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.estado").value("RECHAZADO"))
+                .andExpect(jsonPath("$.motivo").value("Fondos insuficientes"));
+    }
+
+    @Test
+    @DisplayName("404, 409 y 503 llegan intactos desde la confirmación; un identificador mal formado es 400")
+    void erroresEnLaConfirmacion() throws Exception {
+        IntentoPagoId ajeno = IntentoPagoId.nuevo();
+        IntentoPagoId deshabilitado = IntentoPagoId.nuevo();
+        IntentoPagoId caido = IntentoPagoId.nuevo();
+        when(confirmarPagoEnLinea.confirmar(ajeno, CLIENTE)).thenThrow(RecursoNoEncontradoException.intentoPago(ajeno));
+        when(confirmarPagoEnLinea.confirmar(deshabilitado, CLIENTE)).thenThrow(new ConflictoDeEstadoException(
+                CodigoError.PAGO_EN_LINEA_DESHABILITADO, "El pago en línea no está habilitado"));
+        when(confirmarPagoEnLinea.confirmar(caido, CLIENTE)).thenThrow(new PasarelaNoDisponibleException());
+
+        mvc.perform(post("/api/creditos/pagos/intentos/{id}/confirmacion", ajeno.valor()).with(cliente()))
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.codigo").value("CREDITO_NO_ENCONTRADO"));
+        mvc.perform(post("/api/creditos/pagos/intentos/{id}/confirmacion", deshabilitado.valor()).with(cliente()))
+                .andExpect(status().isConflict()).andExpect(jsonPath("$.codigo").value("PAGO_EN_LINEA_DESHABILITADO"));
+        mvc.perform(post("/api/creditos/pagos/intentos/{id}/confirmacion", caido.valor()).with(cliente()))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.codigo").value("PASARELA_NO_DISPONIBLE"));
+        mvc.perform(post("/api/creditos/pagos/intentos/{id}/confirmacion", "no-es-un-uuid").with(cliente()))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

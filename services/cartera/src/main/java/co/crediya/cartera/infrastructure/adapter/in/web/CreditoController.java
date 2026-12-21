@@ -1,5 +1,6 @@
 package co.crediya.cartera.infrastructure.adapter.in.web;
 
+import co.crediya.cartera.application.port.in.ConfirmarPagoEnLineaUseCase;
 import co.crediya.cartera.application.port.in.IniciarPagoEnLineaUseCase;
 import co.crediya.cartera.application.port.in.ListarMisCreditosUseCase;
 import co.crediya.cartera.application.port.in.ListarMovimientosUseCase;
@@ -7,6 +8,7 @@ import co.crediya.cartera.application.port.in.ObtenerCreditoUseCase;
 import co.crediya.cartera.application.port.in.PagarCuotaUseCase;
 import co.crediya.cartera.domain.ClienteId;
 import co.crediya.cartera.domain.CreditoId;
+import co.crediya.cartera.domain.IntentoPagoId;
 import co.crediya.cartera.infrastructure.config.PagosProperties;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -48,16 +50,19 @@ class CreditoController {
     private final ListarMovimientosUseCase listarMovimientos;
     private final PagarCuotaUseCase pagar;
     private final IniciarPagoEnLineaUseCase iniciarPagoEnLinea;
+    private final ConfirmarPagoEnLineaUseCase confirmarPagoEnLinea;
     private final PagosProperties pagos;
 
     CreditoController(ListarMisCreditosUseCase listarMios, ObtenerCreditoUseCase obtener,
                       ListarMovimientosUseCase listarMovimientos, PagarCuotaUseCase pagar,
-                      IniciarPagoEnLineaUseCase iniciarPagoEnLinea, PagosProperties pagos) {
+                      IniciarPagoEnLineaUseCase iniciarPagoEnLinea,
+                      ConfirmarPagoEnLineaUseCase confirmarPagoEnLinea, PagosProperties pagos) {
         this.listarMios = listarMios;
         this.obtener = obtener;
         this.listarMovimientos = listarMovimientos;
         this.pagar = pagar;
         this.iniciarPagoEnLinea = iniciarPagoEnLinea;
+        this.confirmarPagoEnLinea = confirmarPagoEnLinea;
         this.pagos = pagos;
     }
 
@@ -113,6 +118,16 @@ class CreditoController {
                                      @PathVariable int numero) {
         return PagoEnLineaResponse.de(iniciarPagoEnLinea.iniciar(new CreditoId(id), cliente(token),
                 token.getClaimAsString("nombre"), numero));
+    }
+
+    /**
+     * Confirma un pago en línea cuando el cliente vuelve de la pasarela: cartera le pregunta a la pasarela cómo quedó el
+     * cobro (nunca confía en lo que traiga la URL de retorno) y, si se completó, aplica el pago a la cuota. Es seguro
+     * repetirlo: el pago se aplica una sola vez. El intento de otro cliente, o uno inexistente, responde 404.
+     */
+    @PostMapping("/pagos/intentos/{intentoId}/confirmacion")
+    PagoEnLineaResponse confirmarPagoEnLinea(@AuthenticationPrincipal Jwt token, @PathVariable UUID intentoId) {
+        return PagoEnLineaResponse.de(confirmarPagoEnLinea.confirmar(new IntentoPagoId(intentoId), cliente(token)));
     }
 
     /** Qué modo de pago está activo ({@code simulada} u {@code openpay}); el frontend decide con él cómo pagar. */

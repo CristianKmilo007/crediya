@@ -1,11 +1,13 @@
 package co.crediya.cartera.infrastructure.config;
 
+import co.crediya.cartera.application.port.in.ConfirmarPagoEnLineaUseCase;
 import co.crediya.cartera.application.port.in.DesembolsarCreditoUseCase;
 import co.crediya.cartera.application.port.in.IniciarPagoEnLineaUseCase;
 import co.crediya.cartera.application.port.in.ListarMisCreditosUseCase;
 import co.crediya.cartera.application.port.in.ListarMovimientosUseCase;
 import co.crediya.cartera.application.port.in.ObtenerCreditoUseCase;
 import co.crediya.cartera.application.port.in.PagarCuotaUseCase;
+import co.crediya.cartera.application.port.in.ReconciliarPagosEnLineaUseCase;
 import co.crediya.cartera.application.port.out.CreditoRepositoryPort;
 import co.crediya.cartera.application.port.out.EventosProcesadosPort;
 import co.crediya.cartera.application.port.out.IdempotenciaPagoPort;
@@ -14,6 +16,10 @@ import co.crediya.cartera.application.port.out.MovimientoQueryPort;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort;
 import co.crediya.cartera.application.port.out.PublicadorEventosPort;
 import co.crediya.cartera.application.usecase.AplicarPagoService;
+import co.crediya.cartera.application.usecase.AplicarResultadoCobroService;
+import co.crediya.cartera.application.usecase.ConfirmadorDeCobros;
+import co.crediya.cartera.application.usecase.ConfirmarPagoEnLineaDeshabilitadoService;
+import co.crediya.cartera.application.usecase.ConfirmarPagoEnLineaService;
 import co.crediya.cartera.application.usecase.DesembolsarCreditoService;
 import co.crediya.cartera.application.usecase.IniciarPagoEnLineaService;
 import co.crediya.cartera.application.usecase.ListarMisCreditosService;
@@ -22,9 +28,11 @@ import co.crediya.cartera.application.usecase.ObtenerCreditoService;
 import co.crediya.cartera.application.usecase.PagarCuotaService;
 import co.crediya.cartera.application.usecase.PagoEnLineaDeshabilitadoService;
 import co.crediya.cartera.application.usecase.PagoSimuladoDeshabilitadoService;
+import co.crediya.cartera.application.usecase.ReconciliarPagosEnLineaService;
 import co.crediya.cartera.infrastructure.config.PagosProperties.TipoPasarela;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -101,19 +109,73 @@ class UseCaseConfig {
     }
 
     /**
+     * La parte transaccional de la confirmación de un pago en línea: aplica a un intento lo que la pasarela dijo del
+     * cobro. Es un bean aparte para que Spring lo envuelva en su proxy transaccional (la consulta a la pasarela, que no
+     * debe estar dentro de una transacción, la hace {@link ConfirmadorDeCobros} antes de llamarlo).
+     *
+     * <p>Solo existe con {@code PAGOS_PASARELA=openpay}, igual que todo lo que depende de la pasarela.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "crediya.pagos", name = "pasarela", havingValue = "openpay")
+    AplicarResultadoCobroService aplicarResultadoCobroService(IntentoPagoRepositoryPort intentos,
+                                                              CreditoRepositoryPort creditos,
+                                                              AplicarPagoService aplicador, Clock reloj) {
+        return new AplicarResultadoCobroService(intentos, creditos, aplicador, reloj);
+    }
+
+    /**
+     * Consulta un cobro a la pasarela y aplica el resultado. Lo comparten la página de retorno, el inicio de un pago
+     * nuevo y el reconciliador. Recibe el bean {@code AplicarResultadoCobroService} (el proxy transaccional).
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "crediya.pagos", name = "pasarela", havingValue = "openpay")
+    ConfirmadorDeCobros confirmadorDeCobros(PagosProperties pagos, PasarelaPagosPort pasarela,
+                                            AplicarResultadoCobroService aplicador) {
+        return new ConfirmadorDeCobros(pasarela, aplicador, pagos.vigenciaIntento());
+    }
+
+    /**
      * Caso de uso de pago en línea. Solo hay una pasarela (el bean {@link PasarelaPagosPort}) con
      * {@code PAGOS_PASARELA=openpay}; con {@code simulada} el bean no existe y se registra un caso de uso que
-     * rechaza todo con 409 PAGO_EN_LINEA_DESHABILITADO. Por eso la pasarela se pide con {@link ObjectProvider}: no
-     * debe fallar el arranque cuando falta.
+     * rechaza todo con 409 PAGO_EN_LINEA_DESHABILITADO. Por eso la pasarela y el confirmador se piden con
+     * {@link ObjectProvider}: no debe fallar el arranque cuando faltan.
      */
     @Bean
     IniciarPagoEnLineaUseCase iniciarPagoEnLineaUseCase(PagosProperties pagos, CreditoRepositoryPort creditos,
                                                         IntentoPagoRepositoryPort intentos,
-                                                        ObjectProvider<PasarelaPagosPort> pasarela, Clock reloj) {
+                                                        ObjectProvider<PasarelaPagosPort> pasarela,
+                                                        ObjectProvider<ConfirmadorDeCobros> confirmador, Clock reloj) {
         if (pagos.pasarela() != TipoPasarela.OPENPAY) {
             return new PagoEnLineaDeshabilitadoService();
         }
-        return new IniciarPagoEnLineaService(creditos, intentos, pasarela.getObject(), reloj, pagos.urlRetorno(),
-                pagos.esperaIntentoSinCobro());
+        return new IniciarPagoEnLineaService(creditos, intentos, pasarela.getObject(), reloj, confirmador.getObject(),
+                pagos.urlRetorno(), pagos.esperaIntentoSinCobro());
+    }
+
+    /**
+     * Caso de uso de confirmación del pago en línea (la página de retorno). Con {@code simulada} rechaza todo con 409
+     * PAGO_EN_LINEA_DESHABILITADO.
+     */
+    @Bean
+    ConfirmarPagoEnLineaUseCase confirmarPagoEnLineaUseCase(PagosProperties pagos, IntentoPagoRepositoryPort intentos,
+                                                            ObjectProvider<ConfirmadorDeCobros> confirmador) {
+        if (pagos.pasarela() != TipoPasarela.OPENPAY) {
+            return new ConfirmarPagoEnLineaDeshabilitadoService();
+        }
+        return new ConfirmarPagoEnLineaService(intentos, confirmador.getObject());
+    }
+
+    /**
+     * Caso de uso del reconciliador: confirma los pagos pendientes a los que el cliente no volvió. Solo existe con
+     * {@code openpay}; lo invoca el componente programado {@code ReconciliadorDePagos}.
+     */
+    @Bean
+    @ConditionalOnProperty(prefix = "crediya.pagos", name = "pasarela", havingValue = "openpay")
+    ReconciliarPagosEnLineaUseCase reconciliarPagosEnLineaUseCase(PagosProperties pagos,
+                                                                  IntentoPagoRepositoryPort intentos,
+                                                                  ConfirmadorDeCobros confirmador, Clock reloj) {
+        PagosProperties.Reconciliacion ajustes = pagos.reconciliacion();
+        return new ReconciliarPagosEnLineaService(intentos, confirmador, reloj, ajustes.edadMinima(),
+                ajustes.ventana(), ajustes.lote());
     }
 }
