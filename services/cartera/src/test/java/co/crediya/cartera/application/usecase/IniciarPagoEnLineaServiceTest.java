@@ -30,6 +30,7 @@ import co.crediya.cartera.domain.SolicitudId;
 import co.crediya.cartera.domain.TasaInteres;
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -56,6 +57,8 @@ class IniciarPagoEnLineaServiceTest {
     private static final Clock RELOJ = Clock.fixed(AHORA, ZoneOffset.UTC);
     private static final Dinero CUOTA = new Dinero(new BigDecimal("936496.68"));
     private static final ClienteId CLIENTE = new ClienteId("CLI-001");
+    /** Espera tras la cual un intento pendiente sin cobro se considera abandonado. */
+    private static final Duration ESPERA = Duration.ofSeconds(60);
 
     @Mock
     CreditoRepositoryPort creditos;
@@ -74,9 +77,14 @@ class IniciarPagoEnLineaServiceTest {
         final List<IntentoPago> guardados = new ArrayList<>();
         final List<Foto> fotos = new ArrayList<>();
         boolean fallaPorPagoEnCurso;
+        /** Si es verdadero, guardar un intento FALLIDO lanza un error (la base de datos se cae al registrar el fallo). */
+        boolean fallaAlGuardarFallido;
 
         @Override
         public void guardar(IntentoPago intento) {
+            if (fallaAlGuardarFallido && intento.estado() == EstadoIntentoPago.FALLIDO) {
+                throw new IllegalStateException("base de datos caída");
+            }
             if (fallaPorPagoEnCurso && guardados.stream().noneMatch(i -> i.id().equals(intento.id()))) {
                 throw new ConflictoDeEstadoException(CodigoError.PAGO_EN_CURSO, "Ya hay un pago en curso");
             }
@@ -110,7 +118,7 @@ class IniciarPagoEnLineaServiceTest {
 
     @BeforeEach
     void preparar() {
-        servicio = new IniciarPagoEnLineaService(creditos, intentos, pasarela, RELOJ, "http://localhost:8080/");
+        servicio = new IniciarPagoEnLineaService(creditos, intentos, pasarela, RELOJ, "http://localhost:8080/", ESPERA);
     }
 
     private static Credito credito(ClienteId cliente) {
@@ -184,9 +192,32 @@ class IniciarPagoEnLineaServiceTest {
     }
 
     @Test
-    @DisplayName("un pendiente sin cobro (interrumpido) se marca FALLIDO y se crea un intento nuevo")
+    @DisplayName("un pendiente sin cobro y reciente (otra petición espera a la pasarela) responde 409 PAGO_EN_CURSO sin tocarlo")
+    void noReclamaUnPendienteReciente() {
+        Credito credito = creditoPropio();
+        // Creado hace 10 s con el reloj fijo: aún dentro de la espera de 60 s.
+        IntentoPago enVuelo = IntentoPago.iniciar(IntentoPagoId.nuevo(), credito.id(), CLIENTE, 1, CUOTA, "openpay",
+                AHORA.minusSeconds(10));
+        intentos.guardar(enVuelo);
+        intentos.fotos.clear();
+
+        assertThatThrownBy(() -> servicio.iniciar(credito.id(), CLIENTE, "Ana", 1))
+                .isInstanceOf(ConflictoDeEstadoException.class)
+                .hasMessage(IniciarPagoEnLineaService.MENSAJE_PAGO_EN_CURSO)
+                .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.PAGO_EN_CURSO);
+
+        verify(pasarela, never()).crearCobro(any());
+        assertThat(enVuelo.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(enVuelo.motivo()).isNull();
+        assertThat(intentos.fotos).isEmpty();
+        assertThat(intentos.guardados).containsExactly(enVuelo);
+    }
+
+    @Test
+    @DisplayName("un pendiente sin cobro que ya superó la espera (interrumpido) se marca FALLIDO y se crea un intento nuevo")
     void reemplazaElPendienteSinCobro() {
         Credito credito = creditoPropio();
+        // Creado hace 10 minutos con el reloj fijo: ya pasó la espera de 60 s.
         IntentoPago huerfano = IntentoPago.iniciar(IntentoPagoId.nuevo(), credito.id(), CLIENTE, 1, CUOTA, "openpay",
                 AHORA.minusSeconds(600));
         intentos.guardar(huerfano);
@@ -222,6 +253,20 @@ class IniciarPagoEnLineaServiceTest {
         assertThat(intento.tieneCobro()).isFalse();
         // Ya no hay pendiente: el siguiente intento del cliente crea otro cobro.
         assertThat(intentos.buscarPendiente(credito.id(), 1)).isEmpty();
+    }
+
+    @Test
+    @DisplayName("si además falla registrar el FALLIDO, se lanza el error de la pasarela con el otro como suprimido")
+    void conservaElErrorDeLaPasarela() {
+        Credito credito = creditoPropio();
+        when(pasarela.nombre()).thenReturn("openpay");
+        PasarelaNoDisponibleException original = new PasarelaNoDisponibleException();
+        when(pasarela.crearCobro(any())).thenThrow(original);
+        intentos.fallaAlGuardarFallido = true;
+
+        assertThatThrownBy(() -> servicio.iniciar(credito.id(), CLIENTE, "Ana", 1))
+                .isSameAs(original)
+                .hasSuppressedException(new IllegalStateException("base de datos caída"));
     }
 
     @Test

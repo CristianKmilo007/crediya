@@ -1,5 +1,6 @@
 package co.crediya.cartera.domain;
 
+import java.time.Duration;
 import java.time.Instant;
 
 /**
@@ -177,6 +178,20 @@ public final class IntentoPago {
         this.estado = EstadoIntentoPago.FALLIDO;
         this.motivo = truncar(motivo);
         this.actualizadoEn = ahora;
+    }
+
+    /**
+     * Indica si otra petición puede dar este intento por abandonado y reemplazarlo. Solo ocurre cuando está PENDIENTE,
+     * todavía no tiene cobro y se creó hace más que {@code espera}: antes de ese plazo la petición que lo creó puede
+     * seguir esperando la respuesta de la pasarela, y reemplazarlo dejaría un cobro sin ningún intento que lo registre.
+     * El plazo debe ser mayor que los tiempos de espera de la pasarela.
+     *
+     * @param ahora instante actual
+     * @param espera tiempo mínimo, contado desde la creación, antes de poder reclamarlo
+     * @return {@code true} si {@code creadoEn + espera} es anterior a {@code ahora}
+     */
+    public boolean puedeReclamarse(Instant ahora, Duration espera) {
+        return estaPendiente() && !tieneCobro() && creadoEn.plus(espera).isBefore(ahora);
     }
 
     public boolean estaPendiente() {

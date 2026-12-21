@@ -113,6 +113,7 @@ class UseCaseConfig {
         if (pagos.pasarela() != TipoPasarela.OPENPAY) {
             return new PagoEnLineaDeshabilitadoService();
         }
-        return new IniciarPagoEnLineaService(creditos, intentos, pasarela.getObject(), reloj, pagos.urlRetorno());
+        return new IniciarPagoEnLineaService(creditos, intentos, pasarela.getObject(), reloj, pagos.urlRetorno(),
+                pagos.esperaIntentoSinCobro());
     }
 }

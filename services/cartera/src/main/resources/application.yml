@@ -132,6 +132,10 @@ crediya:
     pasarela: ${PAGOS_PASARELA:simulada}
     # Dirección pública del sitio, sin barra final: Openpay devuelve al cliente a <url>/creditos/pagos/<intento>.
     url-retorno: ${PAGOS_URL_RETORNO:http://localhost:8080}
+    # Cuánto debe tener un intento de pago pendiente SIN cobro para que otra petición lo reemplace. Mientras es más
+    # reciente puede estar esperando a Openpay, y reemplazarlo dejaría un cobro sin registrar. Debe ser mayor que los
+    # tiempos de conexión y de lectura de Openpay juntos (5 s + 20 s) y mayor que cero (si no, el servicio no arranca).
+    espera-intento-sin-cobro: ${PAGOS_ESPERA_INTENTO_SIN_COBRO:60s}
     openpay:
       # Llaves del sandbox de Openpay. SIN valor por defecto: solo se exigen con PAGOS_PASARELA=openpay (si faltan, el
       # servicio no arranca). Se definen en .env (local) o en un Secret (Kubernetes); nunca se escriben aquí.

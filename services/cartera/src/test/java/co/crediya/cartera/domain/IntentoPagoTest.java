@@ -3,6 +3,7 @@ package co.crediya.cartera.domain;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.time.Duration;
 import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -315,5 +316,37 @@ class IntentoPagoTest {
         assertThatThrownBy(() -> rechazado.marcarFallido("y", T2)).satisfies(IntentoPagoTest::assertConflicto);
         assertThatThrownBy(() -> fallido.marcarFallido("y", T2)).satisfies(IntentoPagoTest::assertConflicto);
         assertThat(fallido.motivo()).isEqualTo("x");
+    }
+
+    // ---- Reclamo de intentos abandonados ----
+
+    @Test
+    @DisplayName("puedeReclamarse: solo un pendiente sin cobro creado hace más que la espera")
+    void puedeReclamarseSegunLaEdad() {
+        Duration espera = Duration.ofSeconds(60);
+        IntentoPago sinCobro = nuevo(); // creado en T0
+
+        // Antes, justo en el límite (no es "anterior") y después de la espera.
+        assertThat(sinCobro.puedeReclamarse(T0.plusSeconds(10), espera)).isFalse();
+        assertThat(sinCobro.puedeReclamarse(T0.plusSeconds(60), espera)).isFalse();
+        assertThat(sinCobro.puedeReclamarse(T0.plusSeconds(61), espera)).isTrue();
+    }
+
+    @Test
+    @DisplayName("puedeReclamarse: nunca si ya tiene cobro o si dejó de estar pendiente, por antiguo que sea")
+    void noSeReclamaConCobroNiFueraDePendiente() {
+        Duration espera = Duration.ofSeconds(60);
+        Instant muchoDespues = T0.plus(Duration.ofDays(1));
+        IntentoPago aprobado = nuevo();
+        aprobado.aprobar(T1);
+        IntentoPago rechazado = nuevo();
+        rechazado.rechazar("x", T1);
+        IntentoPago fallido = nuevo();
+        fallido.marcarFallido("x", T1);
+
+        assertThat(conCobro().puedeReclamarse(muchoDespues, espera)).isFalse();
+        assertThat(aprobado.puedeReclamarse(muchoDespues, espera)).isFalse();
+        assertThat(rechazado.puedeReclamarse(muchoDespues, espera)).isFalse();
+        assertThat(fallido.puedeReclamarse(muchoDespues, espera)).isFalse();
     }
 }
