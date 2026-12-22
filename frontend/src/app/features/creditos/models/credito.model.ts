@@ -51,9 +51,24 @@ export const PASARELA = {
 
 export type Pasarela = (typeof PASARELA)[keyof typeof PASARELA];
 
-/** Respuesta de `GET /api/creditos/pagos/pasarela`. */
+/**
+ * Datos públicos de Openpay que el navegador necesita para leer una tarjeta con Openpay.js. Ninguno es un secreto:
+ * la llave pública solo sirve para crear tokens de tarjeta, nunca para cobrar.
+ */
+export interface ConfigTarjetas {
+  merchantId: string;
+  llavePublica: string;
+  /** `true` cuando Openpay.js debe hablar con el ambiente de pruebas. */
+  sandbox: boolean;
+}
+
+/**
+ * Respuesta de `GET /api/creditos/pagos/pasarela`. `tarjetas` es `null` cuando guardar tarjetas no está
+ * disponible: pasarela simulada, o Openpay sin llave pública configurada.
+ */
 export interface PasarelaActiva {
   pasarela: Pasarela;
+  tarjetas: ConfigTarjetas | null;
 }
 
 /** Estados de un intento de pago en línea (`EstadoIntentoPago` en cartera). */

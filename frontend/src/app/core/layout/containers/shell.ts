@@ -14,6 +14,7 @@ const MENU_CLIENTE: readonly ItemNavegacion[] = [
   { etiqueta: 'Simulador', ruta: '/', icono: 'lucideCalculator', exacto: true },
   { etiqueta: 'Mis solicitudes', ruta: '/solicitudes', icono: 'lucideFileText' },
   { etiqueta: 'Mis créditos', ruta: '/creditos', icono: 'lucideLandmark' },
+  { etiqueta: 'Mis tarjetas', ruta: '/tarjetas', icono: 'lucideCreditCard' },
   { etiqueta: 'Notificaciones', ruta: '/notificaciones', icono: 'lucideBell' },
 ];
 

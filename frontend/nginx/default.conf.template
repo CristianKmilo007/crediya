@@ -107,14 +107,37 @@ server {
     #  - Referrer-Policy: no se filtra la URL completa a otros sitios.
     #  - X-Frame-Options: nadie puede incrustar la aplicación en un iframe
     #    (evita el clickjacking).
-    # No se define Content-Security-Policy a propósito: Angular y Tailwind
-    # inyectan estilos en línea y una política mal ajustada rompería la
-    # interfaz. Una CSP útil exige nonces y pruebas dedicadas; queda como
-    # mejora fuera del alcance de la demostración.
+    #  - Content-Security-Policy: el navegador solo ejecuta scripts de CrediYa y
+    #    de Openpay. Es la defensa para la pantalla "Mis tarjetas", donde el
+    #    cliente escribe el número de su tarjeta en un formulario que lee
+    #    Openpay.js: un script ajeno podría leer esos campos, y esta política
+    #    no deja que se cargue ni que envíe datos a un sitio no previsto.
+    #      default-src 'self'      todo lo no listado viene solo de CrediYa.
+    #      script-src              scripts propios y los de Openpay.js
+    #                              (openpay.s3.amazonaws.com). Sin 'unsafe-inline'
+    #                              ni 'unsafe-eval': la compilación de producción
+    #                              no deja scripts ni manejadores en línea (se
+    #                              desactivó "inlineCritical" en angular.json, que
+    #                              añadía un onload en línea al enlace del CSS).
+    #      connect-src             /api y las API de Openpay (sandbox y producción)
+    #                              a las que Openpay.js envía la tarjeta.
+    #      img-src / frame-src     Openpay.js agrega una imagen y un iframe de su
+    #                              huella de dispositivo, y Openpay devuelve al
+    #                              cliente desde su página de pago: se permite https.
+    #      style-src               'unsafe-inline' porque Angular y el overlay de
+    #                              los diálogos escriben estilos en línea; no
+    #                              ejecutan código.
+    #      object-src, base-uri,   sin plugins, sin cambiar la base de las URL,
+    #      form-action,            formularios solo hacia CrediYa y nadie puede
+    #      frame-ancestors         incrustar la aplicación (como X-Frame-Options).
+    #    Si Openpay cambia las direcciones de sus scripts o de su API, hay que
+    #    ajustar aquí y en las constantes de
+    #    frontend/src/app/features/tarjetas/data-access/openpay.service.ts.
     # "always" las envía también en respuestas de error.
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header X-Frame-Options "DENY" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://openpay.s3.amazonaws.com; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 
     # ---------------------------------------------------------------
     # Sonda de salud (para Kubernetes: readiness y liveness del pod web).
@@ -227,6 +250,7 @@ server {
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
         add_header X-Frame-Options "DENY" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://openpay.s3.amazonaws.com; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
         try_files $uri =404;
     }
 
@@ -239,6 +263,7 @@ server {
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
         add_header X-Frame-Options "DENY" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://openpay.s3.amazonaws.com; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
         try_files $uri =404;
     }
 
@@ -251,6 +276,7 @@ server {
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
         add_header X-Frame-Options "DENY" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://openpay.s3.amazonaws.com; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
         try_files $uri $uri/ /index.html;
     }
 }
