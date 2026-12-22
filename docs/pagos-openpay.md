@@ -448,8 +448,10 @@ Como el formulario de tarjeta está en una página de CrediYa, nginx
 `Content-Security-Policy`. Evita que un script ajeno lea los campos o que se
 envíen datos a un sitio no previsto:
 
-- `script-src`: solo scripts de CrediYa y de Openpay.js
-  (`openpay.s3.amazonaws.com`), sin `unsafe-inline` ni `unsafe-eval`.
+- `script-src`: solo scripts de CrediYa y de Openpay.js de Colombia
+  (`resources.openpay.co`), sin `unsafe-inline` ni `unsafe-eval`. Los scripts
+  de `openpay.s3.amazonaws.com` son la versión de México: envían la tarjeta a
+  la API de México y no a la de Colombia, y esta política los bloquearía.
 - `connect-src`: `/api` y las API de Openpay (sandbox y producción), adonde
   Openpay.js envía la tarjeta.
 - `img-src` y `frame-src` permiten `https`, por la huella de dispositivo de

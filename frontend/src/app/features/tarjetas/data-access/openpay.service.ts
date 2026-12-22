@@ -4,15 +4,18 @@ import { inject, Injectable } from '@angular/core';
 import { ConfigTarjetas } from '@/features/creditos/models/credito.model';
 
 /**
- * Direcciones de Openpay.js y de la API de Openpay. Están aquí, juntas, para ajustarlas en un solo lugar si una
- * prueba en vivo muestra que el script de Colombia usa otras. La política de seguridad de nginx
- * (`frontend/nginx/default.conf.template`) permite exactamente estos orígenes: si cambia una, cambie la otra.
+ * Direcciones de Openpay.js y de la API de Openpay. Están aquí, juntas, para ajustarlas en un solo lugar. La
+ * política de seguridad de nginx (`frontend/nginx/default.conf.template`) permite exactamente estos orígenes: si
+ * cambia una, cambie la otra.
  *
  *  - los dos scripts se cargan en este orden: primero el núcleo y después el de huella del dispositivo;
+ *  - son los de Openpay Colombia (`resources.openpay.co`), como indica su documentación (páginas "Openpay.js" y
+ *    "Anti-Fraudes"). Los de `openpay.s3.amazonaws.com` son la versión de México: envían la tarjeta y la huella
+ *    del dispositivo a `api.openpay.mx` y `sandbox-api.openpay.mx`, no a la API de Colombia (se comprobó en vivo);
  *  - la API es adonde Openpay.js envía la tarjeta para convertirla en token (sandbox y producción).
  */
-export const URL_SCRIPT_OPENPAY = 'https://openpay.s3.amazonaws.com/openpay.v1.min.js';
-export const URL_SCRIPT_OPENPAY_DATOS = 'https://openpay.s3.amazonaws.com/openpay-data.v1.min.js';
+export const URL_SCRIPT_OPENPAY = 'https://resources.openpay.co/openpay.v1.min.js';
+export const URL_SCRIPT_OPENPAY_DATOS = 'https://resources.openpay.co/openpay-data.v1.min.js';
 export const URL_API_OPENPAY_SANDBOX = 'https://sandbox-api.openpay.co';
 export const URL_API_OPENPAY = 'https://api.openpay.co';
 

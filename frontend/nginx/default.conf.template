@@ -113,8 +113,11 @@ server {
     #    Openpay.js: un script ajeno podría leer esos campos, y esta política
     #    no deja que se cargue ni que envíe datos a un sitio no previsto.
     #      default-src 'self'      todo lo no listado viene solo de CrediYa.
-    #      script-src              scripts propios y los de Openpay.js
-    #                              (openpay.s3.amazonaws.com). Sin 'unsafe-inline'
+    #      script-src              scripts propios y los de Openpay.js de
+    #                              Colombia (resources.openpay.co; los de
+    #                              openpay.s3.amazonaws.com son la versión de
+    #                              México y envían la tarjeta a la API de
+    #                              México). Sin 'unsafe-inline'
     #                              ni 'unsafe-eval': la compilación de producción
     #                              no deja scripts ni manejadores en línea (se
     #                              desactivó "inlineCritical" en angular.json, que
@@ -137,7 +140,7 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
     add_header X-Frame-Options "DENY" always;
-    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://openpay.s3.amazonaws.com; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://resources.openpay.co; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
 
     # ---------------------------------------------------------------
     # Sonda de salud (para Kubernetes: readiness y liveness del pod web).
@@ -250,7 +253,7 @@ server {
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
         add_header X-Frame-Options "DENY" always;
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://openpay.s3.amazonaws.com; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://resources.openpay.co; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
         try_files $uri =404;
     }
 
@@ -263,7 +266,7 @@ server {
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
         add_header X-Frame-Options "DENY" always;
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://openpay.s3.amazonaws.com; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://resources.openpay.co; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
         try_files $uri =404;
     }
 
@@ -276,7 +279,7 @@ server {
         add_header X-Content-Type-Options "nosniff" always;
         add_header Referrer-Policy "strict-origin-when-cross-origin" always;
         add_header X-Frame-Options "DENY" always;
-        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://openpay.s3.amazonaws.com; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
+        add_header Content-Security-Policy "default-src 'self'; script-src 'self' https://resources.openpay.co; connect-src 'self' https://sandbox-api.openpay.co https://api.openpay.co; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; frame-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'" always;
         try_files $uri $uri/ /index.html;
     }
 }
