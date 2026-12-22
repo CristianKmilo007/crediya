@@ -101,7 +101,8 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
  *  5. **Pago con Openpay**: la pasarela activa se pregunta una vez (`GET .../pasarela`, la API la guarda para toda
  *     la sesión) al abrir la página, solo para que la pista bajo "Pagar cuota" sea la correcta (si falla, no hay
  *     pista), y otra vez, con la misma consulta guardada, al pulsar "Pagar cuota". Con `simulada` todo ocurre como en el punto 4. Con `openpay` el diálogo
- *     explica la página de pago de Openpay (tarjeta, PSE o efectivo en tienda) y su botón INICIA el pago (`POST .../pago-en-linea`, sin llave de idempotencia:
+ *     muestra el valor que se cobrará y, sin tarjetas guardadas, solo la página de pago de Openpay (tarjeta, PSE o
+ *     efectivo en tienda): su botón "Continuar a Openpay" INICIA el pago (`POST .../pago-en-linea`, sin llave de idempotencia:
  *     repetirlo es seguro porque cartera reutiliza el intento pendiente):
  *     - intento PENDIENTE con `urlPago` `https:` → se envía al navegador completo a la página de pago de Openpay, a
  *       través del token `NAVEGADOR` (las pruebas lo reemplazan); una dirección que no sea `https:` es un error;
@@ -112,15 +113,17 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
  *       con el botón activo otra vez para reintentar.
  * 6. **Pago con tarjeta guardada** (solo con `openpay` y `tarjetas` no nulo en la respuesta de la pasarela): al abrir el
  *     diálogo se carga la lista de tarjetas (`GET /api/creditos/tarjetas`) y se prepara Openpay.js; nunca se carga
- *     en modo simulado ni sin `tarjetas`. Al pagar se pide el identificador del dispositivo al formulario del
+ *     en modo simulado ni sin `tarjetas`. El diálogo las ofrece como opciones (la primera viene elegida) junto a
+ *     "Otro medio de pago" (la página de Openpay), con un único botón principal: "Pagar $X" o "Continuar a Openpay".
+ *     Al pagar con una tarjeta se pide el identificador del dispositivo al formulario del
  *     diálogo y se envía `POST .../pago-con-tarjeta` con `{ tarjetaId, deviceSessionId }`:
  *     - APROBADO → aviso, cierra el diálogo y recarga el crédito, igual que el pago simulado;
  *     - PENDIENTE con `urlPago` `https:` → 3D Secure: se envía el navegador (token `NAVEGADOR`), con la misma
  *       comprobación de dirección segura; una dirección insegura se rechaza con un mensaje;
  *     - PENDIENTE sin `urlPago` → Openpay aún confirma: se navega a `/creditos/pagos/{intentoId}`;
- *     - RECHAZADO (u otro estado) → su `motivo` dentro de la sección, con el diálogo abierto;
- *     - error → su mensaje dentro de la sección; un 404 `TARJETA_NO_ENCONTRADA` recarga además la lista. La opción
- *       "Continuar a Openpay" sigue disponible en todos los casos.
+ *     - RECHAZADO (u otro estado) → su `motivo` dentro del diálogo, con el diálogo abierto;
+ *     - error → su mensaje dentro del diálogo; un 404 `TARJETA_NO_ENCONTRADA` recarga además la lista. La opción
+ *       "Otro medio de pago" sigue disponible en todos los casos.
  *     Si no se puede saber la pasarela (error 5xx, de red o una cartera sin el endpoint), el diálogo se abre en modo
  *     `simulada`, el predeterminado: así el pago simulado sigue disponible. Si Openpay estaba activo, cartera
  *     responde 409 `PAGO_SIMULADO_DESHABILITADO` y se muestra su mensaje. El error de la consulta no se guarda.
@@ -343,7 +346,7 @@ export class CreditoDetallePage {
   /** Cuenta las cargas de la lista: una respuesta de una carga anterior (o de un diálogo cerrado) se descarta. */
   private cargasDeTarjetas = 0;
   /**
-   * Estado de la sección de tarjetas guardadas del diálogo, o `null` (sección oculta) si el diálogo no es de
+   * Estado del pago con tarjeta guardada del diálogo, o `null` (sin selector) si el diálogo no es de
    * Openpay o la respuesta de la pasarela no trajo `tarjetas`.
    */
   protected readonly estadoTarjetas = computed<EstadoPagoTarjeta | null>(() =>
@@ -540,6 +543,8 @@ export class CreditoDetallePage {
     this.pagando.set(true);
     this.errorDeInicio.set(null);
     this.avisoEnCurso.set(null);
+    // El diálogo tiene un solo botón para los dos caminos: el rechazo de una tarjeta ya no aplica a este intento.
+    this.avisoTarjeta.set(null);
     this.api
       .iniciarPagoEnLinea(this.id(), cuota.numero)
       .pipe(takeUntilDestroyed(this.destroyRef))
@@ -640,7 +645,7 @@ export class CreditoDetallePage {
     void this.prepararLector(config);
   }
 
-  /** Pide la lista de tarjetas; si falla, la sección lo dice y la página de Openpay sigue disponible. */
+  /** Pide la lista de tarjetas; si falla, el diálogo lo dice y la página de Openpay sigue disponible. */
   private cargarTarjetas(): void {
     const carga = ++this.cargasDeTarjetas;
     this.cargaTarjetas.set('cargando');
@@ -663,7 +668,7 @@ export class CreditoDetallePage {
       });
   }
 
-  /** Carga Openpay.js (una sola vez por sesión); el botón de la sección espera a que esté listo. */
+  /** Carga Openpay.js (una sola vez por sesión); el botón de pago espera a que esté listo. */
   private async prepararLector(config: ConfigTarjetas): Promise<void> {
     this.lectorTarjetas.set('preparando');
     try {
@@ -682,7 +687,7 @@ export class CreditoDetallePage {
     }
     let deviceSessionId: string;
     try {
-      // El formulario de la sección ya está en el diálogo: Openpay.js le agrega el campo oculto del dispositivo.
+      // El formulario del selector ya está en el diálogo: Openpay.js le agrega el campo oculto del dispositivo.
       deviceSessionId = this.openpay.sesionDispositivo(ID_FORMULARIO_PAGO_TARJETA);
     } catch {
       this.avisoTarjeta.set(MENSAJE_LECTOR_NO_CARGO);
@@ -690,6 +695,8 @@ export class CreditoDetallePage {
     }
     this.pagandoConTarjeta.set(true);
     this.avisoTarjeta.set(null);
+    // Igual con un error al iniciar el pago en la página de Openpay: no aplica al cobro con tarjeta.
+    this.errorDeInicio.set(null);
     this.api
       .pagarConTarjeta(this.id(), cuota.numero, { tarjetaId, deviceSessionId })
       .pipe(takeUntilDestroyed(this.destroyRef))

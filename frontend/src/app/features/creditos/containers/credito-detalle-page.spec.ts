@@ -128,9 +128,9 @@ describe('CreditoDetallePage', () => {
       fixture.detectChanges();
 
       const ayuda = plano(raiz().querySelector('[data-testid=ayuda-pago]'));
-      expect(ayuda).toContain('página segura de Openpay');
+      expect(ayuda).toContain('Tarjeta, PSE o efectivo');
+      expect(ayuda).toContain('Openpay');
       expect(ayuda).toContain('modo de prueba');
-      expect(ayuda).toContain('tarjeta, PSE o efectivo');
       expect(ayuda).not.toContain('simulado');
     });
 
@@ -451,9 +451,10 @@ describe('CreditoDetallePage', () => {
 
       expect(dialogoAbierto()).toBe(true);
       const dialogo = plano(panel());
-      expect(dialogo).toContain('¿Pagar la cuota 2?');
-      expect(dialogo).toContain('$519.348,94');
-      expect(dialogo).toContain('pago simulado');
+      expect(dialogo).toContain('Pagar la cuota 2');
+      expect(plano(panel()!.querySelector('[data-testid=valor-a-cobrar]')).trim()).toBe('$519.348,94');
+      expect(dialogo).toContain('Pago simulado: no se piden datos de tarjeta ni de cuenta bancaria.');
+      expect(panel()!.querySelector('[data-testid=aviso-redondeo]')).toBeNull();
       expect(dialogo).toContain('Cancelar');
       expect(panel()!.querySelectorAll('input, select, textarea')).toHaveLength(0);
       backend.expectNone(esPago);
@@ -906,27 +907,27 @@ describe('CreditoDetallePage', () => {
         return backend.expectOne(esInicio);
       }
 
-      it('el diálogo explica la página de pago de Openpay y muestra el valor que se cobrará', async () => {
+      it('el diálogo muestra el valor que se cobrará y una frase corta sobre la página de Openpay', async () => {
         await abrirDialogo('openpay');
 
         const dialogo = plano(panel());
-        expect(dialogo).toContain('¿Pagar la cuota 2?');
-        expect(dialogo).toContain('página de pago segura de Openpay');
-        expect(dialogo).toContain('tarjeta (crédito o débito)');
-        expect(dialogo).toContain('PSE (cuenta de ahorros o corriente)');
-        expect(dialogo).toContain('efectivo en una tienda');
-        expect(dialogo).toContain('Los datos de su tarjeta o de su cuenta los recibe Openpay, nunca CrediYa.');
-        expect(dialogo).not.toContain('formulario');
-        expect(dialogo).toContain('ambiente de pruebas');
-        expect(dialogo).toContain('no se cobra dinero real');
+        expect(dialogo).toContain('Pagar la cuota 2');
+        expect(dialogo).toContain('Tarjeta, PSE o efectivo, en la página segura de Openpay.');
         expect(dialogo).not.toContain('pago simulado');
-        expect(plano(panel()!.querySelector('[data-testid=desglose-openpay]'))).toContain(
-          '$519.348,94',
-        );
+        expect(dialogo).not.toContain('ambiente de pruebas');
+        expect(dialogo).not.toContain('nunca CrediYa');
+        expect(panel()!.querySelector('[data-testid=desglose-openpay]')).toBeNull();
         expect(plano(panel()!.querySelector('[data-testid=valor-a-cobrar]')).trim()).toBe('$519.349,00');
-        expect(plano(panel()!.querySelector('[data-testid=aviso-redondeo]'))).toContain(
-          'solo acepta pesos enteros',
+        expect(plano(panel()!.querySelector('[data-testid=aviso-redondeo]')).trim()).toBe(
+          'Cuota de $519.348,94, redondeada al peso.',
         );
+        // Un solo botón principal y ningún separador ni selector.
+        expect(panel()!.querySelector('[role=separator]')).toBeNull();
+        expect(panel()!.querySelector('input')).toBeNull();
+        expect([...panel()!.querySelectorAll('button')].map((b) => plano(b).trim())).toEqual([
+          'Cancelar',
+          'Continuar a Openpay',
+        ]);
         backend.expectNone(esInicio);
       });
 
@@ -972,7 +973,7 @@ describe('CreditoDetallePage', () => {
         await asentar();
 
         expect(dialogoAbierto()).toBe(true);
-        expect(plano(panel())).toContain('pago simulado');
+        expect(plano(panel())).toContain('Pago simulado');
         expect(plano(panel())).not.toContain('Openpay');
 
         const peticion = await confirmar();
@@ -992,7 +993,7 @@ describe('CreditoDetallePage', () => {
         await asentar();
 
         await abrirDialogo('openpay');
-        expect(plano(panel())).toContain('página de pago segura de Openpay');
+        expect(plano(panel())).toContain('en la página segura de Openpay');
       });
 
       it('si la consulta temprana falló, el clic vuelve a preguntar y abre el diálogo de Openpay', async () => {
@@ -1005,7 +1006,7 @@ describe('CreditoDetallePage', () => {
         // El clic pregunta otra vez y, con la respuesta, el flujo sigue como siempre.
         await abrirDialogo('openpay');
         expect(dialogoAbierto()).toBe(true);
-        expect(plano(panel())).toContain('página de pago segura de Openpay');
+        expect(plano(panel())).toContain('en la página segura de Openpay');
         expect(plano(raiz().querySelector('[data-testid=ayuda-pago]'))).toContain('Openpay');
       });
 

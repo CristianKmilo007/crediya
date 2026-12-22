@@ -22,7 +22,8 @@ por una vía que no corresponde (ver [Referencia de la API](#referencia-de-la-ap
 
 ### El flujo con Openpay
 
-1. **Inicio.** El cliente pulsa «Pagar cuota» y luego «Continuar a Openpay».
+1. **Inicio.** El cliente pulsa «Pagar cuota» y luego «Continuar a Openpay»
+   (si tiene tarjetas guardadas, antes elige «Otro medio de pago»).
    cartera crea un intento de pago y, en Openpay, un *checkout* (una página de
    pago). El identificador del intento viaja a Openpay como `order_id`.
 2. **Página de pago de Openpay.** El navegador va a la página alojada por Openpay,
@@ -219,9 +220,9 @@ ConfigMap (o en un parche del overlay) y reinicie el Deployment de cartera.
    su sesión.
 2. **Ingrese como cliente.** Las credenciales de demostración están en la tabla
    «Usuarios de demostración» del [README](../README.md#usuarios-de-demostración).
-3. **Abra un crédito**, pulse «Pagar cuota» y luego «Continuar a Openpay». El
-   diálogo explica las opciones de la página de pago y muestra el valor de la
-   cuota y lo que Openpay cobrará.
+3. **Abra un crédito**, pulse «Pagar cuota» y luego «Continuar a Openpay» (si
+   tiene tarjetas guardadas, elija antes «Otro medio de pago»). El diálogo
+   muestra lo que Openpay cobrará y, si hay centavos, el valor de la cuota.
 4. **Elija cómo pagar** en la página de Openpay (ver abajo).
 5. **Vuelva a CrediYa.** Tras una tarjeta o PSE, Openpay devuelve al cliente a la
    página de resultado.
@@ -408,10 +409,10 @@ Los errores de la cuota (`CREDITO_NO_ENCONTRADO`, `CUOTA_YA_PAGADA`,
 
 ### Pagar con una tarjeta guardada
 
-1. En el diálogo «Pagar cuota», si hay tarjetas, aparecen como opciones con el
-   botón «Pagar $X con esta tarjeta». Debajo, tras un separador «o», sigue la
-   opción «Continuar a Openpay», la página de pago de siempre. Sin tarjetas o sin
-   la llave pública, el diálogo no cambia.
+1. En el diálogo de pago, las tarjetas guardadas son opciones (la primera viene
+   elegida) y la última, «Otro medio de pago», lleva a la página de Openpay. Hay
+   un solo botón principal: «Pagar $X» o «Continuar a Openpay». Sin tarjetas
+   guardadas o sin la llave pública solo se ofrece «Continuar a Openpay».
 2. cartera comprueba que la tarjeta esté en la lista de tarjetas del cliente en
    Openpay, crea un intento y cobra la tarjeta. El valor es el mismo redondeado
    al peso que muestra el botón. La tarjeta se busca en la lista porque la
@@ -569,9 +570,10 @@ Todos usan el formato `{"codigo": "…", "mensaje": "…", "detalles": []}`.
 - **`PAGO_EN_CURSO` (409) es raro, pero posible.** Con tarjeta guardada una
   segunda petición simultánea recibe «Estamos confirmando…». El 409 solo queda
   para dos inserciones en el mismo instante o un intento de página sin cobro.
-- **Sin verificar con el *sandbox* real** (falta cargar la llave pública): el
-  servidor al que Openpay.js envía el token, los datos de dispositivo con la
-  política de seguridad, y guardar, pagar y borrar con tarjetas reales de prueba.
+- **Falta probar con el *sandbox* real:** borrar una tarjeta guardada, un cobro
+  rechazado y 3D Secure con una tarjeta guardada. Ya se comprobó que guardar una
+  tarjeta (21 de diciembre de 2026) y pagar una cuota con ella (22 de diciembre
+  de 2026) funcionan, sin bloqueos de la política de seguridad.
 - **El monto cobrado no se compara** con el valor de la cuota.
 - **Fuera de alcance:** devoluciones, pagos parciales y mostrar en CrediYa la referencia de efectivo (la muestra Openpay).
 - **Sin verificar:** cómo completa el *sandbox* los pagos con PSE y las referencias de efectivo.

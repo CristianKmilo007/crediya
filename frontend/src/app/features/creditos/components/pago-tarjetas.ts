@@ -1,17 +1,19 @@
-import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, input, output } from '@angular/core';
 
-import { ZardAlertComponent } from '@/shared/components/alert';
-import { ZardButtonComponent } from '@/shared/components/button';
 import { ZardSkeletonComponent } from '@/shared/components/skeleton';
-import { DineroPipe } from '@/shared/ui/dinero.pipe';
 
 import { Tarjeta, vencimientoCorto } from '../../tarjetas/models/tarjeta.model';
 
 /** `id` del formulario del diálogo: Openpay.js agrega a él el campo oculto con el identificador del dispositivo. */
 export const ID_FORMULARIO_PAGO_TARJETA = 'formulario-pago-tarjeta';
 
-/** Textos de la sección; son constantes para que las pruebas y la pantalla digan lo mismo. */
+/**
+ * Valor de la opción "Otro medio de pago" (la página de Openpay). Nunca coincide con el id de una tarjeta, porque
+ * los ids de Openpay son 20 caracteres alfanuméricos en minúscula y este valor tiene un guion.
+ */
+export const MEDIO_PAGINA_OPENPAY = 'pagina-openpay';
+
+/** Textos del diálogo; son constantes para que las pruebas y la pantalla digan lo mismo. */
 export const MENSAJE_SIN_TARJETAS_PAGO = 'Todavía no tiene tarjetas guardadas.';
 export const MENSAJE_TARJETAS_NO_CARGARON =
   'No se pudieron cargar sus tarjetas guardadas. Puede pagar en la página de Openpay.';
@@ -23,7 +25,7 @@ export type CargaTarjetasPago = 'cargando' | 'lista' | 'error';
 /** Estado de Openpay.js: cargando sus scripts, listo para dar el identificador del dispositivo o con la carga fallida. */
 export type LectorPago = 'preparando' | 'listo' | 'error';
 
-/** Todo lo que la sección necesita para dibujarse; el contenedor lo arma y la sección no consulta nada. */
+/** Todo lo que el diálogo necesita para dibujar el pago con tarjeta; el contenedor lo arma y nadie consulta nada. */
 export interface EstadoPagoTarjeta {
   carga: CargaTarjetasPago;
   lector: LectorPago;
@@ -35,145 +37,101 @@ export interface EstadoPagoTarjeta {
 }
 
 /**
- * Sección "Pagar con una tarjeta guardada" del diálogo de pago (presentacional).
+ * Selector del medio de pago del diálogo (presentacional): un grupo de opciones y ningún botón.
  *
- *  - con tarjetas: una lista de opciones (radios nativos, que ya se manejan con el teclado) con la marca,
- *    "•••• 1234" y "vence MM/AA"; la primera viene elegida. El botón "Pagar $X con esta tarjeta" avisa con `pagar`
- *    el id de la tarjeta elegida y queda deshabilitado mientras Openpay.js no esté listo y mientras se paga;
- *  - sin tarjetas: lo dice y enlaza a "Mis tarjetas";
- *  - con la lista o Openpay.js fallidos: un mensaje corto; la opción de la página de Openpay sigue disponible.
+ *  - mientras carga la lista: un esqueleto de una fila (con texto para lectores de pantalla);
+ *  - con la lista cargada: una opción por tarjeta guardada (marca, "•••• 1234" y "vence MM/AA") y una última,
+ *    "Otro medio de pago", que lleva a la página de Openpay. Son radios nativos con un mismo `name`, así que el
+ *    teclado ya funciona. No se marca nada por su cuenta: la opción marcada llega en `elegido` y cada cambio
+ *    sale por `elegir`; el diálogo decide qué hace su botón.
  *
- * El `<form>` solo agrupa las opciones (permite pagar con Enter) y es el elemento al que Openpay.js agrega el
- * identificador del dispositivo; no tiene campos de tarjeta. Los mensajes viven en una región `aria-live` que
- * existe siempre, para que un lector de pantalla anuncie los cambios.
+ * El `<form>` solo agrupa las opciones y es el elemento al que Openpay.js agrega el identificador del dispositivo
+ * al pagar; no tiene campos de tarjeta ni botón de envío. Los avisos y el caso sin tarjetas los dibuja el diálogo,
+ * porque deben existir aunque este selector no se muestre.
  */
 @Component({
   selector: 'app-pago-tarjetas',
-  imports: [RouterLink, DineroPipe, ZardAlertComponent, ZardButtonComponent, ZardSkeletonComponent],
+  imports: [ZardSkeletonComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="flex flex-col gap-3" aria-labelledby="titulo-pago-tarjeta" data-testid="pago-tarjetas">
-      <h3 id="titulo-pago-tarjeta" class="text-sm font-semibold">Pagar con una tarjeta guardada</h3>
-
-      <!-- La región existe siempre: los lectores de pantalla solo anuncian cambios en una región ya presente. -->
-      <div aria-live="polite" aria-atomic="true" class="empty:hidden" data-testid="aviso-tarjeta">
-        @if (estado().carga === 'error') {
-          <z-alert zType="destructive" zTitle="Tarjetas no disponibles" [zDescription]="mensajeLista" />
-        } @else if (estado().lector === 'error') {
-          <z-alert zType="destructive" zTitle="Pago con tarjeta no disponible" [zDescription]="mensajeLector" />
-        }
-        @if (estado().aviso; as aviso) {
-          <z-alert zType="destructive" zTitle="No se pudo pagar con la tarjeta" [zDescription]="aviso" />
-        }
+    @if (estado().carga === 'cargando') {
+      <div role="status" aria-busy="true" data-testid="pago-tarjetas">
+        <span class="sr-only">Cargando sus tarjetas…</span>
+        <z-skeleton class="h-11 w-full" />
       </div>
-
-      @if (estado().carga === 'cargando') {
-        <div class="flex flex-col gap-2" role="status" aria-busy="true">
-          <span class="sr-only">Cargando sus tarjetas…</span>
-          <z-skeleton class="h-12 w-full" />
-        </div>
-      } @else if (estado().carga === 'lista') {
-        @if (estado().tarjetas.length === 0) {
-          <p class="text-sm text-muted-foreground" data-testid="sin-tarjetas">
-            {{ mensajeSinTarjetas }}
-            <a routerLink="/tarjetas" class="underline underline-offset-2">Guardar una tarjeta</a>
-          </p>
-        } @else {
-          <form [id]="idFormulario" class="flex flex-col gap-3" (submit)="enviar($event)">
-            <fieldset class="flex flex-col gap-2">
-              <legend class="sr-only">Tarjeta con la que pagar</legend>
-              @for (tarjeta of estado().tarjetas; track tarjeta.id) {
-                <label
-                  class="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border px-3 py-2 has-[:checked]:border-primary has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring"
-                  data-testid="opcion-tarjeta"
-                >
-                  <input
-                    type="radio"
-                    name="tarjeta-pago"
-                    class="size-4 shrink-0 accent-primary"
-                    [value]="tarjeta.id"
-                    [checked]="tarjeta.id === elegida()"
-                    [disabled]="estado().pagando"
-                    (change)="elegir(tarjeta.id)"
-                  />
-                  <span class="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                    <span class="font-medium capitalize">{{ tarjeta.marca ?? 'Tarjeta' }}</span>
-                    @if (tarjeta.terminacion) {
-                      <span class="cifras" aria-hidden="true">•••• {{ tarjeta.terminacion }}</span>
-                      <span class="sr-only">terminada en {{ tarjeta.terminacion }}</span>
-                    }
-                    @if (vence(tarjeta); as v) {
-                      <span class="text-sm text-muted-foreground">vence {{ v }}</span>
-                    }
-                  </span>
-                </label>
-              }
-            </fieldset>
-
-            <button
-              type="submit"
-              z-button
-              class="h-11"
-              [zLoading]="estado().pagando"
-              [zDisabled]="!puedePagar()"
-              [attr.aria-busy]="estado().pagando"
-            >
-              @if (estado().pagando) {
-                Procesando el pago…
-              } @else {
-                Pagar {{ valor() | dinero }} con esta tarjeta
-              }
-            </button>
-          </form>
-        }
-      }
-    </section>
+    } @else {
+      <form [id]="idFormulario" (submit)="evitarEnvio($event)" data-testid="pago-tarjetas">
+        <fieldset class="flex flex-col gap-2">
+          <legend class="sr-only">Medio de pago</legend>
+          @for (tarjeta of estado().tarjetas; track tarjeta.id) {
+            <label [class]="claseOpcion" data-testid="opcion-tarjeta">
+              <input
+                type="radio"
+                name="medio-pago"
+                class="size-4 shrink-0 accent-primary"
+                [value]="tarjeta.id"
+                [checked]="tarjeta.id === elegido()"
+                [disabled]="deshabilitado()"
+                (change)="elegir.emit(tarjeta.id)"
+              />
+              <span class="flex min-w-0 flex-1 items-baseline gap-2">
+                <span class="truncate font-medium capitalize">{{ tarjeta.marca ?? 'Tarjeta' }}</span>
+                @if (tarjeta.terminacion) {
+                  <span class="cifras shrink-0" aria-hidden="true">•••• {{ tarjeta.terminacion }}</span>
+                  <span class="sr-only">terminada en {{ tarjeta.terminacion }}</span>
+                }
+                @if (vence(tarjeta); as v) {
+                  <span class="ml-auto shrink-0 text-xs text-muted-foreground">vence {{ v }}</span>
+                }
+              </span>
+            </label>
+          }
+          <label [class]="claseOpcion" data-testid="opcion-otro-medio">
+            <input
+              type="radio"
+              name="medio-pago"
+              class="size-4 shrink-0 accent-primary"
+              [value]="medioPaginaOpenpay"
+              [checked]="elegido() === medioPaginaOpenpay"
+              [disabled]="deshabilitado()"
+              (change)="elegir.emit(medioPaginaOpenpay)"
+            />
+            <span class="flex min-w-0 flex-col">
+              <span class="font-medium">Otro medio de pago</span>
+              <span class="text-xs text-muted-foreground">Tarjeta nueva, PSE o efectivo, en Openpay</span>
+            </span>
+          </label>
+        </fieldset>
+      </form>
+    }
   `,
 })
 export class PagoTarjetasComponent {
   readonly estado = input.required<EstadoPagoTarjeta>();
-  /** Lo que se cobrará (el valor de la cuota ya redondeado a pesos enteros). */
-  readonly valor = input.required<number>();
+  /** La opción marcada: el id de una tarjeta, `MEDIO_PAGINA_OPENPAY` o `null` si todavía no hay ninguna. */
+  readonly elegido = input<string | null>(null);
+  /** `true` mientras viaja un pago: las opciones no se pueden cambiar. */
+  readonly deshabilitado = input(false);
 
-  /** El cliente pidió pagar con la tarjeta de este id. */
-  readonly pagar = output<string>();
+  /** El cliente marcó una opción: el id de una tarjeta o `MEDIO_PAGINA_OPENPAY`. */
+  readonly elegir = output<string>();
 
   protected readonly idFormulario = ID_FORMULARIO_PAGO_TARJETA;
-  protected readonly mensajeSinTarjetas = MENSAJE_SIN_TARJETAS_PAGO;
-  protected readonly mensajeLista = MENSAJE_TARJETAS_NO_CARGARON;
-  protected readonly mensajeLector = MENSAJE_LECTOR_NO_CARGO;
+  protected readonly medioPaginaOpenpay = MEDIO_PAGINA_OPENPAY;
 
-  /** La tarjeta que el cliente marcó; `null` mientras no marque otra distinta de la primera. */
-  private readonly marcada = signal<string | null>(null);
-
-  /** La tarjeta elegida: la marcada si todavía existe en la lista y, si no, la primera. */
-  protected readonly elegida = computed(() => {
-    const tarjetas = this.estado().tarjetas;
-    const marcada = this.marcada();
-    return tarjetas.find((t) => t.id === marcada)?.id ?? tarjetas[0]?.id ?? null;
-  });
-
-  protected readonly puedePagar = computed(
-    () =>
-      this.elegida() !== null &&
-      this.estado().lector === 'listo' &&
-      !this.estado().pagando,
-  );
-
-  protected elegir(id: string): void {
-    this.marcada.set(id);
-  }
+  /** Fila de una opción: el contorno y el foco los marca la fila entera, no solo el radio. */
+  protected readonly claseOpcion =
+    'flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border px-3 py-2 ' +
+    'transition-colors not-has-[:disabled]:hover:bg-muted/50 ' +
+    'has-[:checked]:border-primary has-[:checked]:bg-primary/5 has-[:focus-visible]:ring-2 ' +
+    'has-[:focus-visible]:ring-ring has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60';
 
   protected vence(tarjeta: Tarjeta): string | null {
     return vencimientoCorto(tarjeta);
   }
 
-  protected enviar(evento: Event): void {
-    // Sin esto el navegador recargaría la página al enviar el formulario.
+  protected evitarEnvio(evento: Event): void {
+    // Sin esto el navegador recargaría la página si el formulario llegara a enviarse.
     evento.preventDefault();
-    const id = this.elegida();
-    if (id !== null && this.puedePagar()) {
-      this.pagar.emit(id);
-    }
   }
 }

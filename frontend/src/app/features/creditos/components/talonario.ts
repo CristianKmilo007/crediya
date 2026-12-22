@@ -17,9 +17,11 @@ import { CuponCuotaComponent } from './cupon-cuota';
 
 /** Pista bajo "Pagar cuota" cuando la pasarela activa es la simulada. */
 export const AYUDA_PAGO_SIMULADO = 'El pago es simulado: no se piden datos de tarjeta ni de cuenta.';
-/** Pista bajo "Pagar cuota" cuando la pasarela activa es Openpay (la página de pago es de Openpay, en modo de prueba). */
-export const AYUDA_PAGO_OPENPAY =
-  'Pagará en la página segura de Openpay (modo de prueba), con tarjeta, PSE o efectivo.';
+/**
+ * Pista bajo "Pagar cuota" cuando la pasarela activa es Openpay. No promete su página de pago, porque una tarjeta
+ * guardada se cobra sin salir de CrediYa. "Modo de prueba" aclara que no se mueve dinero real.
+ */
+export const AYUDA_PAGO_OPENPAY = 'Tarjeta, PSE o efectivo, con Openpay (modo de prueba).';
 
 /**
  * El talonario del crédito (presentacional): la pestaña "Cuotas".
@@ -31,9 +33,9 @@ export const AYUDA_PAGO_OPENPAY =
  *    60 cuotas sigue siendo legible porque cada cupón es pequeño y la lista crece hacia abajo, sin
  *    desplazamiento horizontal.
  *
- * La pista bajo "Pagar cuota" depende de la pasarela activa (`pasarela`): el pago simulado y el pago en la página
- * de Openpay se explican distinto. Mientras la pasarela no se conoce (`null`) no se muestra ninguna pista, para
- * no afirmar algo que puede ser falso.
+ * La pista bajo "Pagar cuota" depende de la pasarela activa (`pasarela`): el pago simulado y el pago con Openpay
+ * se explican distinto. Mientras la pasarela no se conoce (`null`) no se muestra ninguna pista, para no afirmar
+ * algo que puede ser falso.
  *
  * "Hoy" llega por `input()` (lo calcula el contenedor con un reloj inyectable), así que este componente es una
  * función pura de sus entradas y se prueba con una fecha fija.

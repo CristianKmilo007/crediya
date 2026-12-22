@@ -25,13 +25,15 @@ describe('TalonarioComponent (pista de pago)', () => {
     expect(AYUDA_PAGO_SIMULADO).toBe('El pago es simulado: no se piden datos de tarjeta ni de cuenta.');
   });
 
-  it('con Openpay nombra su página segura, el modo de prueba y las tres formas de pago', () => {
+  it('con Openpay nombra las tres formas de pago, la pasarela y el modo de prueba', () => {
     const texto = pista('openpay');
     expect(texto).toBe(AYUDA_PAGO_OPENPAY);
-    expect(texto).toContain('página segura de Openpay');
+    expect(texto).toContain('Tarjeta, PSE o efectivo');
+    expect(texto).toContain('Openpay');
     expect(texto).toContain('modo de prueba');
-    expect(texto).toContain('tarjeta, PSE o efectivo');
     expect(texto).not.toContain('simulado');
+    // Una tarjeta guardada se cobra sin ir a la página de Openpay: la pista no debe prometer esa página.
+    expect(texto).not.toContain('página');
   });
 
   it('con la pasarela desconocida (null) no muestra ninguna pista', () => {

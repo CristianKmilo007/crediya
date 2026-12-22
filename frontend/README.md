@@ -204,7 +204,7 @@ este crédito" con un enlace de vuelta.
 
 ### El pago y la `Idempotency-Key`
 
-"Pagar cuota" abre una confirmación (el `alert-dialog` de Zard): "¿Pagar la cuota N?", el monto y el aviso de que
+"Pagar cuota" abre una confirmación (el `alert-dialog` de Zard): "Pagar la cuota N", el monto y la frase de que
 el pago es simulado. **Nunca se piden datos de tarjeta ni de cuenta.** Al confirmar se envía
 `POST /api/creditos/{id}/cuotas/{numero}/pago` con la cabecera `Idempotency-Key`:
 

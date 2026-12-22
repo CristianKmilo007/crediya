@@ -73,7 +73,23 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
     [...panel()!.querySelectorAll('button')].find((b) =>
       b.textContent?.includes(nombre),
     ) as HTMLButtonElement | undefined;
-  const botonPagar = () => boton('con esta tarjeta') ?? boton('Procesando el pago');
+  /** El único botón principal del pie (el otro es "Cancelar" o "Cerrar"). */
+  const botonPrincipal = () =>
+    [...panel()!.querySelectorAll('button')].find((b) => !/Cancelar|Cerrar/.test(plano(b)));
+  /** El botón principal cuando cobra con una tarjeta ("Pagar $X" o "Procesando el pago…"). */
+  const botonPagar = () => {
+    const principal = botonPrincipal();
+    return principal && /^(Pagar \$|Procesando el pago)/.test(plano(principal)) ? principal : undefined;
+  };
+  const radios = () => [...panel()!.querySelectorAll<HTMLInputElement>('input[type=radio]')];
+  const marcadas = () => radios().map((r) => r.checked);
+  const otroMedio = () =>
+    panel()!.querySelector<HTMLInputElement>('[data-testid=opcion-otro-medio] input')!;
+  /** El texto que un lector de pantalla anuncia como descripción del diálogo al abrirlo. */
+  const descripcionAccesible = () =>
+    plano(document.getElementById(panel()!.getAttribute('aria-describedby') ?? ''));
+  const esPagoEnLinea = (r: { method: string; url: string }) =>
+    r.method === 'POST' && r.url.endsWith('/pago-en-linea');
   const seccion = () => panel()!.querySelector('[data-testid=pago-tarjetas]');
   const avisoTarjeta = () => plano(panel()!.querySelector('[data-testid=aviso-tarjeta]'));
   const esPagoTarjeta = (r: { method: string; url: string }) =>
@@ -113,7 +129,19 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
     await asentar();
   }
 
-  /** Pulsa "Pagar $X con esta tarjeta" y devuelve la petición de pago. */
+  async function pulsar(elemento: HTMLElement): Promise<void> {
+    elemento.click();
+    await asentar();
+  }
+
+  /** Vuelve a pulsar "Pagar cuota" en el cupón y responde la lista (la pasarela ya quedó guardada). */
+  async function reabrir(): Promise<void> {
+    await pulsar(raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!);
+    backend.expectOne(URL_TARJETAS).flush(TARJETAS);
+    await asentar();
+  }
+
+  /** Pulsa "Pagar $X" y devuelve la petición de pago. */
   async function pagar(): Promise<TestRequest> {
     botonPagar()!.click();
     await asentar();
@@ -159,29 +187,31 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
     backend.verify();
   });
 
-  describe('estados de la sección', () => {
+  describe('estados del selector', () => {
     it('con tarjetas las lista con marca, terminación y vencimiento, elige la primera y prepara Openpay.js', async () => {
       await abrirDialogo();
 
       expect(openpay.preparar).toHaveBeenCalledWith(CONFIG);
-      expect(plano(seccion())).toContain('Pagar con una tarjeta guardada');
       const opciones = [...panel()!.querySelectorAll<HTMLLabelElement>('[data-testid=opcion-tarjeta]')];
       expect(opciones).toHaveLength(2);
       expect(plano(opciones[0])).toContain('visa');
       expect(plano(opciones[0])).toContain('•••• 1234');
+      expect(plano(opciones[0])).toContain('terminada en 1234');
       expect(plano(opciones[0])).toContain('vence 04/29');
       expect(plano(opciones[1])).toContain('mastercard');
       expect(plano(opciones[1])).toContain('vence 11/30');
-      const radios = opciones.map((o) => o.querySelector('input')!);
-      expect(radios.map((r) => r.checked)).toEqual([true, false]);
-      expect(radios.every((r) => r.type === 'radio')).toBe(true);
-      expect(plano(botonPagar()!)).toBe('Pagar $519.349,00 con esta tarjeta');
+      const otro = plano(panel()!.querySelector('[data-testid=opcion-otro-medio]'));
+      expect(otro).toContain('Otro medio de pago');
+      expect(otro).toContain('Tarjeta nueva, PSE o efectivo, en Openpay');
+      expect(marcadas()).toEqual([true, false, false]);
+      expect(new Set(radios().map((r) => r.name)).size).toBe(1);
+      expect(plano(botonPagar()!)).toBe('Pagar $519.349,00');
       expect(botonPagar()!.disabled).toBe(false);
-      // La opción de la página de Openpay sigue, separada por un "o".
-      expect(boton('Continuar a Openpay')).toBeDefined();
-      expect(panel()!.querySelector('[role=separator]')?.textContent).toContain('o');
-      expect(plano(panel())).toContain('Los datos de su tarjeta o de su cuenta los recibe Openpay, nunca CrediYa.');
-      // La sección tiene su formulario (para el dispositivo) y una región aria-live siempre presente.
+      // Un solo botón principal y ningún separador.
+      expect(panel()!.querySelectorAll('button')).toHaveLength(2);
+      expect(boton('Continuar a Openpay')).toBeUndefined();
+      expect(panel()!.querySelector('[role=separator]')).toBeNull();
+      // El selector tiene su formulario (para el dispositivo) y hay una región aria-live siempre presente.
       expect(panel()!.querySelector('form#formulario-pago-tarjeta')).not.toBeNull();
       expect(panel()!.querySelector('[data-testid=aviso-tarjeta][aria-live=polite]')).not.toBeNull();
     });
@@ -197,7 +227,7 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
       expect(botonPagar()!.disabled).toBe(false);
     });
 
-    it('sin tarjetas guardadas lo dice y enlaza a /tarjetas, sin botón de pago', async () => {
+    it('sin tarjetas guardadas lo dice, enlaza a /tarjetas y ofrece solo la página de Openpay', async () => {
       await abrirDialogo(undefined, []);
 
       expect(plano(panel()!.querySelector('[data-testid=sin-tarjetas]'))).toContain(
@@ -207,23 +237,34 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
         a.textContent?.includes('Guardar una tarjeta'),
       )!;
       expect(enlace.getAttribute('href')).toBe('/tarjetas');
+      expect(radios()).toHaveLength(0);
       expect(botonPagar()).toBeUndefined();
-      expect(boton('Continuar a Openpay')).toBeDefined();
+      expect(boton('Continuar a Openpay')!.disabled).toBe(false);
     });
 
-    it('mientras carga la lista muestra un esqueleto con texto para lectores de pantalla', async () => {
+    it('mientras carga la lista muestra un esqueleto, sin opciones y con el botón deshabilitado', async () => {
       await abrirDialogo(undefined, null);
 
       expect(panel()!.querySelector('[role=status]')?.textContent).toContain('Cargando sus tarjetas');
+      expect(radios()).toHaveLength(0);
+      expect(botonPagar()!.disabled).toBe(true);
+      await pulsar(botonPagar()!);
+      backend.expectNone(esPagoTarjeta);
+      backend.expectNone(esPagoEnLinea);
+
+      // Al llegar la lista queda el cobro con la primera tarjeta, y todavía no se ha cobrado nada.
       backend.expectOne(URL_TARJETAS).flush(TARJETAS);
       await asentar();
+      expect(marcadas()).toEqual([true, false, false]);
+      expect(botonPagar()!.disabled).toBe(false);
+      backend.expectNone(esPagoTarjeta);
     });
 
     it('si la lista falla muestra un mensaje corto y deja la página de Openpay disponible', async () => {
       await abrirDialogo(undefined, 500);
 
       expect(avisoTarjeta()).toContain('No se pudieron cargar sus tarjetas guardadas');
-      expect(botonPagar()).toBeUndefined();
+      expect(radios()).toHaveLength(0);
       expect(boton('Continuar a Openpay')!.disabled).toBe(false);
     });
 
@@ -232,8 +273,30 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
       await abrirDialogo();
 
       expect(avisoTarjeta()).toContain('No se pudo preparar el pago con tarjeta guardada');
-      expect(botonPagar()!.disabled).toBe(true);
+      expect(radios()).toHaveLength(0);
       expect(boton('Continuar a Openpay')!.disabled).toBe(false);
+    });
+
+    it('la opción elegida se olvida al cerrar y volver a abrir el diálogo', async () => {
+      await abrirDialogo();
+      await pulsar(otroMedio());
+      expect(boton('Continuar a Openpay')).toBeDefined();
+
+      await pulsar(boton('Cancelar')!);
+      await reabrir();
+
+      expect(marcadas()).toEqual([true, false, false]);
+      expect(plano(botonPagar()!)).toBe('Pagar $519.349,00');
+    });
+
+    it.each([
+      ['con el selector', { pasarela: 'openpay', tarjetas: CONFIG }, TARJETAS],
+      ['sin el selector', { pasarela: 'openpay', tarjetas: null }, null],
+    ])('%s, la descripción accesible del diálogo incluye el monto', async (_nombre, activa, lista) => {
+      await abrirDialogo(activa, lista);
+
+      expect(descripcionAccesible()).toContain('$519.349,00');
+      expect(descripcionAccesible()).toContain('Cuota de $519.348,94, redondeada al peso.');
     });
   });
 
@@ -247,6 +310,7 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
 
       expect(dialogoAbierto()).toBe(true);
       expect(seccion()).toBeNull();
+      expect(radios()).toHaveLength(0);
       expect(plano(panel())).not.toContain('tarjeta guardada');
       expect(panel()!.querySelector('[role=separator]')).toBeNull();
       expect(openpay.preparar).not.toHaveBeenCalled();
@@ -258,8 +322,7 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
   describe('al pagar', () => {
     it('envía solo el id de la tarjeta elegida y el del dispositivo, tomado del formulario del diálogo', async () => {
       await abrirDialogo();
-      panel()!.querySelectorAll<HTMLInputElement>('input[type=radio]')[1].click();
-      await asentar();
+      await pulsar(radios()[1]);
 
       const peticion = await pagar();
 
@@ -278,7 +341,7 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
       expect(botonPagar()!.disabled).toBe(true);
       expect(botonPagar()!.getAttribute('aria-busy')).toBe('true');
       expect(boton('Cancelar')!.disabled).toBe(true);
-      expect(boton('Continuar a Openpay')!.disabled).toBe(true);
+      expect(radios().every((r) => r.disabled)).toBe(true);
       botonPagar()!.click();
       await asentar();
       backend.expectNone(esPagoTarjeta);
@@ -385,19 +448,20 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
       [404, 'CREDITO_NO_ENCONTRADO', 'No encontramos este crédito.'],
       [400, 'DATOS_INVALIDOS', 'Los datos del pago no son válidos.'],
       [503, 'PASARELA_NO_DISPONIBLE', 'Openpay no está disponible en este momento.'],
-    ])('%i %s muestra su mensaje en la sección y deja el diálogo y la opción de Openpay', async (status, codigo, mensaje) => {
+    ])('%i %s muestra su mensaje y deja el diálogo y la opción de la página de Openpay', async (status, codigo, mensaje) => {
       await abrirDialogo();
       await fallar(await pagar(), status, codigo, mensaje);
 
       expect(dialogoAbierto()).toBe(true);
       expect(avisoTarjeta()).toContain(mensaje);
       expect(botonPagar()!.disabled).toBe(false);
-      expect(boton('Continuar a Openpay')!.disabled).toBe(false);
+      expect(otroMedio().disabled).toBe(false);
       expect(sonner.success).not.toHaveBeenCalled();
     });
 
-    it('404 TARJETA_NO_ENCONTRADA muestra el mensaje y recarga la lista de tarjetas', async () => {
+    it('404 TARJETA_NO_ENCONTRADA recarga la lista y no pasa a cobrar otra tarjeta sin que el cliente la elija', async () => {
       await abrirDialogo();
+      // Se paga con la tarjeta predeterminada, sin haber marcado ninguna.
       await fallar(await pagar(), 404, 'TARJETA_NO_ENCONTRADA', 'No encontramos esa tarjeta.');
 
       expect(avisoTarjeta()).toContain('No encontramos esa tarjeta.');
@@ -406,7 +470,30 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
       const opciones = panel()!.querySelectorAll('[data-testid=opcion-tarjeta]');
       expect(opciones).toHaveLength(1);
       expect(plano(opciones[0])).toContain('mastercard');
-      expect(opciones[0].querySelector('input')!.checked).toBe(true);
+      expect(marcadas()).toEqual([false, false]);
+      expect(botonPagar()!.disabled).toBe(true);
+      await pulsar(botonPagar()!);
+      backend.expectNone(esPagoTarjeta);
+      backend.expectNone(esPagoEnLinea);
+
+      await pulsar(radios()[0]);
+      expect(botonPagar()!.disabled).toBe(false);
+      const peticion = await pagar();
+      expect(peticion.request.body).toEqual({ tarjetaId: 't2', deviceSessionId: 'dispositivo-falso' });
+      await responder(peticion, intento());
+    });
+
+    it('404 TARJETA_NO_ENCONTRADA sin más tarjetas deja la página de Openpay y el enlace a /tarjetas', async () => {
+      await abrirDialogo();
+      await fallar(await pagar(), 404, 'TARJETA_NO_ENCONTRADA', 'No encontramos esa tarjeta.');
+      backend.expectOne(URL_TARJETAS).flush([]);
+      await asentar();
+
+      expect(radios()).toHaveLength(0);
+      expect(boton('Continuar a Openpay')!.disabled).toBe(false);
+      expect(panel()!.querySelector('[data-testid=sin-tarjetas] a')?.getAttribute('href')).toBe(
+        '/tarjetas',
+      );
     });
 
     it('un error sin el formato conocido muestra el mensaje general', async () => {
@@ -421,17 +508,68 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
   });
 
   describe('la opción de la página de Openpay', () => {
-    it('sigue iniciando el pago en línea como siempre', async () => {
-      await abrirDialogo();
-      boton('Continuar a Openpay')!.click();
-      await asentar();
+    /** Marca "Otro medio de pago", pulsa "Continuar a Openpay" y devuelve la petición de inicio. */
+    async function iniciarEnLinea(): Promise<TestRequest> {
+      await pulsar(otroMedio());
+      await pulsar(botonPrincipal()!);
+      return backend.expectOne(esPagoEnLinea);
+    }
 
-      const inicio = backend.expectOne((r) => r.url.endsWith('/pago-en-linea'));
-      expect(inicio.request.method).toBe('POST');
+    it('"Otro medio de pago" cambia el botón a "Continuar a Openpay" e inicia el pago en línea', async () => {
+      await abrirDialogo();
+      await pulsar(otroMedio());
+      expect(marcadas()).toEqual([false, false, true]);
+      expect(plano(botonPrincipal()!)).toBe('Continuar a Openpay');
+
+      await pulsar(botonPrincipal()!);
+      const inicio = backend.expectOne(esPagoEnLinea);
       backend.expectNone(esPagoTarjeta);
+      expect(radios().every((r) => r.disabled)).toBe(true);
+      expect(boton('Cancelar')!.disabled).toBe(true);
       inicio.flush(intento({ estado: 'PENDIENTE', urlPago: 'https://sandbox-dashboard.openpay.co/p/1' }));
       await asentar();
       expect(navegador.irA).toHaveBeenCalledWith('https://sandbox-dashboard.openpay.co/p/1');
+    });
+
+    it('el rechazo de una tarjeta desaparece al iniciar el pago en la página, y su error al pagar con tarjeta', async () => {
+      await abrirDialogo();
+      await responder(
+        await pagar(),
+        intento({ estado: 'RECHAZADO', motivo: 'La tarjeta fue rechazada por el banco.' }),
+      );
+
+      const inicio = await iniciarEnLinea();
+      expect(avisoTarjeta()).toBe('');
+      await fallar(inicio, 503, 'PASARELA_NO_DISPONIBLE', 'Openpay no está disponible.');
+      expect(plano(panel())).toContain('Openpay no está disponible.');
+      expect(plano(botonPrincipal()!)).toBe('Reintentar');
+
+      await pulsar(radios()[0]);
+      const peticion = await pagar();
+      expect(plano(panel())).not.toContain('Openpay no está disponible.');
+      await responder(peticion, intento());
+    });
+
+    it.each([
+      ['Openpay.js no cargó', () => openpay.preparar.mockRejectedValue(new Error('no cargó')), TARJETAS],
+      ['la lista falló', () => undefined, 500],
+    ])('con un pago en curso (y %s) solo quedan su aviso y "Cerrar"', async (_nombre, preparar, lista) => {
+      preparar();
+      await abrirDialogo(undefined, lista);
+      expect(avisoTarjeta()).not.toBe('');
+
+      await pulsar(botonPrincipal()!);
+      await responder(
+        backend.expectOne(esPagoEnLinea),
+        intento({ estado: 'PENDIENTE', motivo: 'Ya generó una referencia de efectivo.' }),
+      );
+
+      expect(plano(panel()!.querySelector('[data-testid=aviso-en-curso]'))).toContain(
+        'Ya generó una referencia de efectivo.',
+      );
+      expect(avisoTarjeta()).toBe('');
+      expect(radios()).toHaveLength(0);
+      expect([...panel()!.querySelectorAll('button')].map((b) => plano(b))).toEqual(['Cerrar']);
     });
   });
 });
