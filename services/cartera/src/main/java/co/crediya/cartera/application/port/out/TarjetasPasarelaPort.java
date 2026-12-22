@@ -21,6 +21,9 @@ import java.util.Optional;
  */
 public interface TarjetasPasarelaPort {
 
+    /** Texto del 409 cuando el cliente ya tenía esa tarjeta, tanto si lo dice la pasarela como si lo descubre CrediYa. */
+    String MENSAJE_YA_GUARDADA = "Esta tarjeta ya está guardada.";
+
     /** Nombre corto de la pasarela, por ejemplo {@code openpay}; es la clave con que se guarda el cliente. */
     String nombre();
 
@@ -32,7 +35,18 @@ public interface TarjetasPasarelaPort {
      */
     String crearOBuscarCliente(ClienteId clienteId, String nombreCliente);
 
-    /** Guarda en el cliente la tarjeta que corresponde al token (y a la sesión del dispositivo para el antifraude). */
+    /**
+     * Busca al cliente en la pasarela por el identificador de CrediYa, sin crearlo.
+     *
+     * @return identificador del cliente en la pasarela, o vacío si la pasarela no lo conoce
+     * @throws PasarelaNoDisponibleException si la pasarela no está disponible
+     */
+    Optional<String> buscarCliente(ClienteId clienteId);
+
+    /**
+     * Guarda en el cliente la tarjeta que corresponde al token (y a la sesión del dispositivo para el antifraude). La
+     * pasarela puede aceptar una tarjeta que el cliente ya tenía: quien llama debe revisarlo ({@link Tarjeta#repite}).
+     */
     Tarjeta guardarTarjeta(String clientePasarelaId, String tokenId, String deviceSessionId);
 
     /** Las tarjetas guardadas del cliente; vacía si no tiene ninguna. */

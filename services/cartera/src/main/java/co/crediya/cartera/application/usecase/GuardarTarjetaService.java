@@ -8,11 +8,11 @@ import co.crediya.cartera.domain.CodigoError;
 import co.crediya.cartera.domain.ConflictoDeEstadoException;
 import co.crediya.cartera.domain.Tarjeta;
 import java.time.Clock;
-import java.util.Optional;
+import java.util.List;
 
 /**
  * Caso de uso: guardar una tarjeta. Se asegura de que el cliente exista en la pasarela (lo crea la primera vez) y le
- * guarda la tarjeta que corresponde al token.
+ * guarda la tarjeta que corresponde al token. Una tarjeta que el cliente ya tenía no queda dos veces.
  *
  * <p>Esta clase NO es transaccional, a propósito: las llamadas HTTP a la pasarela no deben ocurrir dentro de una
  * transacción de base de datos. Cada operación del repositorio es su propia transacción corta. Igual que en
@@ -36,14 +36,23 @@ public class GuardarTarjetaService implements GuardarTarjetaUseCase {
 
     @Override
     public Tarjeta guardar(ClienteId clienteId, String nombreCliente, String tokenId, String deviceSessionId) {
-        // Un cliente que todavía no existe en la pasarela no tiene tarjetas: no se la llama solo para contarlas.
-        // La comprobación no es atómica: dos guardados simultáneos pueden pasar los dos con 9 tarjetas y dejar 11. Es un
-        // límite de comodidad (la lista solo muestra 10), no de seguridad, así que no se bloquea nada para evitarlo.
-        Optional<String> existente = clientes.buscar(clienteId);
-        if (existente.isPresent() && pasarela.listarTarjetas(existente.get()).size() >= MAX_TARJETAS) {
+        String clientePasarelaId = clientes.asegurar(clienteId, nombreCliente);
+        // Se listan también la primera vez: el cliente pudo guardar tarjetas desde otra instalación de CrediYa que use la
+        // misma cuenta de la pasarela.
+        // Ni el límite ni la tarjeta repetida se comprueban de forma atómica: dos guardados simultáneos pueden pasar los
+        // dos. Son reglas de comodidad, no de seguridad, así que no se bloquea nada para evitarlo.
+        List<Tarjeta> guardadas = pasarela.listarTarjetas(clientePasarelaId);
+        if (guardadas.size() >= MAX_TARJETAS) {
             throw new ConflictoDeEstadoException(CodigoError.TARJETAS_LIMITE, MENSAJE_LIMITE);
         }
-        String clientePasarelaId = existente.orElseGet(() -> clientes.asegurar(clienteId, nombreCliente));
-        return pasarela.guardarTarjeta(clientePasarelaId, tokenId, deviceSessionId);
+        Tarjeta nueva = pasarela.guardarTarjeta(clientePasarelaId, tokenId, deviceSessionId);
+        // El token no dice qué tarjeta es, así que una repetida solo se reconoce después de guardarla: se borra la nueva
+        // y se conserva la que ya estaba.
+        if (guardadas.stream().anyMatch(nueva::repite)) {
+            pasarela.eliminarTarjeta(clientePasarelaId, nueva.id());
+            throw new ConflictoDeEstadoException(CodigoError.TARJETA_YA_GUARDADA,
+                    TarjetasPasarelaPort.MENSAJE_YA_GUARDADA);
+        }
+        return nueva;
     }
 }
