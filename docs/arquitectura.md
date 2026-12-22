@@ -397,8 +397,8 @@ flowchart TB
   (1 a 3 réplicas, CPU al 70 %). Configuración en el ConfigMap `crediya-config` y
   el Secret `crediya-secrets` (creado aparte desde `infra/k8s/secrets.env`).
 - Actualización gradual (`maxUnavailable: 0`, `maxSurge: 1`).
-- Solo se **renderizó**; nunca se aplicó a un cluster. Guía:
-  [`infra/k8s/README.md`](../infra/k8s/README.md).
+- El overlay `ec2` se aplicó a k3s en EC2; el `local` solo se ha renderizado.
+  Guía: [`infra/k8s/README.md`](../infra/k8s/README.md).
 
 ### 8.3 EC2 con k3s y Traefik
 
@@ -406,6 +406,10 @@ Una instancia `m7i-flex.large` con Ubuntu. `infra/ec2/bootstrap.sh` instala k3s
 (con Traefik configurado para conservar la IP del cliente), el namespace y los
 secretos. El overlay `ec2` agrega un Ingress de Traefik en el puerto 80 e imágenes
 de GitHub Container Registry. Guía: [`docs/ec2.md`](ec2.md).
+
+El link público, <https://w3a79yycm8.execute-api.us-east-1.amazonaws.com>, lo crea
+`infra/ec2/enlace-https.yaml` (API Gateway, enlace de VPC y Cloud Map): el
+visitante usa HTTPS y el enlace llega a la instancia en HTTP por la red privada.
 
 ### 8.4 Tubería de CI/CD
 
@@ -421,4 +425,4 @@ flowchart LR
 CI valida (`mvnw verify` por servicio, `npm test` y `npm run build`, renderizado de
 Kubernetes, shellcheck y la prueba de humo con Compose); CD publica las imágenes con
 el SHA corto; el despliegue es manual y protegido por un entorno de GitHub. Guía:
-[`docs/ci-cd.md`](ci-cd.md). **Nada de esto se ha ejecutado en GitHub.**
+[`docs/ci-cd.md`](ci-cd.md). Los tres flujos corren en GitHub desde el 20/12/2026.
