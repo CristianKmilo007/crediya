@@ -84,6 +84,19 @@ class TarjetasOpenpayIT extends IntegracionBase {
                 throw new RecursoNoEncontradoException(CodigoError.TARJETA_NO_ENCONTRADA, "No se encontró la tarjeta.");
             }
         }
+
+        @Override
+        public java.util.Optional<Tarjeta> buscarTarjeta(String clientePasarelaId, String tarjetaId) {
+            return tarjetas.getOrDefault(clientePasarelaId, List.of()).stream()
+                    .filter(t -> t.id().equals(tarjetaId)).findFirst();
+        }
+
+        @Override
+        public ResultadoCobroConTarjeta cobrarConTarjeta(String clientePasarelaId,
+                                                         SolicitudCobroConTarjeta solicitud) {
+            // Esta prueba no cobra: el cobro con tarjeta se prueba en PagoConTarjetaOpenpayIT.
+            throw new UnsupportedOperationException();
+        }
     }
 
     @TestConfiguration(proxyBeanMethods = false)

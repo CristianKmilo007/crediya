@@ -3,7 +3,9 @@ package co.crediya.cartera.infrastructure.adapter.out.pasarela;
 import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.JSON;
 import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.correoDelCliente;
 import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.leer;
+import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.montoEnPesosEnteros;
 import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.nombreYApellido;
+import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.recortar;
 import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.registrarErrorHttp;
 import static co.crediya.cartera.infrastructure.adapter.out.pasarela.OpenpayPasarelaAdapter.texto;
 
@@ -12,6 +14,7 @@ import co.crediya.cartera.application.port.out.TarjetasPasarelaPort;
 import co.crediya.cartera.domain.ClienteId;
 import co.crediya.cartera.domain.CodigoError;
 import co.crediya.cartera.domain.ConflictoDeEstadoException;
+import co.crediya.cartera.domain.IntentoPago;
 import co.crediya.cartera.domain.RecursoNoEncontradoException;
 import co.crediya.cartera.domain.ReglaDeNegocioException;
 import co.crediya.cartera.domain.Tarjeta;
@@ -20,6 +23,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -37,7 +41,7 @@ import tools.jackson.databind.JsonNode;
  * Adaptador de salida: implementa {@link TarjetasPasarelaPort} con la API de clientes y tarjetas de Openpay Colombia.
  *
  * <p>Solo existe con {@code crediya.pagos.pasarela=openpay}. Se autentica como {@link OpenpayPasarelaAdapter}: HTTP
- * Basic con la llave privada como usuario y contraseña vacía. Usa cuatro llamadas, todas bajo
+ * Basic con la llave privada como usuario y contraseña vacía. Usa estas llamadas, todas bajo
  * {@code /v1/{merchantId}/customers}:
  * <ul>
  *   <li>{@code POST /customers}: crea al cliente ({@code requires_account=false}), con el identificador de CrediYa como
@@ -46,7 +50,10 @@ import tools.jackson.databind.JsonNode;
  *   <li>{@code POST /customers/{id}/cards}: guarda la tarjeta que corresponde a un token ({@code token_id}) y a la sesión
  *       del dispositivo ({@code device_session_id});</li>
  *   <li>{@code GET /customers/{id}/cards}: lista las tarjetas;</li>
- *   <li>{@code DELETE /customers/{id}/cards/{tarjeta}}: borra una tarjeta.</li>
+ *   <li>{@code GET /customers/{id}/cards/{tarjeta}}: busca una tarjeta (404 con el error 1005 si no existe);</li>
+ *   <li>{@code DELETE /customers/{id}/cards/{tarjeta}}: borra una tarjeta;</li>
+ *   <li>{@code POST /customers/{id}/charges}: cobra una cuota a una tarjeta guardada ({@code method=card} y
+ *       {@code source_id}). Ver {@link #cobrarConTarjeta}.</li>
  * </ul>
  * Todos los identificadores van como variables de la plantilla de la URL, que Spring codifica: nunca se arma una URL
  * pegando texto.
@@ -88,6 +95,16 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
     static final String MENSAJE_RECHAZADA = "El banco no aceptó la tarjeta. Pruebe con otra o consulte con su banco.";
     static final String MENSAJE_TOKEN_INVALIDO = "No se pudo leer la tarjeta. Escríbala de nuevo e intente otra vez.";
     static final String MENSAJE_NO_ENCONTRADA = "No se encontró la tarjeta.";
+
+    /** Motivos que se le muestran al cliente cuando el cobro con una tarjeta guardada se rechaza. */
+    static final String MOTIVO_BANCO_RECHAZO = "El banco rechazó la tarjeta.";
+    static final String MOTIVO_SIN_FONDOS = "La tarjeta no tiene fondos suficientes.";
+    static final String MOTIVO_AUTORIZAR_CON_EL_BANCO = "Su banco pide autorizar este pago. Comuníquese con su banco.";
+    static final String MOTIVO_3D_SECURE_FALLIDO = "No se pudo verificar la tarjeta con su banco.";
+    static final String MOTIVO_RECHAZO_GENERICO = "Openpay rechazó el pago.";
+    private static final int ERROR_3D_SECURE_FALLIDO = 2010;
+    private static final int ERROR_SIN_FONDOS = 3003;
+    private static final int ERROR_AUTORIZACION_DEL_BANCO = 3012;
 
     private final String merchantId;
     private final String dominioCorreoClientes;
@@ -261,6 +278,158 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
                 : new PasarelaNoDisponibleException());
     }
 
+    @Override
+    public Optional<Tarjeta> buscarTarjeta(String clientePasarelaId, String tarjetaId) {
+        try {
+            String cuerpo = ejecutar("buscar la tarjeta", () -> cliente.get()
+                    .uri("/v1/{merchantId}/customers/{clienteId}/cards/{tarjetaId}", merchantId, clientePasarelaId,
+                            tarjetaId)
+                    .retrieve()
+                    .body(String.class), codigo -> codigo == ERROR_NO_ENCONTRADO
+                    ? new TarjetaInexistente() : new PasarelaNoDisponibleException());
+            Tarjeta tarjeta = aTarjeta(leer(cuerpo));
+            if (tarjeta == null) {
+                LOG.warn("Openpay respondió al buscar la tarjeta sin el identificador de la tarjeta");
+                throw new PasarelaNoDisponibleException();
+            }
+            return Optional.of(tarjeta);
+        } catch (TarjetaInexistente inexistente) {
+            return Optional.empty();
+        }
+    }
+
+    // ---- Cobro con tarjeta guardada ----
+
+    /**
+     * Cobra con {@code POST /customers/{id}/charges}. El cuerpo lleva exactamente estos campos y ninguno más (Openpay
+     * rechaza con 400 los que no conoce): {@code method=card}, {@code source_id}, {@code amount} (pesos enteros,
+     * redondeado hacia arriba), {@code currency}, {@code iva}, {@code description}, {@code order_id} (el intento),
+     * {@code device_session_id} (obligatorio) y {@code redirect_url}. No se envía {@code use_3d_secure} ni
+     * {@code customer}: el cobro va por el cliente de la URL.
+     *
+     * <p>Cómo se traduce la respuesta:
+     * <ul>
+     *   <li>{@code completed}: COMPLETADO; {@code in_progress} o {@code charge_pending}: EN_CURSO, con la URL del 3D
+     *       Secure si {@code payment_method.url} es una dirección https; {@code failed} o {@code cancelled}: RECHAZADO;</li>
+     *   <li>HTTP 402 o 412 (el banco rechazó): RECHAZADO con el motivo que corresponde al {@code error_code};
+     *       404/1005 o 422/1003 (la tarjeta ya no existe): RECHAZADO «No se encontró la tarjeta.»;</li>
+     *   <li>tiempo agotado, error de red, 5xx, respuesta vacía o ilegible, o un estado desconocido: INCIERTO, porque
+     *       Openpay pudo haber cobrado;</li>
+     *   <li>cualquier otro error 4xx (solicitud mal formada, llave inválida): {@link PasarelaNoDisponibleException}; no
+     *       se cobró nada.</li>
+     * </ul>
+     * No se registra el cuerpo de la petición ni de la respuesta: llevan la tarjeta y la sesión del dispositivo.
+     */
+    @Override
+    public ResultadoCobroConTarjeta cobrarConTarjeta(String clientePasarelaId, SolicitudCobroConTarjeta solicitud) {
+        String respuesta;
+        try {
+            respuesta = cliente.post()
+                    .uri("/v1/{merchantId}/customers/{clienteId}/charges", merchantId, clientePasarelaId)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .body(cuerpoDelCobro(solicitud))
+                    .retrieve()
+                    .body(String.class);
+        } catch (RestClientResponseException e) {
+            registrarErrorHttp("cobrar con la tarjeta guardada", e);
+            return resultadoDeUnError(e);
+        } catch (RestClientException e) {
+            // Tiempo agotado o fallo de red: el cobro pudo haberse hecho. Quien llama debe preguntarle a Openpay.
+            LOG.warn("No se supo el resultado del cobro con tarjeta en Openpay: {}", e.getClass().getSimpleName());
+            return incierto(null);
+        }
+        JsonNode cobro;
+        try {
+            cobro = leer(respuesta);
+        } catch (PasarelaNoDisponibleException ilegible) {
+            // Respondió 2xx pero sin un cuerpo útil: el cobro pudo haberse hecho.
+            return incierto(null);
+        }
+        return resultadoDelCobro(cobro);
+    }
+
+    private Map<String, Object> cuerpoDelCobro(SolicitudCobroConTarjeta solicitud) {
+        Map<String, Object> cuerpo = new LinkedHashMap<>();
+        cuerpo.put("method", "card");
+        cuerpo.put("source_id", solicitud.tarjetaId());
+        cuerpo.put("amount", montoEnPesosEnteros(solicitud.valor().valor()));
+        cuerpo.put("currency", "COP");
+        cuerpo.put("iva", "0");
+        cuerpo.put("description", recortar(solicitud.descripcion(), OpenpayPasarelaAdapter.MAX_DESCRIPCION));
+        cuerpo.put("order_id", solicitud.referencia().toString());
+        cuerpo.put("device_session_id", solicitud.deviceSessionId());
+        cuerpo.put("redirect_url", solicitud.urlRetorno());
+        return cuerpo;
+    }
+
+    /** Traduce el estado del cobro que Openpay devolvió con HTTP 2xx. */
+    private static ResultadoCobroConTarjeta resultadoDelCobro(JsonNode cobro) {
+        String id = texto(cobro.path("id"));
+        String estado = texto(cobro.path("status"));
+        if (estado == null) {
+            LOG.warn("Openpay respondió al cobro con tarjeta sin estado");
+            return incierto(id);
+        }
+        switch (estado) {
+            case "completed":
+                return new ResultadoCobroConTarjeta(Resultado.COMPLETADO, id, null, null);
+            case "in_progress", "charge_pending":
+                return new ResultadoCobroConTarjeta(Resultado.EN_CURSO, id, urlSegura(cobro), null);
+            case "failed", "cancelled": {
+                JsonNode codigo = cobro.path("error_code");
+                return new ResultadoCobroConTarjeta(Resultado.RECHAZADO, id, null,
+                        motivoDeRechazo(codigo.isNumber() ? codigo.asInt() : 0));
+            }
+            default:
+                LOG.warn("Openpay respondió al cobro con tarjeta con un estado desconocido ({})", estado);
+                return incierto(id);
+        }
+    }
+
+    /** La URL del 3D Secure, solo si es https y cabe en la columna del intento; si no, {@code null}. */
+    private static String urlSegura(JsonNode cobro) {
+        String url = texto(cobro.path("payment_method").path("url"));
+        if (url == null || !url.startsWith("https://") || url.length() > IntentoPago.MAX_URL_PAGO) {
+            return null;
+        }
+        return url;
+    }
+
+    /** Traduce un error HTTP del cobro: rechazo del banco, tarjeta inexistente, error del servidor u otro. */
+    private static ResultadoCobroConTarjeta resultadoDeUnError(RestClientResponseException e) {
+        int estado = e.getStatusCode().value();
+        if (e.getStatusCode().is5xxServerError()) {
+            return incierto(null);
+        }
+        int codigo = codigoDeError(e);
+        if (estado == 402 || estado == 412) {
+            return new ResultadoCobroConTarjeta(Resultado.RECHAZADO, null, null, motivoDeRechazo(codigo));
+        }
+        if ((estado == 404 && codigo == ERROR_NO_ENCONTRADO)
+                || (estado == 422 && codigo == ERROR_NO_AUTORIZADO_O_DATO_INVALIDO)) {
+            // La tarjeta se borró entre la comprobación y el cobro.
+            return new ResultadoCobroConTarjeta(Resultado.RECHAZADO, null, null, MENSAJE_NO_ENCONTRADA);
+        }
+        // Una solicitud que Openpay no acepta (mal formada, llave inválida...): no se cobró nada.
+        throw new PasarelaNoDisponibleException();
+    }
+
+    private static ResultadoCobroConTarjeta incierto(String id) {
+        return new ResultadoCobroConTarjeta(Resultado.INCIERTO, id, null, null);
+    }
+
+    /** El motivo, en español y corto, que corresponde al {@code error_code} de un rechazo (0 si no se conoce). */
+    static String motivoDeRechazo(int codigo) {
+        return switch (codigo) {
+            case 3001, 3004, 3005, 3009, 3010, 3011 -> MOTIVO_BANCO_RECHAZO;
+            case 3002 -> MENSAJE_VENCIDA;
+            case ERROR_SIN_FONDOS -> MOTIVO_SIN_FONDOS;
+            case ERROR_AUTORIZACION_DEL_BANCO -> MOTIVO_AUTORIZAR_CON_EL_BANCO;
+            case ERROR_3D_SECURE_FALLIDO -> MOTIVO_3D_SECURE_FALLIDO;
+            default -> MOTIVO_RECHAZO_GENERICO;
+        };
+    }
+
     /**
      * La tarjeta que describe el JSON de Openpay, o {@code null} si no trae identificador. Cualquier otro campo puede
      * faltar o ser nulo. La terminación son los últimos 4 caracteres del número enmascarado; marca y tipo se pasan a
@@ -291,6 +460,15 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
     }
 
     // ---- Ejecución y manejo de errores ----
+
+    /** La tarjeta no existe (error 1005); solo se usa dentro de este adaptador para devolver vacío. */
+    private static final class TarjetaInexistente extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        TarjetaInexistente() {
+            super("La tarjeta no existe en la pasarela", null, false, false);
+        }
+    }
 
     /** El cliente ya existe en Openpay (error 2003); solo se usa dentro de este adaptador para buscarlo. */
     private static final class ClienteYaExiste extends RuntimeException {

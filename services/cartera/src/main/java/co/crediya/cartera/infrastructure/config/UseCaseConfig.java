@@ -9,6 +9,7 @@ import co.crediya.cartera.application.port.in.ListarMisCreditosUseCase;
 import co.crediya.cartera.application.port.in.ListarMovimientosUseCase;
 import co.crediya.cartera.application.port.in.ListarTarjetasUseCase;
 import co.crediya.cartera.application.port.in.ObtenerCreditoUseCase;
+import co.crediya.cartera.application.port.in.PagarConTarjetaUseCase;
 import co.crediya.cartera.application.port.in.PagarCuotaUseCase;
 import co.crediya.cartera.application.port.in.ReconciliarPagosEnLineaUseCase;
 import co.crediya.cartera.application.port.out.ClientePasarelaRepositoryPort;
@@ -33,6 +34,7 @@ import co.crediya.cartera.application.usecase.ListarMisCreditosService;
 import co.crediya.cartera.application.usecase.ListarMovimientosService;
 import co.crediya.cartera.application.usecase.ListarTarjetasService;
 import co.crediya.cartera.application.usecase.ObtenerCreditoService;
+import co.crediya.cartera.application.usecase.PagarConTarjetaService;
 import co.crediya.cartera.application.usecase.PagarCuotaService;
 import co.crediya.cartera.application.usecase.PagoEnLineaDeshabilitadoService;
 import co.crediya.cartera.application.usecase.PagoSimuladoDeshabilitadoService;
@@ -234,5 +236,25 @@ class UseCaseConfig {
             return TarjetasDeshabilitadoService.eliminar();
         }
         return new EliminarTarjetaService(clientes, pasarela.getObject(), reloj);
+    }
+
+    /**
+     * Caso de uso: pagar una cuota con una tarjeta guardada (ver {@link #guardarTarjetaUseCase}). Reutiliza el
+     * confirmador y la aplicación del resultado del pago por la página, por eso comparte con él la confirmación, el
+     * reconciliador y la aplicación idempotente del pago.
+     */
+    @Bean
+    PagarConTarjetaUseCase pagarConTarjetaUseCase(TarjetasConfiguracion tarjetas, PagosProperties pagos,
+                                                  CreditoRepositoryPort creditos, IntentoPagoRepositoryPort intentos,
+                                                  ClientePasarelaRepositoryPort clientes,
+                                                  ObjectProvider<TarjetasPasarelaPort> pasarela,
+                                                  ObjectProvider<ConfirmadorDeCobros> confirmador,
+                                                  ObjectProvider<AplicarResultadoCobroService> aplicador, Clock reloj) {
+        if (!tarjetas.disponible()) {
+            return TarjetasDeshabilitadoService.pagar();
+        }
+        return new PagarConTarjetaService(creditos, intentos, clientes, pasarela.getObject(), confirmador.getObject(),
+                aplicador.getObject(), reloj, pagos.urlRetorno(), pagos.esperaIntentoSinCobro(),
+                pagos.vigenciaIntento());
     }
 }

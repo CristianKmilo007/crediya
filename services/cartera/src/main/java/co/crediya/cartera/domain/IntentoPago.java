@@ -40,6 +40,7 @@ public final class IntentoPago {
     private final int numeroCuota;
     private final Dinero valor;
     private final String pasarela;
+    private final MetodoPagoIntento metodoPago;
     private final Instant creadoEn;
     private EstadoIntentoPago estado;
     private String transaccionId;
@@ -48,10 +49,11 @@ public final class IntentoPago {
     private Instant actualizadoEn;
 
     private IntentoPago(IntentoPagoId id, CreditoId creditoId, ClienteId clienteId, int numeroCuota, Dinero valor,
-                        String pasarela, EstadoIntentoPago estado, String transaccionId, String urlPago,
-                        String motivo, Instant creadoEn, Instant actualizadoEn) {
+                        String pasarela, MetodoPagoIntento metodoPago, EstadoIntentoPago estado,
+                        String transaccionId, String urlPago, String motivo, Instant creadoEn,
+                        Instant actualizadoEn) {
         if (id == null || creditoId == null || clienteId == null || valor == null || estado == null
-                || creadoEn == null || actualizadoEn == null) {
+                || metodoPago == null || creadoEn == null || actualizadoEn == null) {
             throw new IllegalArgumentException("Faltan datos obligatorios del intento de pago");
         }
         if (numeroCuota < 1) {
@@ -79,6 +81,7 @@ public final class IntentoPago {
         this.numeroCuota = numeroCuota;
         this.valor = valor;
         this.pasarela = pasarela;
+        this.metodoPago = metodoPago;
         this.estado = estado;
         this.transaccionId = transaccionId;
         this.urlPago = urlPago;
@@ -87,20 +90,36 @@ public final class IntentoPago {
         this.actualizadoEn = actualizadoEn;
     }
 
-    /** Inicia un intento nuevo: nace PENDIENTE y todavía sin cobro en la pasarela. */
+    /** Inicia un intento nuevo de la página de pago: nace PENDIENTE y todavía sin cobro en la pasarela. */
     public static IntentoPago iniciar(IntentoPagoId id, CreditoId creditoId, ClienteId clienteId, int numeroCuota,
                                       Dinero valor, String pasarela, Instant ahora) {
-        return new IntentoPago(id, creditoId, clienteId, numeroCuota, valor, pasarela, EstadoIntentoPago.PENDIENTE,
-                null, null, null, ahora, ahora);
+        return iniciar(id, creditoId, clienteId, numeroCuota, valor, pasarela, MetodoPagoIntento.PAGINA, ahora);
     }
 
-    /** Reconstruye un intento ya guardado. Solo lo usa el adaptador de persistencia. */
+    /** Inicia un intento nuevo con el método de pago indicado: nace PENDIENTE y todavía sin cobro en la pasarela. */
+    public static IntentoPago iniciar(IntentoPagoId id, CreditoId creditoId, ClienteId clienteId, int numeroCuota,
+                                      Dinero valor, String pasarela, MetodoPagoIntento metodoPago, Instant ahora) {
+        return new IntentoPago(id, creditoId, clienteId, numeroCuota, valor, pasarela, metodoPago,
+                EstadoIntentoPago.PENDIENTE, null, null, null, ahora, ahora);
+    }
+
+    /** Reconstruye un intento ya guardado de la página de pago. */
     public static IntentoPago reconstituir(IntentoPagoId id, CreditoId creditoId, ClienteId clienteId,
                                            int numeroCuota, Dinero valor, String pasarela, EstadoIntentoPago estado,
                                            String transaccionId, String urlPago, String motivo, Instant creadoEn,
                                            Instant actualizadoEn) {
-        return new IntentoPago(id, creditoId, clienteId, numeroCuota, valor, pasarela, estado, transaccionId, urlPago,
-                motivo, creadoEn, actualizadoEn);
+        return reconstituir(id, creditoId, clienteId, numeroCuota, valor, pasarela, MetodoPagoIntento.PAGINA, estado,
+                transaccionId, urlPago, motivo, creadoEn, actualizadoEn);
+    }
+
+    /** Reconstruye un intento ya guardado. Solo lo usa el adaptador de persistencia. */
+    public static IntentoPago reconstituir(IntentoPagoId id, CreditoId creditoId, ClienteId clienteId,
+                                           int numeroCuota, Dinero valor, String pasarela,
+                                           MetodoPagoIntento metodoPago, EstadoIntentoPago estado,
+                                           String transaccionId, String urlPago, String motivo, Instant creadoEn,
+                                           Instant actualizadoEn) {
+        return new IntentoPago(id, creditoId, clienteId, numeroCuota, valor, pasarela, metodoPago, estado,
+                transaccionId, urlPago, motivo, creadoEn, actualizadoEn);
     }
 
     /**
@@ -113,8 +132,32 @@ public final class IntentoPago {
         if (transaccionId == null || transaccionId.isBlank() || urlPago == null || urlPago.isBlank()) {
             throw new IllegalArgumentException("El identificador de la transacción y la URL de pago son obligatorios");
         }
+        registrar(transaccionId, urlPago, ahora);
+    }
+
+    /**
+     * Registra el cobro de un intento con tarjeta guardada. A diferencia de {@link #registrarCobro}, la URL es
+     * opcional: un cobro con tarjeta solo trae una página (la del 3D Secure) cuando el banco la pide. Un cobro sin URL
+     * sigue siendo un cobro registrado ({@link #tieneCobro()}), y por eso lo confirman la página de retorno y el
+     * reconciliador.
+     *
+     * <p>El identificador puede ser provisional cuando no se supo la respuesta de la pasarela (ver
+     * {@code PagarConTarjetaService}): el cobro se encuentra por la referencia del intento, no por este valor.
+     *
+     * @throws ConflictoDeEstadoException si el intento no está PENDIENTE o ya tiene un cobro registrado
+     */
+    public void registrarCobroDeTarjeta(String transaccionId, String urlPago, Instant ahora) {
+        if (transaccionId == null || transaccionId.isBlank()) {
+            throw new IllegalArgumentException("El identificador de la transacción es obligatorio");
+        }
+        registrar(transaccionId, urlPago == null || urlPago.isBlank() ? null : urlPago, ahora);
+    }
+
+    private void registrar(String transaccionId, String urlPago, Instant ahora) {
         limitar("El identificador de la transacción", transaccionId, MAX_TRANSACCION_ID);
-        limitar("La URL de pago", urlPago, MAX_URL_PAGO);
+        if (urlPago != null) {
+            limitar("La URL de pago", urlPago, MAX_URL_PAGO);
+        }
         if (estado != EstadoIntentoPago.PENDIENTE) {
             throw transicionInvalida("registrar el cobro");
         }
@@ -240,6 +283,11 @@ public final class IntentoPago {
         return pasarela;
     }
 
+    /** Cómo se paga el intento: en la página de la pasarela o con una tarjeta guardada. */
+    public MetodoPagoIntento metodoPago() {
+        return metodoPago;
+    }
+
     public EstadoIntentoPago estado() {
         return estado;
     }
@@ -249,7 +297,10 @@ public final class IntentoPago {
         return transaccionId;
     }
 
-    /** URL del formulario de pago de la pasarela; es nula hasta que se registra el cobro. */
+    /**
+     * URL del formulario de pago de la pasarela (o de la página de 3D Secure en un cobro con tarjeta guardada); es nula
+     * hasta que se registra el cobro y también en un cobro con tarjeta que no pidió 3D Secure.
+     */
     public String urlPago() {
         return urlPago;
     }

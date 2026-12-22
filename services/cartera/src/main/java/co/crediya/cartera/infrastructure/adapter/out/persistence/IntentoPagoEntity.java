@@ -1,6 +1,7 @@
 package co.crediya.cartera.infrastructure.adapter.out.persistence;
 
 import co.crediya.cartera.domain.EstadoIntentoPago;
+import co.crediya.cartera.domain.MetodoPagoIntento;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -40,6 +41,10 @@ class IntentoPagoEntity {
 
     @Column(nullable = false)
     String pasarela;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "metodo_pago", nullable = false)
+    MetodoPagoIntento metodoPago;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)

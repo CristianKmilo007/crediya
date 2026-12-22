@@ -9,12 +9,9 @@ import co.crediya.cartera.application.port.out.PasarelaPagosPort.CobroCreado;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort.Pagador;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort.SolicitudCobro;
 import co.crediya.cartera.domain.ClienteId;
-import co.crediya.cartera.domain.CodigoError;
-import co.crediya.cartera.domain.ConflictoDeEstadoException;
 import co.crediya.cartera.domain.Credito;
 import co.crediya.cartera.domain.CreditoId;
 import co.crediya.cartera.domain.Cuota;
-import co.crediya.cartera.domain.EstadoIntentoPago;
 import co.crediya.cartera.domain.IntentoPago;
 import co.crediya.cartera.domain.IntentoPagoId;
 import co.crediya.cartera.domain.RecursoNoEncontradoException;
@@ -57,6 +54,9 @@ import java.util.Optional;
  *   <li>Registra en el intento la página de pago y su URL, y la devuelve.</li>
  * </ol>
  *
+ * <p>El paso 2 (qué hacer con el intento pendiente de la cuota) vive en {@link IntentosPendientes}, que comparte con el
+ * pago con tarjeta guardada ({@link PagarConTarjetaService}); aquí una página de pago abierta se reutiliza.
+ *
  * <p>Esta clase NO es transaccional, a propósito: la llamada HTTP a la pasarela no debe ocurrir dentro de una
  * transacción de base de datos (mantendría una conexión ocupada mientras se espera a un tercero). Cada
  * {@code guardar} del puerto es su propia transacción corta, y el estado queda siempre consistente entre una y otra.
@@ -64,20 +64,18 @@ import java.util.Optional;
 public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
 
     /** Razón con la que se cierra un intento pendiente que nunca llegó a tener cobro en la pasarela. */
-    static final String MOTIVO_INTERRUMPIDO = "El intento anterior se interrumpió antes de crear el cobro";
+    static final String MOTIVO_INTERRUMPIDO = IntentosPendientes.MOTIVO_INTERRUMPIDO;
     /** Razón cuando la pasarela no pudo crear el cobro. */
     static final String MOTIVO_PASARELA = "La pasarela no pudo crear el cobro";
     /** Mensaje de 409 PAGO_EN_CURSO cuando otra petición todavía está preparando el pago de la misma cuota. */
-    static final String MENSAJE_PAGO_EN_CURSO =
-            "Ya se está preparando un pago para esta cuota. Intente de nuevo en unos segundos.";
+    static final String MENSAJE_PAGO_EN_CURSO = IntentosPendientes.MENSAJE_PAGO_EN_CURSO;
 
     private final CreditoRepositoryPort creditos;
     private final IntentoPagoRepositoryPort intentos;
     private final PasarelaPagosPort pasarela;
     private final Clock reloj;
-    private final ConfirmadorDeCobros confirmador;
+    private final IntentosPendientes pendientes;
     private final String urlRetornoBase;
-    private final Duration esperaIntentoSinCobro;
     private final Duration vigenciaIntento;
 
     /**
@@ -95,8 +93,7 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
         this.intentos = intentos;
         this.pasarela = pasarela;
         this.reloj = reloj;
-        this.confirmador = confirmador;
-        this.esperaIntentoSinCobro = esperaIntentoSinCobro;
+        this.pendientes = new IntentosPendientes(intentos, confirmador, reloj, esperaIntentoSinCobro, vigenciaIntento);
         this.vigenciaIntento = vigenciaIntento;
         this.urlRetornoBase = urlRetornoBase.endsWith("/")
                 ? urlRetornoBase.substring(0, urlRetornoBase.length() - 1) : urlRetornoBase;
@@ -109,29 +106,11 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
                 .orElseThrow(() -> RecursoNoEncontradoException.credito(creditoId));
         Cuota cuota = credito.validarPago(numeroCuota);
 
-        Optional<IntentoPago> pendiente = intentos.buscarPendiente(creditoId, numeroCuota);
-        if (pendiente.isPresent()) {
-            IntentoPago existente = pendiente.get();
-            if (existente.tieneCobro()) {
-                // Repetición (doble clic, recarga, otra pestaña, o el cliente que no volvió de la pasarela): antes de
-                // reutilizar el cobro se le pregunta a la pasarela cómo va. Si falla, se propaga el 503 sin cambios.
-                PagoEnLinea actual = confirmador.confirmar(existente).pago();
-                if (actual.estado() == EstadoIntentoPago.PENDIENTE || actual.estado() == EstadoIntentoPago.APROBADO) {
-                    // PENDIENTE: sigue vigente. Con URL se reutiliza la página; sin URL hay un pago en marcha y el
-                    // motivo explica por qué no se crea otra página.
-                    // APROBADO: ya se cobró y se aplicó, no hay nada más que pagar (sin URL de pago).
-                    return actual;
-                }
-                // RECHAZADO (por la pasarela o por vencimiento): el cliente puede empezar de nuevo, abajo.
-            } else {
-                if (!existente.puedeReclamarse(reloj.instant(), esperaIntentoSinCobro)) {
-                    // Es reciente: otra petición lo creó y puede seguir esperando a la pasarela. Reemplazarlo dejaría
-                    // un cobro sin ningún intento que lo registre, así que se pide reintentar en unos segundos.
-                    throw new ConflictoDeEstadoException(CodigoError.PAGO_EN_CURSO, MENSAJE_PAGO_EN_CURSO);
-                }
-                existente.marcarFallido(MOTIVO_INTERRUMPIDO, reloj.instant());
-                intentos.guardar(existente);
-            }
+        // La lógica del intento pendiente de la cuota es la misma que usa el pago con tarjeta guardada: ver
+        // IntentosPendientes. Aquí una página de pago abierta se reutiliza (con su URL), no se rechaza.
+        Optional<PagoEnLinea> existente = pendientes.resolver(creditoId, numeroCuota, false);
+        if (existente.isPresent()) {
+            return existente.get();
         }
 
         Instant ahora = reloj.instant();
@@ -161,7 +140,7 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
     }
 
     /** Texto que verá el cliente en el formulario de pago: la cuota y los primeros 8 caracteres del crédito. */
-    private static String descripcion(CreditoId creditoId, int numeroCuota) {
+    static String descripcion(CreditoId creditoId, int numeroCuota) {
         String corto = creditoId.valor().toString().substring(0, 8);
         return "CrediYa - cuota " + numeroCuota + " del crédito " + corto;
     }

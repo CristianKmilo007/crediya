@@ -22,6 +22,7 @@ class IntentoPagoPersistenceMapper {
         entidad.numeroCuota = intento.numeroCuota();
         entidad.valor = intento.valor().valor();
         entidad.pasarela = intento.pasarela();
+        entidad.metodoPago = intento.metodoPago();
         entidad.estado = intento.estado();
         entidad.transaccionId = intento.transaccionId();
         entidad.urlPago = intento.urlPago();
@@ -33,7 +34,7 @@ class IntentoPagoPersistenceMapper {
     IntentoPago aDominio(IntentoPagoEntity entidad) {
         return IntentoPago.reconstituir(new IntentoPagoId(entidad.id), new CreditoId(entidad.creditoId),
                 new ClienteId(entidad.clienteId), entidad.numeroCuota, new Dinero(entidad.valor), entidad.pasarela,
-                entidad.estado, entidad.transaccionId, entidad.urlPago, entidad.motivo, entidad.creadoEn,
-                entidad.actualizadoEn);
+                entidad.metodoPago, entidad.estado, entidad.transaccionId, entidad.urlPago, entidad.motivo,
+                entidad.creadoEn, entidad.actualizadoEn);
     }
 }
