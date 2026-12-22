@@ -1,0 +1,159 @@
+# =====================================================================
+# Link público con https para mostrar CrediYa desde AWS.
+#
+# Crea una dirección fija, del tipo
+#   https://<id>.execute-api.us-east-1.amazonaws.com
+# que lleva a la web de la instancia EC2. Recorrido de una petición:
+#
+#   navegador --https--> API Gateway --enlace de VPC--> instancia:80 (Traefik)
+#
+# (Equivalente en Railway: el dominio que se genera para un servicio.)
+#
+# Por qué así y no con una IP fija (Elastic IP):
+#   - API Gateway incluye el certificado: el sitio abre con https sin comprar un
+#     dominio. Sin https, el navegador lo marca como "No es seguro" y desactiva
+#     funciones como crypto.randomUUID.
+#   - La IP pública de la instancia cambia en cada encendido; la IP PRIVADA no.
+#     El link apunta a la privada, así que no cambia nunca.
+#   - El puerto 80 de la instancia no se abre a internet: solo se acepta desde el
+#     grupo de seguridad del enlace.
+#
+# Costo: US$1 por cada millón de peticiones y US$0,10 al mes por el registro en
+# Cloud Map. La instancia se cobra aparte, y el link solo responde mientras esté
+# encendida.
+#
+# Crear, consultar y borrar: docs/ec2.md, "Link público con https".
+#
+# Los textos de las propiedades van sin tildes: EC2 solo admite caracteres ASCII
+# en las descripciones de los grupos de seguridad.
+# =====================================================================
+AWSTemplateFormatVersion: "2010-09-09"
+Description: CrediYa - link publico con https (API Gateway) hacia la instancia EC2
+
+# Datos de la instancia que ya existe. CloudFormation no puede averiguarlos solo:
+# se copian de la consola de EC2 (pestañas Networking y Security).
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: VPC de la instancia
+  SubnetId:
+    # En us-east-1 el enlace de VPC no funciona en la zona use1-az3.
+    Type: AWS::EC2::Subnet::Id
+    Description: Subred de la instancia
+  InstanceSecurityGroupId:
+    Type: AWS::EC2::SecurityGroup::Id
+    Description: Grupo de seguridad de la instancia
+  InstancePrivateIp:
+    Type: String
+    Description: IP privada de la instancia (no cambia al apagar y encender)
+    AllowedPattern: ^(\d{1,3}\.){3}\d{1,3}$
+
+Resources:
+  # -- Red: quién puede hablar con la instancia ------------------------
+  # Grupo de seguridad del enlace. Solo puede salir hacia el puerto 80 de la
+  # instancia, y nadie puede entrar por él.
+  GrupoDelEnlace:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Enlace de API Gateway hacia CrediYa
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          DestinationSecurityGroupId: !Ref InstanceSecurityGroupId
+          Description: Solo hacia la web de CrediYa
+
+  # Regla que se AGREGA al grupo de la instancia; las que ya tiene no se tocan.
+  # El origen es otro grupo de seguridad, no un rango de IP de internet.
+  EntradaDesdeElEnlace:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: !Ref InstanceSecurityGroupId
+      IpProtocol: tcp
+      FromPort: 80
+      ToPort: 80
+      SourceSecurityGroupId: !GetAtt GrupoDelEnlace.GroupId
+      Description: Web de CrediYa desde API Gateway
+
+  # -- Cloud Map: a qué IP y puerto se envían las peticiones ------------
+  # API Gateway no acepta una IP privada escrita a mano: la consulta en este
+  # registro. Es una agenda con un solo contacto.
+  Agenda:
+    Type: AWS::ServiceDiscovery::HttpNamespace
+    Properties:
+      Name: crediya
+
+  ServicioWeb:
+    Type: AWS::ServiceDiscovery::Service
+    Properties:
+      Name: web
+      NamespaceId: !Ref Agenda
+
+  InstanciaWeb:
+    Type: AWS::ServiceDiscovery::Instance
+    Properties:
+      ServiceId: !Ref ServicioWeb
+      InstanceId: crediya
+      InstanceAttributes:
+        AWS_INSTANCE_IPV4: !Ref InstancePrivateIp
+        AWS_INSTANCE_PORT: "80"
+
+  # -- API Gateway: la dirección pública -------------------------------
+  # Entrada de API Gateway a la red privada. Una sola subred basta: si falla la
+  # zona de la instancia, también falla la instancia.
+  EnlaceVpc:
+    Type: AWS::ApiGatewayV2::VpcLink
+    Properties:
+      Name: crediya
+      SubnetIds:
+        - !Ref SubnetId
+      SecurityGroupIds:
+        - !GetAtt GrupoDelEnlace.GroupId
+
+  Api:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: crediya
+      ProtocolType: HTTP
+      Description: Link publico de la demo de CrediYa
+
+  # Reenvía la petición tal como llegó: mismo método, ruta, encabezados y cuerpo.
+  Integracion:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref Api
+      IntegrationType: HTTP_PROXY
+      IntegrationMethod: ANY
+      ConnectionType: VPC_LINK
+      ConnectionId: !Ref EnlaceVpc
+      IntegrationUri: !GetAtt ServicioWeb.Arn
+      PayloadFormatVersion: "1.0"
+
+  # "$default" recibe cualquier ruta: quien decide qué responder es nginx, igual
+  # que en local.
+  RutaPorDefecto:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref Api
+      RouteKey: $default
+      Target: !Sub integrations/${Integracion}
+
+  # La etapa "$default" no agrega ningún prefijo a la dirección. El límite de
+  # peticiones protege a la instancia (y al crédito) si alguien abusa del link: 20
+  # por segundo en promedio, con ráfagas de hasta 200 (abrir la web pide unos 30
+  # archivos a la vez).
+  Etapa:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref Api
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingRateLimit: 20
+        ThrottlingBurstLimit: 200
+
+Outputs:
+  Link:
+    Description: Direccion publica de CrediYa
+    Value: !GetAtt Api.ApiEndpoint
