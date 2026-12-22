@@ -337,7 +337,7 @@ class OpenpayTarjetasAdapterTest {
     }
 
     @Test
-    @DisplayName("eliminarTarjeta: 404 con error 1005 es 404 TARJETA_NO_ENCONTRADA; otro error es PasarelaNoDisponibleException")
+    @DisplayName("eliminarTarjeta: cualquier 404 (con el error 1005, con otro código o sin cuerpo) es 404 TARJETA_NO_ENCONTRADA; un 5xx es PasarelaNoDisponibleException")
     void borraUnaTarjetaInexistente() {
         servidor.expect(requestTo(TARJETAS + "/nohay")).andRespond(withStatus(HttpStatus.NOT_FOUND)
                 .contentType(MediaType.APPLICATION_JSON).body(error(404, 1005, "The card does not exist")));
@@ -346,6 +346,21 @@ class OpenpayTarjetasAdapterTest {
                     assertThat(e.codigo()).isEqualTo(CodigoError.TARJETA_NO_ENCONTRADA);
                     assertThat(e.getMessage()).isEqualTo("No se encontró la tarjeta.");
                 });
+
+        // Un 404 con otro código de error.
+        servidor.reset();
+        servidor.expect(requestTo(TARJETAS + "/nohay")).andRespond(withStatus(HttpStatus.NOT_FOUND)
+                .contentType(MediaType.APPLICATION_JSON).body(error(404, 1002, "Not found")));
+        assertThatThrownBy(() -> adaptador.eliminarTarjeta(CLIENTE_OPENPAY, "nohay"))
+                .isInstanceOfSatisfying(RecursoNoEncontradoException.class,
+                        e -> assertThat(e.codigo()).isEqualTo(CodigoError.TARJETA_NO_ENCONTRADA));
+
+        // Un 404 sin cuerpo.
+        servidor.reset();
+        servidor.expect(requestTo(TARJETAS + "/nohay")).andRespond(withStatus(HttpStatus.NOT_FOUND));
+        assertThatThrownBy(() -> adaptador.eliminarTarjeta(CLIENTE_OPENPAY, "nohay"))
+                .isInstanceOfSatisfying(RecursoNoEncontradoException.class,
+                        e -> assertThat(e.codigo()).isEqualTo(CodigoError.TARJETA_NO_ENCONTRADA));
 
         servidor.reset();
         servidor.expect(requestTo(TARJETAS + "/k9x2abc")).andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));

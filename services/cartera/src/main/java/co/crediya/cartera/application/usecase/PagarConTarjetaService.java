@@ -6,8 +6,6 @@ import co.crediya.cartera.application.port.out.ClientePasarelaRepositoryPort;
 import co.crediya.cartera.application.port.out.CreditoRepositoryPort;
 import co.crediya.cartera.application.port.out.IntentoPagoRepositoryPort;
 import co.crediya.cartera.application.port.out.PasarelaNoDisponibleException;
-import co.crediya.cartera.application.port.out.PasarelaPagosPort.EstadoCobro;
-import co.crediya.cartera.application.port.out.PasarelaPagosPort.ResultadoCobro;
 import co.crediya.cartera.application.port.out.TarjetasPasarelaPort;
 import co.crediya.cartera.application.port.out.TarjetasPasarelaPort.ResultadoCobroConTarjeta;
 import co.crediya.cartera.application.port.out.TarjetasPasarelaPort.SolicitudCobroConTarjeta;
@@ -39,34 +37,48 @@ import java.util.Optional;
  *       abierta, o un 3D Secure pendiente) responde 409 PAGINA_DE_PAGO_ABIERTA, porque Openpay no permite cerrar esa
  *       página y el cliente podría pagar dos veces.</li>
  *   <li>Comprueba que la tarjeta exista en el cliente de la pasarela (404 TARJETA_NO_ENCONTRADA si no).</li>
- *   <li>Guarda un intento nuevo PENDIENTE con método {@code TARJETA_GUARDADA} (el índice único parcial impide dos
- *       pendientes de la misma cuota: la segunda petición simultánea recibe 409 PAGO_EN_CURSO) y cobra.</li>
- *   <li>Según la respuesta:
+ *   <li>Guarda un intento nuevo PENDIENTE con método {@code TARJETA_GUARDADA} y, en ese mismo guardado y ANTES de llamar
+ *       a la pasarela, con un cobro provisional ({@link #PREFIJO_COBRO}). Así, si el proceso muere o la base de datos
+ *       falla después de que Openpay cobró, el intento ya es visible para la confirmación y el reconciliador, que
+ *       buscan el cobro por la referencia del intento ({@code order_id}) y no pierden el dinero. El índice único parcial
+ *       impide dos pendientes de la misma cuota.</li>
+ *   <li>Cobra, y aplica la respuesta con {@link AplicarResultadoCobroService#aplicarCobroDeTarjeta}: una transacción
+ *       corta que bloquea la fila y solo cambia el intento si sigue PENDIENTE con el cobro provisional (mientras la
+ *       llamada estaba en vuelo, la confirmación pudo aprobarlo, y esta petición no debe pisarlo con su copia vieja):
  *       <ul>
- *         <li>cobro completado: registra el cobro y aplica el pago por el camino de siempre
- *             ({@link AplicarResultadoCobroService}, con bloqueo de la fila): APROBADO;</li>
- *         <li>cobro en marcha: registra el cobro (y la URL del 3D Secure, si hay) y responde PENDIENTE;</li>
+ *         <li>cobro completado: pone el cobro real y aplica el pago por el camino de siempre, una sola vez: APROBADO;</li>
+ *         <li>cobro en marcha: pone el cobro real (y la URL del 3D Secure, si hay) y responde PENDIENTE;</li>
  *         <li>rechazo (el banco, o una tarjeta que ya no existe): el intento queda RECHAZADO con un motivo corto;</li>
  *         <li>resultado incierto (tiempo agotado, error de red o 5xx): Openpay pudo haber cobrado, así que el intento
- *             NUNCA se marca FALLIDO ni RECHAZADO. Queda PENDIENTE con un cobro provisional ({@link #PREFIJO_COBRO}),
- *             que es lo que necesitan la confirmación y el reconciliador para ocuparse de él: ambos buscan los cobros
- *             por la referencia del intento ({@code order_id}), no por ese valor.</li>
+ *             NUNCA se marca FALLIDO ni RECHAZADO. Sigue PENDIENTE con su cobro provisional.</li>
  *       </ul></li>
  * </ol>
- * Si la pasarela rechaza la solicitud por otro motivo (una solicitud mal formada, una llave inválida), no se cobró
- * nada: el intento queda FALLIDO y se responde 503, como en el pago por la página.
+ * Si aplicar la respuesta falla (por ejemplo, la base de datos), el intento conserva su cobro provisional, NO se marca
+ * FALLIDO, se anota un aviso con el identificador del intento y el tipo del error, y se responde un pago en marcha
+ * ({@link #MOTIVO_INCIERTO}): el reconciliador lo termina después.
+ *
+ * <p>Si la pasarela rechaza la solicitud por otro motivo (una solicitud mal formada, una llave inválida), no se cobró
+ * nada: el intento queda FALLIDO (con el mismo bloqueo y la misma comprobación) y se responde 503, como en el pago por
+ * la página.
+ *
+ * <p>Una segunda petición simultánea de la misma cuota encuentra el intento pendiente con su cobro, lo confirma con
+ * Openpay y responde 200 (PENDIENTE «Estamos confirmando…», o el estado final): ya no recibe 409 PAGO_EN_CURSO, y nunca
+ * crea un segundo cobro. Solo si las dos llegan a guardar su intento a la vez, la segunda recibe 409 PAGO_EN_CURSO por el
+ * índice único.
  *
  * <p>Esta clase NO es transaccional, a propósito: la llamada HTTP a la pasarela no debe ocurrir dentro de una
  * transacción de base de datos. Cada {@code guardar} del puerto es su propia transacción corta.
  */
 public class PagarConTarjetaService implements PagarConTarjetaUseCase {
 
+    private static final System.Logger LOG = System.getLogger(PagarConTarjetaService.class.getName());
+
     /** Mensaje del 404 cuando el cliente no tiene la tarjeta (o nunca guardó ninguna). */
     public static final String MENSAJE_TARJETA_NO_ENCONTRADA = "No se encontró la tarjeta.";
     /** Motivo cuando la pasarela no pudo cobrar y se sabe que no cobró nada. */
     static final String MOTIVO_PASARELA = "La pasarela no pudo crear el cobro";
     /** Motivo cuando el cobro está en marcha y no hay página de 3D Secure: el banco todavía confirma. */
-    static final String MOTIVO_EN_MARCHA = "Openpay está confirmando el pago con su banco. Espere unos minutos y vuelva a consultar.";
+    static final String MOTIVO_EN_MARCHA = AplicarResultadoCobroService.MOTIVO_EN_MARCHA_TARJETA;
     /** Motivo cuando no se supo el resultado del cobro. */
     static final String MOTIVO_INCIERTO = AplicarResultadoCobroService.MOTIVO_CONFIRMANDO_TARJETA;
     /**
@@ -84,7 +96,6 @@ public class PagarConTarjetaService implements PagarConTarjetaUseCase {
     private final AplicarResultadoCobroService aplicador;
     private final Clock reloj;
     private final String urlRetornoBase;
-    private final Duration vigenciaIntento;
 
     /**
      * @param urlRetornoBase        dirección pública del sitio; se le quita la barra final si la trae
@@ -103,7 +114,6 @@ public class PagarConTarjetaService implements PagarConTarjetaUseCase {
         this.pendientes = new IntentosPendientes(intentos, confirmador, reloj, esperaIntentoSinCobro, vigenciaIntento);
         this.aplicador = aplicador;
         this.reloj = reloj;
-        this.vigenciaIntento = vigenciaIntento;
         this.urlRetornoBase = urlRetornoBase.endsWith("/")
                 ? urlRetornoBase.substring(0, urlRetornoBase.length() - 1) : urlRetornoBase;
     }
@@ -129,6 +139,10 @@ public class PagarConTarjetaService implements PagarConTarjetaUseCase {
         Instant ahora = reloj.instant();
         IntentoPago intento = IntentoPago.iniciar(IntentoPagoId.nuevo(), creditoId, clienteId, numeroCuota,
                 cuota.valor(), pasarela.nombre(), MetodoPagoIntento.TARJETA_GUARDADA, ahora);
+        // El cobro provisional se registra ANTES de llamar a la pasarela, en el mismo guardado: así, pase lo que pase
+        // después de que Openpay cobre, el intento ya es visible para la confirmación y el reconciliador.
+        String cobroProvisional = PREFIJO_COBRO + intento.id();
+        intento.registrarCobroDeTarjeta(cobroProvisional, null, ahora);
         intentos.guardar(intento);
 
         ResultadoCobroConTarjeta resultado;
@@ -139,48 +153,24 @@ public class PagarConTarjetaService implements PagarConTarjetaUseCase {
         } catch (PasarelaNoDisponibleException e) {
             // Aquí la pasarela dijo que no cobró nada (una solicitud que no aceptó): el cliente puede reintentar.
             try {
-                intento.marcarFallido(MOTIVO_PASARELA, reloj.instant());
-                intentos.guardar(intento);
+                aplicador.marcarFallidoElCobroDeTarjeta(intento.id(), cobroProvisional, MOTIVO_PASARELA);
             } catch (RuntimeException secundaria) {
-                // El error útil para el cliente es el de la pasarela; el fallo al registrarlo queda como suprimido.
+                // El error útil para el cliente es el de la pasarela; el fallo al registrarlo queda como suprimido. El
+                // intento sigue con su cobro provisional y el reconciliador lo cierra.
                 e.addSuppressed(secundaria);
             }
             throw e;
         }
-        return aplicar(intento, resultado);
-    }
-
-    /** Registra en el intento lo que respondió la pasarela y arma la respuesta. */
-    private PagoEnLinea aplicar(IntentoPago intento, ResultadoCobroConTarjeta resultado) {
-        String transaccionId = resultado.transaccionId() != null ? resultado.transaccionId()
-                : PREFIJO_COBRO + intento.id();
-        switch (resultado.resultado()) {
-            case COMPLETADO -> {
-                intento.registrarCobroDeTarjeta(transaccionId, null, reloj.instant());
-                intentos.guardar(intento);
-                // El pago se aplica por el camino de siempre: transacción corta, fila bloqueada, una sola vez.
-                return aplicador.aplicar(intento.id(), transaccionId, new ResultadoCobro(EstadoCobro.APROBADO, null),
-                        vigenciaIntento).pago();
-            }
-            case EN_CURSO -> {
-                intento.registrarCobroDeTarjeta(transaccionId, resultado.urlPago(), reloj.instant());
-                intentos.guardar(intento);
-                // Con URL, el banco pide 3D Secure: se envía al cliente allí. Sin URL, el banco todavía confirma.
-                return resultado.urlPago() != null ? PagoEnLinea.de(intento)
-                        : PagoEnLinea.enMarcha(intento, MOTIVO_EN_MARCHA);
-            }
-            case RECHAZADO -> {
-                intento.rechazar(resultado.motivo(), reloj.instant());
-                intentos.guardar(intento);
-                return PagoEnLinea.de(intento);
-            }
-            default -> {
-                // INCIERTO: Openpay pudo haber cobrado. El intento se deja PENDIENTE con un cobro registrado para que la
-                // confirmación y el reconciliador le pregunten a la pasarela (por la referencia del intento).
-                intento.registrarCobroDeTarjeta(transaccionId, null, reloj.instant());
-                intentos.guardar(intento);
-                return PagoEnLinea.enMarcha(intento, MOTIVO_INCIERTO);
-            }
+        try {
+            return aplicador.aplicarCobroDeTarjeta(intento.id(), cobroProvisional, resultado);
+        } catch (RuntimeException e) {
+            // Openpay ya respondió y no se pudo registrar la respuesta (por ejemplo, falló la base de datos). Pudo haber
+            // cobrado: el intento NO se marca FALLIDO y conserva su cobro provisional para que el reconciliador lo
+            // termine. Solo el identificador y el tipo del error: ningún dato del cliente ni de la pasarela.
+            LOG.log(System.Logger.Level.WARNING,
+                    "No se pudo registrar la respuesta de la pasarela al intento de pago {0}: {1}. "
+                            + "El reconciliador lo termina.", intento.id(), e.getClass().getSimpleName());
+            return PagoEnLinea.enMarcha(intento, MOTIVO_INCIERTO);
         }
     }
 

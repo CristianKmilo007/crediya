@@ -198,6 +198,20 @@ class TarjetaControllerTest {
     }
 
     @Test
+    @DisplayName("al guardar con 10 tarjetas ya guardadas: 409 TARJETAS_LIMITE con su mensaje")
+    void limiteDeTarjetas() throws Exception {
+        when(guardar.guardar(any(), any(), any(), any()))
+                .thenThrow(new ConflictoDeEstadoException(CodigoError.TARJETAS_LIMITE,
+                        "Ya tiene 10 tarjetas guardadas. Borre una para guardar otra."));
+
+        mvc.perform(post("/api/creditos/tarjetas").with(cliente()).contentType(MediaType.APPLICATION_JSON)
+                        .content(CUERPO_VALIDO))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.codigo").value("TARJETAS_LIMITE"))
+                .andExpect(jsonPath("$.mensaje").value("Ya tiene 10 tarjetas guardadas. Borre una para guardar otra."));
+    }
+
+    @Test
     @DisplayName("401 sin token y 403 para un analista, en los tres endpoints")
     void seguridad() throws Exception {
         mvc.perform(get("/api/creditos/tarjetas")).andExpect(status().isUnauthorized());

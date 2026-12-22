@@ -104,6 +104,51 @@ class TarjetasServiceTest {
         verify(clientes).registrar(CLIENTE, "openpay", "cust1", AHORA);
     }
 
+    private static List<Tarjeta> tarjetas(int cantidad) {
+        return java.util.stream.IntStream.range(0, cantidad)
+                .mapToObj(i -> new Tarjeta("t" + i, "visa", "1111", null, null, null, null, null)).toList();
+    }
+
+    @Test
+    @DisplayName("guardar: con 10 tarjetas ya guardadas responde 409 TARJETAS_LIMITE y no guarda nada")
+    void guardarConElLimite() {
+        when(clientes.buscar(CLIENTE, "openpay")).thenReturn(Optional.of("cust1"));
+        when(pasarela.listarTarjetas("cust1")).thenReturn(tarjetas(10));
+
+        assertThatThrownBy(() -> new GuardarTarjetaService(clientes, pasarela, RELOJ)
+                .guardar(CLIENTE, "Ana", "tok", "ses"))
+                .isInstanceOf(ConflictoDeEstadoException.class)
+                .hasMessage("Ya tiene 10 tarjetas guardadas. Borre una para guardar otra.")
+                .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.TARJETAS_LIMITE);
+
+        verify(pasarela, never()).guardarTarjeta(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    @DisplayName("guardar: con 9 tarjetas guardadas todavía se guarda la décima")
+    void guardarConNueveTarjetas() {
+        when(clientes.buscar(CLIENTE, "openpay")).thenReturn(Optional.of("cust1"));
+        when(pasarela.listarTarjetas("cust1")).thenReturn(tarjetas(9));
+        when(pasarela.guardarTarjeta("cust1", "tok", "ses")).thenReturn(TARJETA);
+
+        assertThat(new GuardarTarjetaService(clientes, pasarela, RELOJ).guardar(CLIENTE, "Ana", "tok", "ses"))
+                .isEqualTo(TARJETA);
+    }
+
+    @Test
+    @DisplayName("guardar: un cliente sin cuenta en la pasarela no se lista: no tiene tarjetas")
+    void guardarSinClienteNoLista() {
+        when(clientes.buscar(CLIENTE, "openpay")).thenReturn(Optional.empty());
+        when(pasarela.crearOBuscarCliente(CLIENTE, "Ana")).thenReturn("cust1");
+        when(clientes.registrar(CLIENTE, "openpay", "cust1", AHORA)).thenReturn("cust1");
+        when(pasarela.guardarTarjeta("cust1", "tok", "ses")).thenReturn(TARJETA);
+
+        new GuardarTarjetaService(clientes, pasarela, RELOJ).guardar(CLIENTE, "Ana", "tok", "ses");
+
+        verify(pasarela, never()).listarTarjetas(org.mockito.ArgumentMatchers.any());
+    }
+
     @Test
     @DisplayName("listar: con el cliente registrado se piden las tarjetas a la pasarela")
     void lista() {

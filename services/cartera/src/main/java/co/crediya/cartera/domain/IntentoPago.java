@@ -153,6 +153,35 @@ public final class IntentoPago {
         registrar(transaccionId, urlPago == null || urlPago.isBlank() ? null : urlPago, ahora);
     }
 
+    /**
+     * Reemplaza el cobro ya registrado de un intento con tarjeta guardada por el que la pasarela informó, y fija la URL
+     * del 3D Secure si la hay (sin URL, la borra). Sirve cuando el cobro se registró antes de conocer la respuesta de la
+     * pasarela, con un identificador provisional. Solo se permite mientras el intento está PENDIENTE y ya tiene un cobro;
+     * quien decide cuándo usarlo es la aplicación.
+     *
+     * @throws ConflictoDeEstadoException si el intento no está PENDIENTE o todavía no tiene un cobro registrado
+     */
+    public void actualizarCobro(String transaccionId, String urlPago, Instant ahora) {
+        if (transaccionId == null || transaccionId.isBlank()) {
+            throw new IllegalArgumentException("El identificador de la transacción es obligatorio");
+        }
+        limitar("El identificador de la transacción", transaccionId, MAX_TRANSACCION_ID);
+        String url = urlPago == null || urlPago.isBlank() ? null : urlPago;
+        if (url != null) {
+            limitar("La URL de pago", url, MAX_URL_PAGO);
+        }
+        if (estado != EstadoIntentoPago.PENDIENTE) {
+            throw transicionInvalida("actualizar el cobro");
+        }
+        if (!tieneCobro()) {
+            throw new ConflictoDeEstadoException(CodigoError.INTENTO_PAGO_ESTADO_INVALIDO,
+                    "El intento de pago " + id + " todavía no tiene un cobro registrado");
+        }
+        this.transaccionId = transaccionId;
+        this.urlPago = url;
+        this.actualizadoEn = ahora;
+    }
+
     private void registrar(String transaccionId, String urlPago, Instant ahora) {
         limitar("El identificador de la transacción", transaccionId, MAX_TRANSACCION_ID);
         if (urlPago != null) {

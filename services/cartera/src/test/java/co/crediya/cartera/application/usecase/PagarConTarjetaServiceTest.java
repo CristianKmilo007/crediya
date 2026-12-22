@@ -263,7 +263,7 @@ class PagarConTarjetaServiceTest {
     }
 
     @Test
-    @DisplayName("incierto con el id del cobro: se conserva ese id")
+    @DisplayName("incierto con el id del cobro: se reemplaza el provisional por ese id")
     void inciertoConId() {
         tarjetaExiste();
         cobroResponde(Resultado.INCIERTO, "ch9", null, null);
@@ -284,6 +284,129 @@ class PagarConTarjetaServiceTest {
         IntentoPago intento = unicoIntento();
         assertThat(intento.estado()).isEqualTo(EstadoIntentoPago.FALLIDO);
         assertThat(intento.motivo()).isEqualTo("La pasarela no pudo crear el cobro");
+    }
+
+    // ---- Cobro provisional, carrera y fallos al aplicar la respuesta ----
+
+    @Test
+    @DisplayName("el cobro provisional queda registrado ANTES de llamar a la pasarela, en el mismo guardado del intento")
+    void cobroProvisionalAntesDeLaLlamada() {
+        tarjetaExiste();
+        when(tarjetas.cobrarConTarjeta(any(), any())).thenAnswer(invocacion -> {
+            // Como si el proceso muriera aquí: lo que hay en la base de datos ya es visible para el reconciliador.
+            IntentoPago guardado = unicoIntento();
+            assertThat(guardado.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+            assertThat(guardado.transaccionId()).isEqualTo("por-confirmar-" + guardado.id());
+            assertThat(guardado.urlPago()).isNull();
+            assertThat(intentos.guardados).isEqualTo(1);
+            assertThat(intentos.buscarPendientesConCobro(AHORA.minus(Duration.ofDays(1)), AHORA.plusSeconds(1), 10))
+                    .containsExactly(guardado);
+            return new ResultadoCobroConTarjeta(Resultado.COMPLETADO, "ch1", null, null);
+        });
+
+        pagar();
+
+        assertThat(unicoIntento().transaccionId()).isEqualTo("ch1");
+    }
+
+    @Test
+    @DisplayName("el proceso murió tras el cobro: el intento queda con el cobro provisional y el reconciliador aplica el pago una sola vez")
+    void caidaTrasElCobro() {
+        tarjetaExiste();
+        when(tarjetas.cobrarConTarjeta(any(), any())).thenThrow(new Error("el proceso murió"));
+
+        assertThatThrownBy(this::pagar).isInstanceOf(Error.class);
+
+        IntentoPago intento = unicoIntento();
+        assertThat(intento.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(intento.tieneCobro()).isTrue();
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
+        confirmador.confirmar(intento);
+        confirmador.confirmar(intento);
+
+        assertThat(intento.estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+        verify(publicador, times(1)).publicar(any());
+    }
+
+    @Test
+    @DisplayName("la confirmación aprueba el intento mientras el cobro está en vuelo: la petición no cambia nada y responde APROBADO")
+    void laConfirmacionGanaLaCarrera() {
+        tarjetaExiste();
+        when(tarjetas.cobrarConTarjeta(any(), any())).thenAnswer(invocacion -> {
+            IntentoPago enVuelo = unicoIntento();
+            when(pasarela.consultarCobro(enVuelo.id())).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
+            assertThat(confirmador.confirmar(enVuelo).pago().estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+            return new ResultadoCobroConTarjeta(Resultado.COMPLETADO, "ch1", null, null);
+        });
+
+        PagoEnLinea pago = pagar();
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+        IntentoPago intento = unicoIntento();
+        assertThat(intento.estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+        // La petición no tocó nada: el cobro sigue siendo el provisional con el que lo aprobó la confirmación.
+        assertThat(intento.transaccionId()).isEqualTo("por-confirmar-" + intento.id());
+        assertThat(credito.cuotas().get(0).estaPagada()).isTrue();
+        verify(creditos, times(1)).guardar(credito);
+        verify(publicador, times(1)).publicar(any());
+        assertThat(intentos.bloqueos).isEqualTo(2);
+    }
+
+    @Test
+    @DisplayName("si falla al aplicar la respuesta: el intento NO se marca FALLIDO, conserva su cobro provisional y se responde «Estamos confirmando…»")
+    void falloAlAplicarLaRespuesta() {
+        tarjetaExiste();
+        cobroResponde(Resultado.COMPLETADO, "ch1", null, null);
+        intentos.alBloquear = () -> {
+            throw new IllegalStateException("la base de datos falló");
+        };
+
+        PagoEnLinea pago = pagar();
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(pago.urlPago()).isNull();
+        assertThat(pago.motivo())
+                .isEqualTo("Estamos confirmando el pago con Openpay. Espere unos minutos y vuelva a consultar.");
+        IntentoPago intento = unicoIntento();
+        assertThat(intento.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(intento.transaccionId()).isEqualTo("por-confirmar-" + intento.id());
+        assertThat(intentos.guardados).isEqualTo(1);
+        assertThat(credito.cuotas().get(0).estaPagada()).isFalse();
+        verify(publicador, never()).publicar(any());
+    }
+
+    @Test
+    @DisplayName("una segunda petición de la cuota con el cobro en vuelo confirma el intento y responde 200 PENDIENTE; nunca crea un segundo cobro")
+    void segundaPeticionConElCobroEnVuelo() {
+        Instant creado = AHORA.minusSeconds(5);
+        IntentoPago enVuelo = IntentoPago.iniciar(IntentoPagoId.nuevo(), credito.id(), CLIENTE, 1, CUOTA, "openpay",
+                MetodoPagoIntento.TARJETA_GUARDADA, creado);
+        enVuelo.registrarCobroDeTarjeta(PagarConTarjetaService.PREFIJO_COBRO + enVuelo.id(), null, creado);
+        intentos.guardar(enVuelo);
+        // Openpay todavía no ve ningún cobro para la referencia.
+        when(pasarela.consultarCobro(enVuelo.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+
+        PagoEnLinea pago = pagar();
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(pago.urlPago()).isNull();
+        assertThat(pago.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_CONFIRMANDO_TARJETA);
+        assertThat(intentos.intentos).hasSize(1);
+        verify(tarjetas, never()).cobrarConTarjeta(any(), any());
+    }
+
+    @Test
+    @DisplayName("si la pasarela rechaza la solicitud y la confirmación ya aprobó el intento, no se pisa: no queda FALLIDO")
+    void solicitudRechazadaPeroYaResuelto() {
+        tarjetaExiste();
+        when(tarjetas.cobrarConTarjeta(any(), any())).thenAnswer(invocacion -> {
+            unicoIntento().aprobar(AHORA);
+            throw new PasarelaNoDisponibleException();
+        });
+
+        assertThatThrownBy(this::pagar).isInstanceOf(PasarelaNoDisponibleException.class);
+
+        assertThat(unicoIntento().estado()).isEqualTo(EstadoIntentoPago.APROBADO);
     }
 
     // ---- Tarjeta, cliente y crédito ----

@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiFunction;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
@@ -51,7 +52,7 @@ import tools.jackson.databind.JsonNode;
  *       del dispositivo ({@code device_session_id});</li>
  *   <li>{@code GET /customers/{id}/cards}: lista las tarjetas;</li>
  *   <li>{@code GET /customers/{id}/cards/{tarjeta}}: busca una tarjeta (404 con el error 1005 si no existe);</li>
- *   <li>{@code DELETE /customers/{id}/cards/{tarjeta}}: borra una tarjeta;</li>
+ *   <li>{@code DELETE /customers/{id}/cards/{tarjeta}}: borra una tarjeta (cualquier 404 es una tarjeta que no existe);</li>
  *   <li>{@code POST /customers/{id}/charges}: cobra una cuota a una tarjeta guardada ({@code method=card} y
  *       {@code source_id}). Ver {@link #cobrarConTarjeta}.</li>
  * </ul>
@@ -273,7 +274,8 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
                 .uri("/v1/{merchantId}/customers/{clienteId}/cards/{tarjetaId}", merchantId, clientePasarelaId,
                         tarjetaId)
                 .retrieve()
-                .toBodilessEntity(), codigo -> codigo == ERROR_NO_ENCONTRADO
+                .toBodilessEntity(), (estado, codigo) -> estado == 404
+                // Cualquier 404 es una tarjeta que no existe: con el error 1005, con otro código o sin cuerpo.
                 ? new RecursoNoEncontradoException(CodigoError.TARJETA_NO_ENCONTRADA, MENSAJE_NO_ENCONTRADA)
                 : new PasarelaNoDisponibleException());
     }
@@ -487,6 +489,14 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
      * excepción y se conserva como causa.
      */
     private <T> T ejecutar(String accion, Supplier<T> llamada, IntFunction<RuntimeException> traductor) {
+        return ejecutar(accion, llamada, (estado, codigo) -> traductor.apply(codigo));
+    }
+
+    /**
+     * Igual que la anterior, pero el traductor también recibe el estado HTTP, para los casos en que el estado decide
+     * (por ejemplo, cualquier 404 al borrar una tarjeta).
+     */
+    private <T> T ejecutar(String accion, Supplier<T> llamada, BiFunction<Integer, Integer, RuntimeException> traductor) {
         try {
             return llamada.get();
         } catch (RestClientResponseException e) {
@@ -494,7 +504,7 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
             if (e.getStatusCode().is5xxServerError()) {
                 throw new PasarelaNoDisponibleException();
             }
-            throw traductor.apply(codigoDeError(e));
+            throw traductor.apply(e.getStatusCode().value(), codigoDeError(e));
         } catch (RestClientException e) {
             LOG.warn("No se pudo {} en Openpay: {}", accion, e.getClass().getSimpleName());
             throw new PasarelaNoDisponibleException(e);

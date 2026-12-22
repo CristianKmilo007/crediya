@@ -49,6 +49,8 @@ public enum CodigoError {
     TARJETA_TOKEN_INVALIDO,
     /** 404: el cliente no tiene una tarjeta guardada con ese identificador. */
     TARJETA_NO_ENCONTRADA,
+    /** 409: el cliente ya tiene el máximo de tarjetas guardadas; debe borrar una para guardar otra. */
+    TARJETAS_LIMITE,
     /**
      * 409: la cuota tiene una página de pago de Openpay abierta (o una de 3D Secure pendiente), y mientras siga abierta
      * no se puede pagar con una tarjeta guardada, porque el cliente podría pagar dos veces. El mensaje dice hasta cuándo.

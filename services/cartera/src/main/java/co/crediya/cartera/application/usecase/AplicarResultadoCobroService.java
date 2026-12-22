@@ -5,6 +5,7 @@ import co.crediya.cartera.application.port.in.IniciarPagoEnLineaUseCase.PagoEnLi
 import co.crediya.cartera.application.port.out.CreditoRepositoryPort;
 import co.crediya.cartera.application.port.out.IntentoPagoRepositoryPort;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort.ResultadoCobro;
+import co.crediya.cartera.application.port.out.TarjetasPasarelaPort.ResultadoCobroConTarjeta;
 import co.crediya.cartera.domain.Credito;
 import co.crediya.cartera.domain.EstadoCredito;
 import co.crediya.cartera.domain.IntentoPago;
@@ -56,6 +57,9 @@ public class AplicarResultadoCobroService {
      */
     static final String MOTIVO_CONFIRMANDO_TARJETA =
             "Estamos confirmando el pago con Openpay. Espere unos minutos y vuelva a consultar.";
+    /** Motivo mientras un cobro con tarjeta guardada está en marcha y no hay página de 3D Secure: el banco confirma. */
+    static final String MOTIVO_EN_MARCHA_TARJETA =
+            "Openpay está confirmando el pago con su banco. Espere unos minutos y vuelva a consultar.";
     /** Zona horaria en que se le muestra al cliente el plazo para pagar en efectivo. */
     static final ZoneId ZONA_CLIENTE = ZoneId.of("America/Bogota");
     /** Formato del plazo: «22 de diciembre a las 3:04 p. m.», en español de Colombia. */
@@ -148,6 +152,87 @@ public class AplicarResultadoCobroService {
         }
         intentos.guardar(intento);
         return new Confirmado(PagoEnLinea.de(intento), true);
+    }
+
+    /**
+     * Aplica, en una transacción, lo que la pasarela respondió al cobro con tarjeta guardada que {@code
+     * PagarConTarjetaService} acaba de pedir. Ese servicio registra el intento con un cobro provisional ANTES de llamar
+     * a la pasarela, así que mientras la llamada está en vuelo la confirmación o el reconciliador pueden haberlo
+     * resuelto. Por eso aquí se bloquea la fila ({@code PESSIMISTIC_WRITE}, igual que en {@link #aplicar}) y solo se
+     * cambia el intento si sigue PENDIENTE y con el mismo cobro provisional; si no, no se toca nada y se devuelve su
+     * estado actual (el que dejó el otro camino).
+     *
+     * <ul>
+     *   <li>COMPLETADO: pone el cobro real (o deja el provisional si la respuesta no trajo uno) y aprueba, aplicando el
+     *       pago a la cuota en esta misma transacción, igual que {@link #aplicar} con un cobro aprobado: el pago se
+     *       aplica una vez y {@code pago.aplicado} se publica una vez.</li>
+     *   <li>EN_CURSO: pone el cobro real y la URL del 3D Secure si la hay; responde PENDIENTE con la URL o, sin ella, un
+     *       pago en marcha.</li>
+     *   <li>RECHAZADO: rechaza el intento con el motivo.</li>
+     *   <li>INCIERTO: solo cambia el cobro si la respuesta trajo uno real; responde un pago en marcha.</li>
+     * </ul>
+     *
+     * @param intentoId       intento al que corresponde la respuesta
+     * @param cobroProvisional el cobro provisional con el que se registró el intento
+     * @param resultado       lo que la pasarela respondió
+     * @return el intento como lo deja esta operación, o como ya estaba si otro camino lo resolvió antes
+     */
+    @Transactional
+    public PagoEnLinea aplicarCobroDeTarjeta(IntentoPagoId intentoId, String cobroProvisional,
+                                             ResultadoCobroConTarjeta resultado) {
+        IntentoPago intento = intentos.buscarPorIdParaActualizar(intentoId)
+                .orElseThrow(() -> RecursoNoEncontradoException.intentoPago(intentoId));
+        if (!intento.estaPendiente() || !cobroProvisional.equals(intento.transaccionId())) {
+            return PagoEnLinea.de(intento);
+        }
+        Instant ahora = reloj.instant();
+        String cobro = resultado.transaccionId() != null ? resultado.transaccionId() : cobroProvisional;
+        switch (resultado.resultado()) {
+            case COMPLETADO -> {
+                intento.actualizarCobro(cobro, null, ahora);
+                aprobar(intento, ahora);
+                intentos.guardar(intento);
+                return PagoEnLinea.de(intento);
+            }
+            case EN_CURSO -> {
+                intento.actualizarCobro(cobro, resultado.urlPago(), ahora);
+                intentos.guardar(intento);
+                // Con URL, el banco pide 3D Secure: se envía al cliente allí. Sin URL, el banco todavía confirma.
+                return intento.urlPago() != null ? PagoEnLinea.de(intento)
+                        : PagoEnLinea.enMarcha(intento, MOTIVO_EN_MARCHA_TARJETA);
+            }
+            case RECHAZADO -> {
+                intento.rechazar(resultado.motivo(), ahora);
+                intentos.guardar(intento);
+                return PagoEnLinea.de(intento);
+            }
+            default -> {
+                // INCIERTO: Openpay pudo haber cobrado. El intento sigue PENDIENTE con su cobro, y la confirmación y el
+                // reconciliador le preguntan a la pasarela por la referencia del intento.
+                if (resultado.transaccionId() != null) {
+                    intento.actualizarCobro(cobro, null, ahora);
+                    intentos.guardar(intento);
+                }
+                return PagoEnLinea.enMarcha(intento, MOTIVO_CONFIRMANDO_TARJETA);
+            }
+        }
+    }
+
+    /**
+     * Cierra como FALLIDO, en una transacción, un intento con tarjeta guardada cuyo cobro la pasarela no aceptó (no se
+     * cobró nada). Igual que {@link #aplicarCobroDeTarjeta}, bloquea la fila y solo lo cambia si sigue PENDIENTE con el
+     * mismo cobro provisional: si la confirmación ya lo resolvió, no lo toca.
+     */
+    @Transactional
+    public PagoEnLinea marcarFallidoElCobroDeTarjeta(IntentoPagoId intentoId, String cobroProvisional, String motivo) {
+        IntentoPago intento = intentos.buscarPorIdParaActualizar(intentoId)
+                .orElseThrow(() -> RecursoNoEncontradoException.intentoPago(intentoId));
+        if (!intento.estaPendiente() || !cobroProvisional.equals(intento.transaccionId())) {
+            return PagoEnLinea.de(intento);
+        }
+        intento.marcarFallido(motivo, reloj.instant());
+        intentos.guardar(intento);
+        return PagoEnLinea.de(intento);
     }
 
     /**

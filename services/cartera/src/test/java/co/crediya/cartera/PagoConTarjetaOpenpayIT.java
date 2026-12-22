@@ -3,12 +3,19 @@ package co.crediya.cartera;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import co.crediya.cartera.application.port.in.ReconciliarPagosEnLineaUseCase;
+import co.crediya.cartera.application.port.out.IntentoPagoRepositoryPort;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort.EstadoCobro;
 import co.crediya.cartera.application.port.out.TarjetasPasarelaPort;
 import co.crediya.cartera.application.port.out.TarjetasPasarelaPort.Resultado;
 import co.crediya.cartera.application.port.out.TarjetasPasarelaPort.ResultadoCobroConTarjeta;
 import co.crediya.cartera.domain.ClienteId;
+import co.crediya.cartera.domain.CreditoId;
+import co.crediya.cartera.domain.Dinero;
+import co.crediya.cartera.domain.IntentoPago;
+import co.crediya.cartera.domain.MetodoPagoIntento;
+import java.math.BigDecimal;
+import java.time.Instant;
 import co.crediya.cartera.domain.IntentoPagoId;
 import co.crediya.cartera.domain.Tarjeta;
 import java.util.ArrayList;
@@ -22,6 +29,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -92,6 +100,8 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
         /** Si no es nulo, el cobro avisa que llegó ({@link #llego}) y espera a que la prueba lo suelte. */
         volatile CountDownLatch soltar;
         final CountDownLatch llego = new CountDownLatch(1);
+        /** Si no es nulo, se ejecuta con la solicitud mientras el cobro está en vuelo, antes de responder. */
+        volatile Consumer<SolicitudCobroConTarjeta> durante;
 
         @Override
         public String nombre() {
@@ -141,6 +151,10 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
                     Thread.currentThread().interrupt();
                 }
             }
+            Consumer<SolicitudCobroConTarjeta> hacer = durante;
+            if (hacer != null) {
+                hacer.accept(solicitud);
+            }
             return siguiente;
         }
 
@@ -172,11 +186,14 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
     TarjetasFalsas falsas;
     @Autowired
     ReconciliarPagosEnLineaUseCase reconciliador;
+    @Autowired
+    IntentoPagoRepositoryPort repositorioDeIntentos;
 
     @BeforeEach
     void reiniciar() {
         falsas.siguiente = null;
         falsas.soltar = null;
+        falsas.durante = null;
     }
 
     private static ResultadoCobroConTarjeta resultado(Resultado r, String id, String url, String motivo) {
@@ -251,7 +268,7 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
     }
 
     @Test
-    @DisplayName("dos peticiones simultáneas: la segunda recibe 409 PAGO_EN_CURSO, se cobra una sola vez y pago.aplicado sale una vez")
+    @DisplayName("dos peticiones simultáneas: la segunda confirma el intento y responde 200 PENDIENTE, se cobra una sola vez y pago.aplicado sale una vez")
     void peticionesSimultaneas() throws Exception {
         String cliente = clienteUnico("PCT");
         String token = tokenCliente(cliente);
@@ -270,7 +287,12 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
             Respuesta segunda = pagarConTarjeta(creditoId, 1, token, tarjetaId);
             soltar.countDown();
 
-            assertCodigo(segunda, 409, "PAGO_EN_CURSO");
+            // El intento ya tiene su cobro provisional: la segunda lo confirma con Openpay (que aún no ve el cobro) y
+            // responde que se está confirmando, sin crear un segundo cobro.
+            assertThat(segunda.estado()).as(segunda.texto()).isEqualTo(200);
+            assertThat(segunda.json().get("estado").asString()).isEqualTo("PENDIENTE");
+            assertThat(segunda.json().get("urlPago").isNull()).isTrue();
+            assertThat(segunda.json().get("motivo").asString()).contains("Estamos confirmando el pago con Openpay");
             Respuesta ganadora = primera.get(30, TimeUnit.SECONDS);
             assertThat(ganadora.estado()).as(ganadora.texto()).isEqualTo(200);
             assertThat(ganadora.json().get("estado").asString()).isEqualTo("APROBADO");
@@ -318,6 +340,99 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
         // Una pasada más no aplica nada de nuevo.
         reconciliador.reconciliar();
         assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+    }
+
+    /** Un intento como el que deja un proceso que murió justo después de que Openpay cobró: con el cobro provisional. */
+    private String intentoSinRespuesta(UUID creditoId, String cliente) {
+        IntentoPago intento = IntentoPago.iniciar(IntentoPagoId.nuevo(),
+                new CreditoId(creditoId), new ClienteId(cliente), 1, new Dinero(new BigDecimal("936496.68")),
+                "falsa", MetodoPagoIntento.TARJETA_GUARDADA, Instant.now());
+        intento.registrarCobroDeTarjeta("por-confirmar-" + intento.id(), null, Instant.now());
+        repositorioDeIntentos.guardar(intento);
+        return intento.id().toString();
+    }
+
+    @Test
+    @DisplayName("el proceso murió tras el cobro: el intento tiene su cobro provisional y, si Openpay lo completó, el reconciliador lo aprueba una sola vez")
+    void caidaTrasElCobroConCobroCompletado() throws Exception {
+        String cliente = clienteUnico("PCT");
+        String token = tokenCliente(cliente);
+        UUID creditoId = crearCredito(cliente);
+        String intentoId = intentoSinRespuesta(creditoId, cliente);
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("PENDIENTE");
+
+        pagina.responder(intentoId, EstadoCobro.APROBADO, null);
+        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '10 minutes' WHERE id = ?::uuid",
+                intentoId);
+        reconciliador.reconciliar();
+
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("APROBADO");
+        assertThat(estadoDeLaCuota(creditoId, token)).isEqualTo("PAGADA");
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+        reconciliador.reconciliar();
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("el proceso murió y Openpay no ve ningún cobro: sigue en marcha dentro de la vigencia y se rechaza con el motivo de vencido después")
+    void caidaSinCobroEnOpenpay() throws Exception {
+        String cliente = clienteUnico("PCT");
+        String token = tokenCliente(cliente);
+        UUID creditoId = crearCredito(cliente);
+        String intentoId = intentoSinRespuesta(creditoId, cliente);
+
+        // Dentro de la vigencia (60 minutos): el reconciliador lo revisa y lo deja como estaba.
+        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '10 minutes' WHERE id = ?::uuid",
+                intentoId);
+        reconciliador.reconciliar();
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("PENDIENTE");
+        assertThat(eventosPagoAplicado(creditoId)).isZero();
+
+        // Pasada la vigencia: se rechaza y la cuota se puede pagar otra vez.
+        jdbc.update("UPDATE intentos_pago SET creado_en = creado_en - interval '90 minutes' WHERE id = ?::uuid",
+                intentoId);
+        reconciliador.reconciliar();
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("RECHAZADO");
+        assertThat(jdbc.queryForObject("SELECT motivo FROM intentos_pago WHERE id = ?::uuid", String.class, intentoId))
+                .isEqualTo("El intento de pago venció sin completarse. Inicie un nuevo pago.");
+        assertThat(estadoDeLaCuota(creditoId, token)).isEqualTo("PENDIENTE");
+        assertThat(eventosPagoAplicado(creditoId)).isZero();
+    }
+
+    @Test
+    @DisplayName("la confirmación aprueba el intento mientras el cobro está en vuelo: la petición no lo pisa, la cuota se paga una vez y la respuesta es APROBADO")
+    void laConfirmacionGanaLaCarrera() throws Exception {
+        String cliente = clienteUnico("PCT");
+        String token = tokenCliente(cliente);
+        UUID creditoId = crearCredito(cliente);
+        String tarjetaId = guardarTarjeta(token);
+        falsas.siguiente = resultado(Resultado.COMPLETADO, "ch-carrera", null, null);
+        // Mientras Openpay "cobra", Openpay ya muestra el cobro completado y el cliente confirma por su cuenta.
+        falsas.durante = solicitud -> {
+            String id = solicitud.referencia().toString();
+            pagina.responder(id, EstadoCobro.APROBADO, null);
+            try {
+                Respuesta confirmada = enviar("POST", "/api/creditos/pagos/intentos/" + id + "/confirmacion", token,
+                        null);
+                assertThat(confirmada.json().get("estado").asString()).isEqualTo("APROBADO");
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        Respuesta respuesta = pagarConTarjeta(creditoId, 1, token, tarjetaId);
+
+        assertThat(respuesta.estado()).as(respuesta.texto()).isEqualTo(200);
+        assertThat(respuesta.json().get("estado").asString()).isEqualTo("APROBADO");
+        String intentoId = respuesta.json().get("intentoId").asString();
+        assertThat(estadoDelIntento(intentoId)).isEqualTo("APROBADO");
+        // La confirmación ganó: el cobro registrado es el provisional y la petición no lo reemplazó.
+        assertThat(jdbc.queryForObject("SELECT transaccion_id FROM intentos_pago WHERE id = ?::uuid", String.class,
+                intentoId)).isEqualTo("por-confirmar-" + intentoId);
+        assertThat(estadoDeLaCuota(creditoId, token)).isEqualTo("PAGADA");
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM movimientos WHERE credito_id = ? AND tipo = 'PAGO'",
+                Integer.class, creditoId)).isEqualTo(1);
     }
 
     @Test

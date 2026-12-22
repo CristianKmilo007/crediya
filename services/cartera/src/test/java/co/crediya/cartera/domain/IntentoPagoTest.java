@@ -376,4 +376,45 @@ class IntentoPagoTest {
         assertThat(rechazado.puedeReclamarse(muchoDespues, espera)).isFalse();
         assertThat(fallido.puedeReclamarse(muchoDespues, espera)).isFalse();
     }
+
+    // ---- Actualizar el cobro ----
+
+    @Test
+    @DisplayName("actualizarCobro reemplaza el cobro registrado y fija la URL; sin URL la borra")
+    void actualizaElCobro() {
+        IntentoPago intento = nuevo();
+        intento.registrarCobroDeTarjeta("provisional-1", null, T1);
+
+        intento.actualizarCobro("ch-real", "https://banco.test/3ds", T2);
+
+        assertThat(intento.transaccionId()).isEqualTo("ch-real");
+        assertThat(intento.urlPago()).isEqualTo("https://banco.test/3ds");
+        assertThat(intento.actualizadoEn()).isEqualTo(T2);
+        assertThat(intento.estaPendiente()).isTrue();
+
+        intento.actualizarCobro("ch-real-2", " ", T2);
+
+        assertThat(intento.transaccionId()).isEqualTo("ch-real-2");
+        assertThat(intento.urlPago()).isNull();
+    }
+
+    @Test
+    @DisplayName("actualizarCobro exige un cobro ya registrado y un intento PENDIENTE")
+    void actualizarCobroValidaElEstado() {
+        IntentoPago sinCobro = nuevo();
+        assertConflicto(org.assertj.core.api.Assertions.catchThrowable(
+                () -> sinCobro.actualizarCobro("ch-1", null, T1)));
+
+        IntentoPago aprobado = nuevo();
+        aprobado.registrarCobroDeTarjeta("provisional-1", null, T1);
+        aprobado.aprobar(T1);
+        assertConflicto(org.assertj.core.api.Assertions.catchThrowable(
+                () -> aprobado.actualizarCobro("ch-1", null, T2)));
+        assertThat(aprobado.transaccionId()).isEqualTo("provisional-1");
+
+        assertThatThrownBy(() -> conCobro().actualizarCobro(" ", null, T2))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> conCobro().actualizarCobro("x".repeat(101), null, T2))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
 }
