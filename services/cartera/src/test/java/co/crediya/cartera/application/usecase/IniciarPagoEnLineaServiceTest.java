@@ -210,6 +210,21 @@ class IniciarPagoEnLineaServiceTest {
     }
 
     @Test
+    @DisplayName("una página de pago abierta se reutiliza y nunca se cierra")
+    void noCierraLaPaginaAbierta() {
+        Credito credito = creditoPropio();
+        IntentoPago existente = pendienteConCobro(credito, Duration.ofMinutes(5));
+        when(pasarela.consultarCobro(existente.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+
+        PagoEnLinea pago = servicio.iniciar(credito.id(), CLIENTE, "Ana", 1);
+
+        assertThat(pago.intentoId()).isEqualTo(existente.id());
+        assertThat(pago.urlPago()).isEqualTo("https://pago/trx1");
+        verify(pasarela, never()).cerrarPagina(any());
+        verify(pasarela, never()).crearCobro(any());
+    }
+
+    @Test
     @DisplayName("un pendiente sin cobro y reciente (otra petición espera a la pasarela) responde 409 PAGO_EN_CURSO sin tocarlo")
     void noReclamaUnPendienteReciente() {
         Credito credito = creditoPropio();

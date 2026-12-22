@@ -5,6 +5,7 @@ import co.crediya.cartera.application.port.out.PasarelaNoDisponibleException;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort.ResultadoCobro;
 import co.crediya.cartera.application.port.in.ConfirmarPagoEnLineaUseCase.Confirmado;
+import co.crediya.cartera.domain.EstadoIntentoPago;
 import co.crediya.cartera.domain.IntentoPago;
 import java.time.Duration;
 
@@ -46,5 +47,33 @@ public class ConfirmadorDeCobros {
         String transaccionId = intento.transaccionId();
         ResultadoCobro resultado = pasarela.consultarCobro(intento.id());
         return aplicador.aplicar(intento.id(), transaccionId, resultado, vigenciaIntento);
+    }
+
+    /**
+     * Cierra la página de pago de un intento pendiente, para que el cliente pueda pagar la cuota de otra forma. Como
+     * {@link #confirmar}, no es transaccional porque hace llamadas HTTP. El orden importa:
+     * <ol>
+     *   <li>cierra la página en la pasarela;</li>
+     *   <li>vuelve a consultar los cobros con {@link #confirmar}: con la página cerrada ya no puede empezar un cobro
+     *       nuevo, así que un pago que haya entrado justo antes del cierre se ve ahora. Consultar antes de cerrar
+     *       dejaría un hueco en el que el cliente podría pagar sin que se viera;</li>
+     *   <li>solo si la página quedó cerrada y el intento sigue PENDIENTE con URL (no hubo pago), lo cierra con
+     *       {@link AplicarResultadoCobroService#cerrarPaginaSinCobro}. En cualquier otro caso devuelve lo que dijo la
+     *       consulta.</li>
+     * </ol>
+     *
+     * @param intento intento pendiente con página de pago
+     * @return cómo quedó el intento; si sigue PENDIENTE con URL, la pasarela no permitió cerrar la página
+     * @throws PasarelaNoDisponibleException si no se pudo cerrar la página o consultar los cobros; el intento queda sin
+     *                                       cambios
+     */
+    public PagoEnLinea cerrarPagina(IntentoPago intento) {
+        String transaccionId = intento.transaccionId();
+        boolean cerrada = pasarela.cerrarPagina(transaccionId);
+        PagoEnLinea pago = confirmar(intento).pago();
+        if (cerrada && pago.estado() == EstadoIntentoPago.PENDIENTE && pago.urlPago() != null) {
+            return aplicador.cerrarPaginaSinCobro(intento.id(), transaccionId);
+        }
+        return pago;
     }
 }

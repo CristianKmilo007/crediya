@@ -89,6 +89,12 @@ class PagoEnLineaOpenpayIT extends IntegracionBase {
             return resultados.getOrDefault(referencia.toString(), new ResultadoCobro(EstadoCobro.PENDIENTE, null));
         }
 
+        /** Aquí se prueba el pago en la página, que nunca la cierra; lo hace el pago con tarjeta guardada. */
+        @Override
+        public boolean cerrarPagina(String transaccionId) {
+            return true;
+        }
+
         /** Fija lo que la pasarela responderá al consultar los cobros de ese intento (su referencia es el intento). */
         void responder(String intentoId, EstadoCobro estado, String motivo) {
             resultados.put(intentoId, new ResultadoCobro(estado, motivo));

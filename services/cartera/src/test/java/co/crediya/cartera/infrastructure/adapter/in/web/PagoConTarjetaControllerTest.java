@@ -164,7 +164,7 @@ class PagoConTarjetaControllerTest {
         when(pagar.pagar(any(), any(), eq(1), any(), any())).thenThrow(new ConflictoDeEstadoException(
                 CodigoError.TARJETAS_NO_DISPONIBLES, "Guardar tarjetas no está disponible en este ambiente."));
         when(pagar.pagar(any(), any(), eq(2), any(), any())).thenThrow(new ConflictoDeEstadoException(
-                CodigoError.PAGINA_DE_PAGO_ABIERTA, "Tiene abierta una página de pago de Openpay"));
+                CodigoError.PAGINA_DE_PAGO_ABIERTA, "Openpay no permitió cerrar la página de pago"));
         when(pagar.pagar(any(), any(), eq(3), any(), any())).thenThrow(new ConflictoDeEstadoException(
                 CodigoError.PAGO_EN_CURSO, "Ya hay un pago en curso"));
         when(pagar.pagar(any(), any(), eq(4), any(), any())).thenThrow(new RecursoNoEncontradoException(

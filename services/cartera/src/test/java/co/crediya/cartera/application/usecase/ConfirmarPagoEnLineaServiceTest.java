@@ -3,6 +3,7 @@ package co.crediya.cartera.application.usecase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -38,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -280,6 +282,61 @@ class ConfirmarPagoEnLineaServiceTest {
         assertThat(mensajeDeNoEncontrado(inexistente, CLIENTE)).isEqualTo("No existe el intento de pago " + inexistente);
         verify(pasarela, never()).consultarCobro(any());
         assertThat(ajeno.estaPendiente()).isTrue();
+    }
+
+    // ---- Cerrar la página de pago (ConfirmadorDeCobros.cerrarPagina) ----
+
+    /** El confirmador real, con el repositorio en memoria, para probar el cierre de la página. */
+    private ConfirmadorDeCobros confirmador() {
+        AplicarResultadoCobroService aplicador = new AplicarResultadoCobroService(intentos, creditos,
+                new AplicarPagoService(creditos, publicador, RELOJ), RELOJ, VIGENCIA_EN_CURSO);
+        return new ConfirmadorDeCobros(pasarela, aplicador, VIGENCIA);
+    }
+
+    @Test
+    @DisplayName("cerrar la página sin pago: cierra, vuelve a consultar y deja el intento RECHAZADO con el motivo")
+    void cierraLaPaginaSinPago() {
+        IntentoPago intento = intento(Duration.ofMinutes(5), true);
+        when(pasarela.cerrarPagina("trx1")).thenReturn(true);
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+
+        PagoEnLinea pago = confirmador().cerrarPagina(intento);
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(pago.urlPago()).isNull();
+        assertThat(pago.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_PAGINA_CERRADA);
+        InOrder orden = inOrder(pasarela);
+        orden.verify(pasarela).cerrarPagina("trx1");
+        orden.verify(pasarela).consultarCobro(intento.id());
+    }
+
+    @Test
+    @DisplayName("cerrar la página y encontrar un pago: aplica el pago y no rechaza el intento")
+    void cierraLaPaginaYEncuentraElPago() {
+        IntentoPago intento = intento(Duration.ofMinutes(5), true);
+        when(pasarela.cerrarPagina("trx1")).thenReturn(true);
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.APROBADO, null));
+        when(creditos.buscarPorId(credito.id())).thenReturn(Optional.of(credito));
+
+        PagoEnLinea pago = confirmador().cerrarPagina(intento);
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+        assertThat(credito.cuotas().get(0).estaPagada()).isTrue();
+        verify(publicador).publicar(any());
+    }
+
+    @Test
+    @DisplayName("la pasarela no cierra la página: el intento sigue PENDIENTE con su URL")
+    void noPuedeCerrarLaPagina() {
+        IntentoPago intento = intento(Duration.ofMinutes(5), true);
+        when(pasarela.cerrarPagina("trx1")).thenReturn(false);
+        when(pasarela.consultarCobro(intento.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+
+        PagoEnLinea pago = confirmador().cerrarPagina(intento);
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(pago.urlPago()).isEqualTo("https://pago/trx1");
+        assertThat(intentos.guardados).isZero();
     }
 
     private String mensajeDeNoEncontrado(IntentoPagoId id, ClienteId cliente) {

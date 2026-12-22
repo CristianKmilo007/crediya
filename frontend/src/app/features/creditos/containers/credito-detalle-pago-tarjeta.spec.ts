@@ -442,7 +442,7 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
       [
         409,
         'PAGINA_DE_PAGO_ABIERTA',
-        'Hay una página de pago de Openpay abierta para esta cuota hasta las 3:45 p. m.',
+        'Openpay no permitió cerrar la página de pago que esta cuota tiene abierta. Elija «Otro medio de pago» para terminar el pago allí, o intente de nuevo después del 22 de diciembre a las 3:45 p. m.',
       ],
       [422, 'CUOTA_FUERA_DE_ORDEN', 'Debe pagar primero la cuota 1.'],
       [404, 'CREDITO_NO_ENCONTRADO', 'No encontramos este crédito.'],

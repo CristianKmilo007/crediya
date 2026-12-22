@@ -566,6 +566,88 @@ class OpenpayPasarelaAdapterTest {
         assertThatThrownBy(() -> adaptador.consultarCobro(REFERENCIA)).isInstanceOf(PasarelaNoDisponibleException.class);
     }
 
+    // ---- cerrarPagina ----
+
+    private static final String PAGINA = PAGINAS + "/chk1";
+    private static final String CIERRE = PAGINA + "?status=expired";
+
+    private static String paginaConEstado(String estado) {
+        return "{\"id\":\"chk1\",\"status\":\"" + estado + "\"}";
+    }
+
+    /** Prepara la respuesta al PUT que cierra la página. */
+    private void respondeAlCierre(org.springframework.test.web.client.ResponseCreator respuesta) {
+        servidor.expect(requestTo(CIERRE))
+                .andExpect(method(org.springframework.http.HttpMethod.PUT))
+                .andRespond(respuesta);
+    }
+
+    @Test
+    @DisplayName("cerrarPagina: PUT ?status=expired con cuerpo {} y Basic auth; si queda expired devuelve true")
+    void cierraLaPagina() {
+        String basic = "Basic " + Base64.getEncoder().encodeToString((LLAVE + ":").getBytes(StandardCharsets.UTF_8));
+        servidor.expect(requestTo(CIERRE))
+                .andExpect(method(org.springframework.http.HttpMethod.PUT))
+                .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers
+                        .queryParam("status", "expired"))
+                .andExpect(header("Authorization", basic))
+                .andExpect(header("Content-Type", containsString(MediaType.APPLICATION_JSON_VALUE)))
+                .andExpect(content().string("{}"))
+                .andRespond(withSuccess(paginaConEstado("expired"), MediaType.APPLICATION_JSON));
+
+        assertThat(adaptador.cerrarPagina("chk1")).isTrue();
+        servidor.verify();
+    }
+
+    @Test
+    @DisplayName("cerrarPagina: un 200 con otro estado devuelve false")
+    void cierreSinEfecto() {
+        respondeAlCierre(withSuccess(paginaConEstado("available"), MediaType.APPLICATION_JSON));
+
+        assertThat(adaptador.cerrarPagina("chk1")).isFalse();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"expired,true", "cancelled,true", "completed,false", "available,false"})
+    @DisplayName("cerrarPagina: ante un 400 consulta la página; solo expired o cancelled cuentan como cerrada")
+    void cierreRechazado(String estado, boolean cerrada) {
+        respondeAlCierre(withBadRequest().contentType(MediaType.APPLICATION_JSON)
+                .body("{\"error_code\":1001,\"description\":\"Checkout already expired.\"}"));
+        servidor.expect(requestTo(PAGINA))
+                .andExpect(method(org.springframework.http.HttpMethod.GET))
+                .andRespond(withSuccess(paginaConEstado(estado), MediaType.APPLICATION_JSON));
+
+        assertThat(adaptador.cerrarPagina("chk1")).isEqualTo(cerrada);
+        servidor.verify();
+    }
+
+    @Test
+    @DisplayName("cerrarPagina: un 404 (no es una página) devuelve false sin más llamadas")
+    void cierreDeUnaPaginaDesconocida() {
+        respondeAlCierre(withResourceNotFound());
+
+        assertThat(adaptador.cerrarPagina("chk1")).isFalse();
+        servidor.verify();
+    }
+
+    @ParameterizedTest
+    @CsvSource({"500", "401"})
+    @DisplayName("cerrarPagina: un 500 o un 401 lanzan PasarelaNoDisponibleException")
+    void errorAlCerrar(int estado) {
+        respondeAlCierre(org.springframework.test.web.client.response.MockRestResponseCreators
+                .withStatus(org.springframework.http.HttpStatus.valueOf(estado)));
+
+        assertThatThrownBy(() -> adaptador.cerrarPagina("chk1")).isInstanceOf(PasarelaNoDisponibleException.class);
+    }
+
+    @Test
+    @DisplayName("cerrarPagina: un cuerpo que no es JSON lanza PasarelaNoDisponibleException")
+    void cierreConCuerpoInvalido() {
+        respondeAlCierre(withSuccess("no es json", MediaType.APPLICATION_JSON));
+
+        assertThatThrownBy(() -> adaptador.cerrarPagina("chk1")).isInstanceOf(PasarelaNoDisponibleException.class);
+    }
+
     // ---- Validación al arrancar ----
 
     @Test

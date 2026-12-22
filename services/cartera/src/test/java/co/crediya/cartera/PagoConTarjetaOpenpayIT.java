@@ -29,6 +29,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -68,6 +69,10 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
     static final class PaginaFalsa implements PasarelaPagosPort {
         final AtomicInteger cobrosCreados = new AtomicInteger();
         final Map<String, ResultadoCobro> resultados = new ConcurrentHashMap<>();
+        /** Si es verdadero, la pasarela no permite cerrar la página de pago. */
+        volatile boolean negarCierre;
+        /** Si no es nulo, se ejecuta una sola vez mientras la página se está cerrando: es otra petición que avanza. */
+        volatile Runnable alCerrar;
 
         @Override
         public String nombre() {
@@ -83,6 +88,16 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
         @Override
         public ResultadoCobro consultarCobro(IntentoPagoId referencia) {
             return resultados.getOrDefault(referencia.toString(), new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        }
+
+        @Override
+        public boolean cerrarPagina(String transaccionId) {
+            Runnable hacer = alCerrar;
+            if (hacer != null) {
+                alCerrar = null;
+                hacer.run();
+            }
+            return !negarCierre;
         }
 
         void responder(String intentoId, EstadoCobro estado, String motivo) {
@@ -194,6 +209,8 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
         falsas.siguiente = null;
         falsas.soltar = null;
         falsas.durante = null;
+        pagina.negarCierre = false;
+        pagina.alCerrar = null;
     }
 
     private static ResultadoCobroConTarjeta resultado(Resultado r, String id, String url, String motivo) {
@@ -488,8 +505,35 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
     }
 
     @Test
-    @DisplayName("una página de pago abierta bloquea el pago con tarjeta: 409 PAGINA_DE_PAGO_ABIERTA con la hora, sin cobrar")
-    void paginaAbierta() throws Exception {
+    @DisplayName("con una página de pago abierta, la tarjeta paga: se cierra la página, 200 APROBADO, un solo cobro y un pago.aplicado")
+    void paginaAbiertaSeCierra() throws Exception {
+        String cliente = clienteUnico("PCT");
+        String token = tokenCliente(cliente);
+        UUID creditoId = crearCredito(cliente);
+        String tarjetaId = guardarTarjeta(token);
+        Respuesta iniciada = enviar("POST", "/api/creditos/" + creditoId + "/cuotas/1/pago-en-linea", token, null);
+        assertThat(iniciada.estado()).as(iniciada.texto()).isEqualTo(200);
+        String intentoDeLaPagina = iniciada.json().get("intentoId").asString();
+        int cobrosAntes = falsas.cantidadDeCobros();
+        falsas.siguiente = resultado(Resultado.COMPLETADO, "ch-pagina", null, null);
+
+        Respuesta respuesta = pagarConTarjeta(creditoId, 1, token, tarjetaId);
+
+        assertThat(respuesta.estado()).as(respuesta.texto()).isEqualTo(200);
+        assertThat(respuesta.json().get("estado").asString()).isEqualTo("APROBADO");
+        assertThat(respuesta.json().get("intentoId").asString()).isNotEqualTo(intentoDeLaPagina);
+        assertThat(estadoDelIntento(intentoDeLaPagina)).isEqualTo("RECHAZADO");
+        assertThat(jdbc.queryForObject("SELECT motivo FROM intentos_pago WHERE id = ?::uuid", String.class,
+                intentoDeLaPagina))
+                .isEqualTo("La página de pago se cerró porque eligió pagar con una tarjeta guardada.");
+        assertThat(falsas.cantidadDeCobros() - cobrosAntes).isEqualTo(1);
+        assertThat(estadoDeLaCuota(creditoId, token)).isEqualTo("PAGADA");
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("otra petición paga la cuota mientras se cierra la página: 409 CUOTA_YA_PAGADA y se cobra una sola vez")
+    void otraPeticionPagaMientrasSeCierraLaPagina() throws Exception {
         String cliente = clienteUnico("PCT");
         String token = tokenCliente(cliente);
         UUID creditoId = crearCredito(cliente);
@@ -497,13 +541,48 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
         assertThat(enviar("POST", "/api/creditos/" + creditoId + "/cuotas/1/pago-en-linea", token, null).estado())
                 .isEqualTo(200);
         int cobrosAntes = falsas.cantidadDeCobros();
+        falsas.siguiente = resultado(Resultado.COMPLETADO, "ch-carrera", null, null);
+        // Mientras la primera petición espera a que Openpay cierre la página, otra pestaña hace el mismo pago de
+        // principio a fin. Al volver, la primera ya leyó la cuota como pendiente: solo la segunda lectura del crédito,
+        // justo antes de cobrar, le dice que otro pago ganó.
+        AtomicReference<Respuesta> otraPestana = new AtomicReference<>();
+        pagina.alCerrar = () -> {
+            try {
+                otraPestana.set(pagarConTarjeta(creditoId, 1, token, tarjetaId));
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+
+        Respuesta primera = pagarConTarjeta(creditoId, 1, token, tarjetaId);
+
+        assertThat(otraPestana.get().estado()).as(otraPestana.get().texto()).isEqualTo(200);
+        assertThat(otraPestana.get().json().get("estado").asString()).isEqualTo("APROBADO");
+        assertCodigo(primera, 409, "CUOTA_YA_PAGADA");
+        assertThat(falsas.cantidadDeCobros() - cobrosAntes).isEqualTo(1);
+        assertThat(eventosPagoAplicado(creditoId)).isEqualTo(1);
+        assertThat(jdbc.queryForList("SELECT estado FROM intentos_pago WHERE credito_id = ?", String.class, creditoId))
+                .containsExactlyInAnyOrder("RECHAZADO", "APROBADO");
+    }
+
+    @Test
+    @DisplayName("si la pasarela no permite cerrar la página: 409 PAGINA_DE_PAGO_ABIERTA con la hora, sin cobrar")
+    void paginaQueNoSePuedeCerrar() throws Exception {
+        String cliente = clienteUnico("PCT");
+        String token = tokenCliente(cliente);
+        UUID creditoId = crearCredito(cliente);
+        String tarjetaId = guardarTarjeta(token);
+        assertThat(enviar("POST", "/api/creditos/" + creditoId + "/cuotas/1/pago-en-linea", token, null).estado())
+                .isEqualTo(200);
+        int cobrosAntes = falsas.cantidadDeCobros();
+        pagina.negarCierre = true;
 
         Respuesta respuesta = pagarConTarjeta(creditoId, 1, token, tarjetaId);
 
         assertCodigo(respuesta, 409, "PAGINA_DE_PAGO_ABIERTA");
         assertThat(respuesta.json().get("mensaje").asString())
-                .startsWith("Tiene abierta una página de pago de Openpay para esta cuota hasta el ")
-                .endsWith(" Termine el pago allí o espere a que venza para pagar con una tarjeta guardada.");
+                .startsWith("Openpay no permitió cerrar la página de pago que esta cuota tiene abierta. Elija «Otro "
+                        + "medio de pago» para terminar el pago allí, o intente de nuevo después del ");
         assertThat(falsas.cantidadDeCobros()).isEqualTo(cobrosAntes);
     }
 

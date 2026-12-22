@@ -107,7 +107,7 @@ public class IniciarPagoEnLineaService implements IniciarPagoEnLineaUseCase {
         Cuota cuota = credito.validarPago(numeroCuota);
 
         // La lógica del intento pendiente de la cuota es la misma que usa el pago con tarjeta guardada: ver
-        // IntentosPendientes. Aquí una página de pago abierta se reutiliza (con su URL), no se rechaza.
+        // IntentosPendientes. Aquí una página de pago abierta se reutiliza (con su URL), no se cierra.
         Optional<PagoEnLinea> existente = pendientes.resolver(creditoId, numeroCuota, false);
         if (existente.isPresent()) {
             return existente.get();

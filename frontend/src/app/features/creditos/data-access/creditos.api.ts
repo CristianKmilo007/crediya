@@ -34,8 +34,9 @@ export const CABECERA_LLAVE_IDEMPOTENCIA = 'Idempotency-Key';
  *  - `POST /api/creditos/{id}/cuotas/{numero}/pago-con-tarjeta` con `{ tarjetaId, deviceSessionId }` → cobra la cuota
  *    con una tarjeta guardada. Responde un intento (`APROBADO`, `PENDIENTE` con `urlPago` si el banco pide 3D
  *    Secure, `PENDIENTE` sin `urlPago` si Openpay aún confirma, o `RECHAZADO`). 404 `CREDITO_NO_ENCONTRADO` o
- *    `TARJETA_NO_ENCONTRADA`; 409 `TARJETAS_NO_DISPONIBLES`, `PAGO_EN_CURSO` o `PAGINA_DE_PAGO_ABIERTA`; 422
- *    `CUOTA_FUERA_DE_ORDEN`; 400 `DATOS_INVALIDOS`; 503 `PASARELA_NO_DISPONIBLE`.
+ *    `TARJETA_NO_ENCONTRADA`; 409 `TARJETAS_NO_DISPONIBLES`, `PAGO_EN_CURSO` o `PAGINA_DE_PAGO_ABIERTA` (Openpay
+ *    no permitió cerrar la página de pago que la cuota tenía abierta); 422 `CUOTA_FUERA_DE_ORDEN`; 400
+ *    `DATOS_INVALIDOS`; 503 `PASARELA_NO_DISPONIBLE`.
  *  - `POST /api/creditos/pagos/intentos/{intentoId}/confirmacion` → confirma un intento con Openpay (sin cuerpo).
  *    Es idempotente: repetirla es seguro y nunca crea un intento nuevo.
  *

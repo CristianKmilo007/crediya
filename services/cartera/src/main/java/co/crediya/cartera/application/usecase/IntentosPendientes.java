@@ -7,6 +7,7 @@ import co.crediya.cartera.domain.ConflictoDeEstadoException;
 import co.crediya.cartera.domain.CreditoId;
 import co.crediya.cartera.domain.EstadoIntentoPago;
 import co.crediya.cartera.domain.IntentoPago;
+import co.crediya.cartera.domain.MetodoPagoIntento;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.Optional;
@@ -22,9 +23,13 @@ import java.util.Optional;
  *   <li>APROBADO o PENDIENTE: ya está pagado o sigue vigente, y se devuelve tal cual;</li>
  *   <li>RECHAZADO (por la pasarela o por vencimiento): el cliente puede empezar de nuevo, y no se devuelve nada.</li>
  * </ul>
- * Si no tiene cobro, hay dos casos: si es reciente, otra petición puede estar esperando a la pasarela en ese mismo
- * momento, así que se responde 409 PAGO_EN_CURSO sin tocarlo; si ya pasó la espera, el servicio se interrumpió a medias,
- * y se lo marca FALLIDO para empezar de nuevo.
+ * El pago con tarjeta guardada no reutiliza una página de pago abierta: la cierra en la pasarela (véase
+ * {@link ConfirmadorDeCobros#cerrarPagina}) y sigue. Solo si la pasarela no permite cerrarla responde 409
+ * PAGINA_DE_PAGO_ABIERTA.
+ *
+ * <p>Si el intento no tiene cobro, hay dos casos: si es reciente, otra petición puede estar esperando a la pasarela en
+ * ese mismo momento, así que se responde 409 PAGO_EN_CURSO sin tocarlo; si ya pasó la espera, el servicio se interrumpió
+ * a medias, y se lo marca FALLIDO para empezar de nuevo.
  *
  * <p>No es transaccional: cada {@code guardar} del puerto es su propia transacción corta, y la consulta a la pasarela
  * nunca queda dentro de una transacción.
@@ -60,15 +65,15 @@ class IntentosPendientes {
     /**
      * Resuelve el intento pendiente de la cuota, si lo hay.
      *
-     * @param paginaAbiertaImpide si es verdadero (pago con tarjeta guardada), un intento que tras confirmarlo sigue
-     *                            PENDIENTE <b>con URL</b> (una página de pago de Openpay abierta, o un 3D Secure
-     *                            pendiente) responde 409 {@code PAGINA_DE_PAGO_ABIERTA}: Openpay no permite cerrar esa
-     *                            página y el cliente podría pagar dos veces. Si es falso (pago por la página), ese
-     *                            intento se reutiliza con su URL
+     * @param cerrarPaginaAbierta si es verdadero (pago con tarjeta guardada), un intento de la página de pago que tras
+     *                            confirmarlo sigue PENDIENTE <b>con URL</b> se cierra en la pasarela, para que el cliente
+     *                            no pueda pagar dos veces. Si no se puede cerrar, responde 409
+     *                            {@code PAGINA_DE_PAGO_ABIERTA}. Si es falso (pago por la página), ese intento se
+     *                            reutiliza con su URL
      * @return lo que hay que responder, o vacío si no hay intento pendiente o se cerró y se puede empezar de nuevo
      * @throws ConflictoDeEstadoException PAGO_EN_CURSO o PAGINA_DE_PAGO_ABIERTA, como se explicó
      */
-    Optional<PagoEnLinea> resolver(CreditoId creditoId, int numeroCuota, boolean paginaAbiertaImpide) {
+    Optional<PagoEnLinea> resolver(CreditoId creditoId, int numeroCuota, boolean cerrarPaginaAbierta) {
         Optional<IntentoPago> pendiente = intentos.buscarPendiente(creditoId, numeroCuota);
         if (pendiente.isEmpty()) {
             return Optional.empty();
@@ -78,16 +83,20 @@ class IntentosPendientes {
             // Repetición (doble clic, recarga, otra pestaña, o el cliente que no volvió de la pasarela): antes de
             // reutilizar el cobro se le pregunta a la pasarela cómo va. Si falla, se propaga el 503 sin cambios.
             PagoEnLinea actual = confirmador.confirmar(existente).pago();
-            if (actual.estado() == EstadoIntentoPago.PENDIENTE || actual.estado() == EstadoIntentoPago.APROBADO) {
-                if (paginaAbiertaImpide && actual.estado() == EstadoIntentoPago.PENDIENTE && actual.urlPago() != null) {
-                    throw paginaAbierta(existente);
+            if (cerrarPaginaAbierta && estaAbierta(actual) && existente.metodoPago() == MetodoPagoIntento.PAGINA) {
+                // Solo se cierran páginas de pago. Tras el cierre se sabe si entró un pago de último momento.
+                actual = confirmador.cerrarPagina(existente);
+                if (estaAbierta(actual)) {
+                    throw paginaNoCerrada(existente);
                 }
+            }
+            if (actual.estado() == EstadoIntentoPago.PENDIENTE || actual.estado() == EstadoIntentoPago.APROBADO) {
                 // PENDIENTE: sigue vigente. Con URL se reutiliza la página; sin URL hay un pago en marcha y el
                 // motivo explica por qué no se crea otra página.
                 // APROBADO: ya se cobró y se aplicó, no hay nada más que pagar (sin URL de pago).
                 return Optional.of(actual);
             }
-            // RECHAZADO (por la pasarela o por vencimiento): el cliente puede empezar de nuevo.
+            // RECHAZADO (por la pasarela, por vencimiento o porque se cerró la página): el cliente puede empezar de nuevo.
             return Optional.empty();
         }
         if (!existente.puedeReclamarse(reloj.instant(), esperaIntentoSinCobro)) {
@@ -100,11 +109,20 @@ class IntentosPendientes {
         return Optional.empty();
     }
 
-    /** El 409 que dice hasta cuándo está abierta la página de pago de Openpay: la creación del intento más su vigencia. */
-    private ConflictoDeEstadoException paginaAbierta(IntentoPago existente) {
+    /** Si el pago sigue pendiente y con URL, es decir, si el cliente todavía puede pagar en esa dirección. */
+    private static boolean estaAbierta(PagoEnLinea pago) {
+        return pago.estado() == EstadoIntentoPago.PENDIENTE && pago.urlPago() != null;
+    }
+
+    /**
+     * El 409 de la página de pago que no se pudo cerrar, con el plazo en que vence: la creación del intento más su
+     * vigencia.
+     */
+    private ConflictoDeEstadoException paginaNoCerrada(IntentoPago existente) {
+        // El plazo ya termina en punto («m.»), por eso no se agrega otro.
         String plazo = AplicarResultadoCobroService.formatearPlazo(existente.creadoEn().plus(vigenciaIntento));
         return new ConflictoDeEstadoException(CodigoError.PAGINA_DE_PAGO_ABIERTA,
-                "Tiene abierta una página de pago de Openpay para esta cuota hasta el " + plazo
-                        + " Termine el pago allí o espere a que venza para pagar con una tarjeta guardada.");
+                "Openpay no permitió cerrar la página de pago que esta cuota tiene abierta. Elija «Otro medio de pago» "
+                        + "para terminar el pago allí, o intente de nuevo después del " + plazo);
     }
 }

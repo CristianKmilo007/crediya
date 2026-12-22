@@ -39,6 +39,9 @@ public class AplicarResultadoCobroService {
 
     /** Motivo con el que se cierra un intento que la pasarela sigue reportando pendiente después de su vigencia. */
     static final String MOTIVO_VENCIDO = "El intento de pago venció sin completarse. Inicie un nuevo pago.";
+    /** Motivo con el que se cierra un intento de página cuando el cliente decide pagar con una tarjeta guardada. */
+    static final String MOTIVO_PAGINA_CERRADA =
+            "La página de pago se cerró porque eligió pagar con una tarjeta guardada.";
     /** Motivo cuando la pasarela rechazó el cobro y no informó la razón. */
     static final String MOTIVO_RECHAZADO = "La pasarela rechazó el cobro.";
     /** Nota cuando la pasarela cobró una cuota que ya estaba pagada: el dinero hay que devolverlo a mano. */
@@ -231,6 +234,28 @@ public class AplicarResultadoCobroService {
             return PagoEnLinea.de(intento);
         }
         intento.marcarFallido(motivo, reloj.instant());
+        intentos.guardar(intento);
+        return PagoEnLinea.de(intento);
+    }
+
+    /**
+     * Cierra como RECHAZADO, en una transacción, un intento cuya página de pago ya se cerró en la pasarela sin que se
+     * pagara. Bloquea la fila y solo lo cambia si sigue PENDIENTE con el mismo cobro: si la confirmación o el
+     * reconciliador ya lo resolvieron, no lo toca. La llama {@link ConfirmadorDeCobros#cerrarPagina} después de volver a
+     * consultar los cobros.
+     *
+     * @param intentoId     intento de la página cerrada
+     * @param transaccionId identificador de la página que se cerró
+     * @return el intento como lo deja esta operación, o como ya estaba si otro camino lo resolvió antes
+     */
+    @Transactional
+    public PagoEnLinea cerrarPaginaSinCobro(IntentoPagoId intentoId, String transaccionId) {
+        IntentoPago intento = intentos.buscarPorIdParaActualizar(intentoId)
+                .orElseThrow(() -> RecursoNoEncontradoException.intentoPago(intentoId));
+        if (!intento.estaPendiente() || !transaccionId.equals(intento.transaccionId())) {
+            return PagoEnLinea.de(intento);
+        }
+        intento.rechazar(MOTIVO_PAGINA_CERRADA, reloj.instant());
         intentos.guardar(intento);
         return PagoEnLinea.de(intento);
     }

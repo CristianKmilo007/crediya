@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import co.crediya.cartera.application.port.in.ConfirmarPagoEnLineaUseCase.Confirmado;
+import co.crediya.cartera.application.port.in.IniciarPagoEnLineaUseCase.PagoEnLinea;
 import co.crediya.cartera.application.port.out.CreditoRepositoryPort;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort.EstadoCobro;
 import co.crediya.cartera.application.port.out.PasarelaPagosPort.ResultadoCobro;
@@ -381,6 +382,34 @@ class AplicarResultadoCobroServiceTest {
         assertThat(confirmado.cambio()).isFalse();
         assertThat(intento.estaPendiente()).isTrue();
         verifyNoInteractions(creditos, publicador);
+    }
+
+    @Test
+    @DisplayName("cerrar la página sin cobro: bloquea la fila y deja el intento RECHAZADO con el motivo, sin aplicar pagos")
+    void cierraLaPaginaSinCobro() {
+        IntentoPago intento = pendiente(Duration.ofMinutes(5));
+
+        PagoEnLinea pago = servicio.cerrarPaginaSinCobro(intento.id(), COBRO);
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(pago.motivo()).isEqualTo("La página de pago se cerró porque eligió pagar con una tarjeta guardada.");
+        assertThat(intento.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(intentos.bloqueos).isEqualTo(1);
+        assertThat(intentos.guardados).isEqualTo(1);
+        verifyNoInteractions(creditos, publicador);
+    }
+
+    @Test
+    @DisplayName("cerrar la página de un intento que otro camino ya resolvió: no se toca")
+    void cierraLaPaginaYaResuelta() {
+        IntentoPago intento = pendiente(Duration.ofMinutes(5));
+        intento.aprobar(AHORA);
+
+        PagoEnLinea pago = servicio.cerrarPaginaSinCobro(intento.id(), COBRO);
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+        assertThat(intento.motivo()).isNull();
+        assertThat(intentos.guardados).isZero();
     }
 
     @Test

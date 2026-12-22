@@ -21,6 +21,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
@@ -35,23 +36,27 @@ import tools.jackson.databind.json.JsonMapper;
  * que descubrirlo con el primer pago de un cliente). Los mensajes de error nombran el problema pero nunca incluyen
  * los valores configurados.
  *
- * <p>Usa dos llamadas de la API, ambas autenticadas con la llave privada como usuario de HTTP Basic y contraseña
+ * <p>Usa estas llamadas de la API, todas autenticadas con la llave privada como usuario de HTTP Basic y contraseña
  * vacía:
  * <ul>
  *   <li>{@code POST /v1/{merchantId}/checkouts}: crea la página de pago de Openpay (Webcheckout), donde el cliente
  *       elige tarjeta, PSE o efectivo en un punto de pago; la respuesta trae el identificador de la página y su
  *       enlace ({@code checkout_link}). Openpay no crea ningún cobro hasta que el cliente paga.</li>
  *   <li>{@code GET /v1/{merchantId}/charges?order_id=...}: lista los cobros de un intento (el {@code order_id} es el
- *       identificador del intento) y el adaptador los resume en un solo resultado. Openpay no documenta una consulta
- *       ni una cancelación de la página de pago, por eso se pregunta por los cobros que genera. Sirve también para los
- *       intentos antiguos, que se crearon con un cobro de tarjeta cuyo {@code order_id} es el mismo.</li>
+ *       identificador del intento) y el adaptador los resume en un solo resultado. El pago se sigue por los cobros que
+ *       genera la página, no por la página. Sirve también para los intentos antiguos, que se crearon con un cobro de
+ *       tarjeta cuyo {@code order_id} es el mismo.</li>
+ *   <li>{@code PUT /v1/{merchantId}/checkouts/{checkoutId}?status=expired}: cierra la página de pago; cuando Openpay
+ *       responde 400, {@code GET /v1/{merchantId}/checkouts/{checkoutId}} dice en qué estado quedó (véase
+ *       {@link #cerrarPagina(String)}).</li>
  * </ul>
  *
  * <p>Cualquier error de la pasarela (HTTP 4xx o 5xx, red, tiempo agotado o respuesta incompleta) se traduce a
- * {@link PasarelaNoDisponibleException}. Del error de Openpay se registra, a nivel WARN, el código, la descripción y
- * el identificador de la petición; nunca se registran encabezados ni llaves.
+ * {@link PasarelaNoDisponibleException}, salvo los 400 y 404 del cierre de la página, que son respuestas esperadas.
+ * Del error de Openpay se registra, a nivel WARN, el código, la descripción y el identificador de la petición; nunca se
+ * registran encabezados ni llaves.
  *
- * <p>No se usa el SDK oficial de Java: solo hacen falta dos llamadas y el SDK traería su propio cliente HTTP y su
+ * <p>No se usa el SDK oficial de Java: solo hacen falta unas pocas llamadas y el SDK traería su propio cliente HTTP y su
  * propio JSON a un servicio que ya tiene {@link RestClient}; además, sus llamadas no se pueden simular en pruebas.
  */
 @Component
@@ -147,6 +152,54 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
             throw new PasarelaNoDisponibleException();
         }
         return resumir(cobros);
+    }
+
+    /**
+     * Cierra la página de pago marcándola como {@code expired}, con un cuerpo {@code {}} (sin cuerpo, Openpay responde
+     * HTTP 400, error 1001).
+     *
+     * <p>Se usa {@code expired} y <b>no</b> {@code cancelled}. Con {@code cancelled} la página se cierra para las
+     * visitas nuevas, pero una pestaña antigua que ya estaba en el último paso todavía puede abrir un cobro (en el
+     * <i>sandbox</i> se vio un cobro de tarjeta {@code charge_pending} y uno en tienda {@code in_progress} en páginas
+     * canceladas), así que se podría cobrar dos veces. Con {@code expired}, esa pestaña también es rechazada.
+     *
+     * <p>Esta operación no está en la documentación de Openpay; existe en sus SDK oficiales de Node y .NET
+     * ({@code Checkouts.update} y {@code UpdateCheckout}).
+     *
+     * <p>Openpay responde HTTP 400 si la página ya estaba vencida o cancelada, o si no admite cambios. En ese caso se
+     * consulta la página: solo si figura {@code expired} o {@code cancelled} se da por cerrada. Un HTTP 404 significa
+     * que el identificador no es de una página.
+     */
+    @Override
+    public boolean cerrarPagina(String transaccionId) {
+        String accion = "cerrar la página de pago";
+        return ejecutar(accion, () -> {
+            try {
+                String cuerpoRespuesta = cliente.put()
+                        .uri("/v1/{merchantId}/checkouts/{checkoutId}?status=expired", merchantId, transaccionId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .body(Map.of())
+                        .retrieve()
+                        .body(String.class);
+                return "expired".equals(texto(leer(cuerpoRespuesta).path("status")));
+            } catch (HttpClientErrorException.NotFound e) {
+                registrarErrorHttp(accion, e);
+                return false;
+            } catch (HttpClientErrorException.BadRequest e) {
+                registrarErrorHttp(accion, e);
+                String estado = estadoDeLaPagina(transaccionId);
+                return "expired".equals(estado) || "cancelled".equals(estado);
+            }
+        });
+    }
+
+    /** El {@code status} de una página de pago ({@code available}, {@code expired}…), o {@code null} si no lo trae. */
+    private String estadoDeLaPagina(String transaccionId) {
+        String cuerpoRespuesta = ejecutar("consultar la página de pago", () -> cliente.get()
+                .uri("/v1/{merchantId}/checkouts/{checkoutId}", merchantId, transaccionId)
+                .retrieve()
+                .body(String.class));
+        return texto(leer(cuerpoRespuesta).path("status"));
     }
 
     /**
@@ -314,10 +367,10 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
 
     // ---- Ejecución y manejo de errores ----
 
-    /** Una llamada HTTP a Openpay que devuelve el cuerpo de la respuesta como texto. */
+    /** Una llamada HTTP a Openpay que devuelve lo que se necesita de su respuesta (casi siempre, el cuerpo). */
     @FunctionalInterface
-    private interface Llamada {
-        String ejecutar();
+    private interface Llamada<T> {
+        T ejecutar();
     }
 
     /**
@@ -325,7 +378,7 @@ class OpenpayPasarelaAdapter implements PasarelaPagosPort {
      * con los campos del objeto de error de Openpay (sin encabezados ni llaves); un fallo de red o de tiempo se
      * registra con el tipo de excepción y se conserva como causa.
      */
-    private String ejecutar(String accion, Llamada llamada) {
+    private <T> T ejecutar(String accion, Llamada<T> llamada) {
         try {
             return llamada.ejecutar();
         } catch (RestClientResponseException e) {

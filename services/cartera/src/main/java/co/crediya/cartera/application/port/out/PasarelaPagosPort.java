@@ -9,12 +9,12 @@ import java.time.Instant;
  * Puerto de salida: la pasarela de pagos en línea (por ejemplo Openpay). La aplicación define qué necesita de ella;
  * la infraestructura decide cómo se habla con el proveedor (aquí, una API HTTP).
  *
- * <p>Solo hay dos operaciones, y ninguna aplica el pago a la cuota: crear la página de pago, donde el cliente elige
- * cómo pagar (tarjeta, PSE o efectivo en un punto de pago) y paga, y consultar cómo va el pago de un intento. Quien
- * confirma el pago es la aplicación, después de consultar la pasarela directamente y nunca a partir de lo que informe
- * el navegador del cliente.
+ * <p>Hay tres operaciones, y ninguna aplica el pago a la cuota: crear la página de pago, donde el cliente elige cómo
+ * pagar (tarjeta, PSE o efectivo en un punto de pago) y paga; consultar cómo va el pago de un intento, y cerrar una
+ * página de pago que ya no se quiere usar. Quien confirma el pago es la aplicación, después de consultar la pasarela
+ * directamente y nunca a partir de lo que informe el navegador del cliente.
  *
- * <p>Ambas operaciones lanzan {@link PasarelaNoDisponibleException} cuando la pasarela no responde o responde con
+ * <p>Las tres operaciones lanzan {@link PasarelaNoDisponibleException} cuando la pasarela no responde o responde con
  * un error; el detalle técnico queda en el registro del servidor y no viaja al cliente.
  */
 public interface PasarelaPagosPort {
@@ -39,6 +39,20 @@ public interface PasarelaPagosPort {
      * @throws PasarelaNoDisponibleException si la pasarela no está disponible o su respuesta no se entiende
      */
     ResultadoCobro consultarCobro(IntentoPagoId referencia);
+
+    /**
+     * Cierra una página de pago para que ya no se pueda pagar en ella.
+     *
+     * <p>Después de llamar a esta operación, quien llama tiene que volver a consultar los cobros
+     * ({@link #consultarCobro}): un pago pudo entrar justo antes del cierre.
+     *
+     * @param transaccionId identificador de la página de pago, tal como lo devolvió {@link #crearCobro}
+     * @return {@code true} si la página ya no se puede pagar (se cerró ahora o ya estaba cerrada); {@code false} si la
+     *         pasarela no permite cerrarla (por ejemplo, porque se acaba de pagar, o porque ese identificador no es de
+     *         una página)
+     * @throws PasarelaNoDisponibleException ante cualquier otro fallo
+     */
+    boolean cerrarPagina(String transaccionId);
 
     /**
      * Datos necesarios para crear la página de pago.

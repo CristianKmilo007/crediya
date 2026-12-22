@@ -306,6 +306,14 @@ cobro, cartera consulta primero a Openpay:
   con un `motivo` que lo explica; no se permite un segundo pago;
 - cobro revertido, o intento vencido: el intento se cierra y se crea uno nuevo.
 
+Si en lugar de «Otro medio de pago» el cliente elige una **tarjeta guardada** y
+la cuota tiene la página de pago abierta, cartera no la reutiliza: la cierra en
+Openpay, vuelve a preguntar por los cobros y, si nadie pagó, cierra el intento
+como `RECHAZADO` («La página de pago se cerró porque eligió pagar con una tarjeta
+guardada.») y cobra la tarjeta en un intento nuevo. Si apareció un pago, responde
+con ese pago y no cobra la tarjeta. Solo si Openpay no permite cerrar la página y
+el intento sigue abierto responde 409 `PAGINA_DE_PAGO_ABIERTA`.
+
 ### El reconciliador
 
 Cubre al cliente que nunca volvió, por ejemplo porque cerró la pestaña antes de
@@ -394,7 +402,7 @@ Errores de estos endpoints, con el formato de [Errores](#errores):
 | 409 | `TARJETAS_NO_DISPONIBLES` | «Guardar tarjetas no está disponible en este ambiente.» Modo `simulada` o sin llave pública. |
 | 409 | `TARJETA_YA_GUARDADA` | «Esta tarjeta ya está guardada.» |
 | 409 | `TARJETAS_LIMITE` | «Ya tiene 10 tarjetas guardadas. Borre una para guardar otra.» |
-| 409 | `PAGINA_DE_PAGO_ABIERTA` | «Tiene abierta una página de pago de Openpay para esta cuota hasta el …» Una tarjeta guardada no puede pagar una cuota que tiene abierta la página de Openpay, porque Openpay no permite cerrarla y el cliente aún podría pagarla. |
+| 409 | `PAGINA_DE_PAGO_ABIERTA` | «Openpay no permitió cerrar la página de pago que esta cuota tiene abierta. Elija «Otro medio de pago» para terminar el pago allí, o intente de nuevo después del …» Solo si, al pagar con una tarjeta guardada, Openpay no cierra la página. No se cobra la tarjeta, porque el cliente aún podría pagar en la página. |
 | 409 | `PAGO_EN_CURSO` | «Ya se está preparando un pago para esta cuota. Intente de nuevo en unos segundos.» Rara vez (ver [Seguridad del dinero](#seguridad-del-dinero)). |
 | 422 | `TARJETA_NUMERO_INVALIDO` | «El número de la tarjeta no es válido.», o «Esta tarjeta no se puede usar en este ambiente.» |
 | 422 | `TARJETA_VENCIDA` | «La tarjeta está vencida.» |
@@ -413,12 +421,15 @@ Los errores de la cuota (`CREDITO_NO_ENCONTRADO`, `CUOTA_YA_PAGADA`,
    elegida) y la última, «Otro medio de pago», lleva a la página de Openpay. Hay
    un solo botón principal: «Pagar $X» o «Continuar a Openpay». Sin tarjetas
    guardadas o sin la llave pública solo se ofrece «Continuar a Openpay».
-2. cartera comprueba que la tarjeta esté en la lista de tarjetas del cliente en
-   Openpay, crea un intento y cobra la tarjeta. El valor es el mismo redondeado
-   al peso que muestra el botón. La tarjeta se busca en la lista porque la
-   consulta de una sola tarjeta (`GET /customers/{id}/cards/{tarjeta}`) responde
-   404 con el error 1005 en Openpay Colombia aunque la tarjeta exista (se
-   comprobó en el *sandbox*: la lista la mostraba y el cobro funcionaba).
+2. Si la cuota tiene una página de pago abierta, cartera la cierra primero (ver
+   [Reutilizar un intento pendiente](#reutilizar-un-intento-pendiente)). Después
+   comprueba que la tarjeta esté en la lista de tarjetas del cliente en Openpay,
+   vuelve a comprobar que la cuota siga sin pagar, crea un intento y cobra la
+   tarjeta. El valor es el mismo redondeado al peso que muestra el botón. La
+   tarjeta se busca en la lista porque la consulta de una sola tarjeta
+   (`GET /customers/{id}/cards/{tarjeta}`) responde 404 con el error 1005 en
+   Openpay Colombia aunque la tarjeta exista (se comprobó en el *sandbox*: la
+   lista la mostraba y el cobro funcionaba).
 3. La respuesta es el JSON del intento:
    - `APROBADO`: se cierra el diálogo, aparece un aviso y se recarga el crédito.
    - `PENDIENTE` con `urlPago`: el banco pide **3D Secure**; el navegador va a esa
@@ -433,6 +444,19 @@ Los errores de la cuota (`CREDITO_NO_ENCONTRADO`, `CUOTA_YA_PAGADA`,
 Cobrar una tarjeta es el paso que no se puede deshacer, así que cartera lo
 protege así:
 
+- **Una página abierta se cierra antes de cobrar.** El orden es: cerrar la
+  página, volver a preguntar por los cobros y, solo si no hay ninguno, cobrar la
+  tarjeta. Con la página cerrada no puede empezar un cobro nuevo, así que un pago
+  que entró justo antes del cierre ya se ve en esa segunda consulta. Como el
+  cierre toma varias llamadas, también se vuelve a leer el crédito: si la cuota
+  se pagó mientras tanto, no se cobra.
+- **Se cierra como `expired`, no como `cancelled`.** Con `cancelled` la página se
+  cierra para las visitas nuevas, pero una pestaña antigua que ya estaba en el
+  último paso todavía puede abrir un cobro. En el *sandbox* se vio un cobro de
+  tarjeta `charge_pending` y uno en tienda `in_progress` en páginas canceladas.
+  Eso permitiría cobrar dos veces. La operación
+  (`PUT …/checkouts/{id}?status=expired`) no está en la documentación de
+  Openpay; existe en sus SDK oficiales de Node y .NET.
 - **Primero se guarda, después se cobra.** El intento se guarda con un cobro
   provisional (`por-confirmar-<intentoId>`) antes de llamar a Openpay.
 - **La respuesta se aplica con el intento bloqueado.** cartera bloquea la fila
@@ -507,7 +531,7 @@ Las dos últimas devuelven el mismo JSON:
 |---|---|---|---|
 | `PENDIENTE` | El cliente aún no pagó, o hay un pago en curso. | Presente si la página de pago sigue abierta; nulo si hay un pago en curso. | Con URL: el último error de Openpay si el cliente lo intentó, o nulo. Sin URL: el aviso del pago en curso. |
 | `APROBADO` | El pago se aplicó a la cuota. | Nulo. | Solo si la cuota ya estaba pagada (devolución manual). |
-| `RECHAZADO` | El cobro se revirtió, o el intento venció o superó el plazo del pago en curso. | Nulo. | Razón del rechazo o del vencimiento, si la hay. |
+| `RECHAZADO` | El cobro se revirtió, el intento venció o superó el plazo del pago en curso, o su página se cerró para pagar con una tarjeta guardada. | Nulo. | Razón del rechazo, del vencimiento o del cierre, si la hay. |
 | `FALLIDO` | No se pudo crear el cobro en Openpay. | Nulo. | Razón, si la hay. |
 
 `urlPago` solo se devuelve mientras el intento está `PENDIENTE` y la página de pago
@@ -545,13 +569,23 @@ Todos usan el formato `{"codigo": "…", "mensaje": "…", "detalles": []}`.
 - **Pagar una página vencida.** No se puede: Openpay cierra la página de pago
   cuando vence. El 21 de diciembre de 2026, una página vencida mostró «El link
   de cobro ya fue procesado, esta en estado: EXPIRED». El cliente debe empezar un
-  pago nuevo desde CrediYa.
+  pago nuevo desde CrediYa. Una pestaña antigua que ya estaba en el último paso
+  tampoco puede pagar. El 22 de diciembre de 2026, con la página vencida, el
+  formulario de tarjeta respondió HTTP 412 (error 1022 «The transaction has been
+  expired»), la confirmación en efectivo respondió HTTP 422, elegir PSE mostró
+  «Este link del checkout … ya fue procesado» y no se creó ningún cobro. No se
+  probó enviar un formulario de PSE que ya estaba abierto, ni reintentar en una
+  pestaña donde una tarjeta ya había fallado.
 - **El *sandbox* no cancela el efectivo vencido.** Un cobro en efectivo que nadie
   pagó sigue `in_progress` en Openpay después de su `due_date`. CrediYa lo cierra
   como `RECHAZADO` pasado `PAGOS_VIGENCIA_PAGO_EN_CURSO` (2 h por defecto).
 - **Página de pago abandonada.** El reconciliador cierra un intento de página que
   nadie pagó justo al vencer su vigencia, con «El intento de pago venció sin
   completarse. Inicie un nuevo pago.»
+- **Cierre de la página a medias.** Si Openpay cierra la página y la llamada
+  siguiente falla, el intento queda `PENDIENTE` con una página ya cerrada. Pagar
+  de nuevo con la tarjeta guardada lo resuelve solo. En cambio, «Otro medio de
+  pago» lleva a la página cerrada hasta que el intento venza.
 - **Pago confirmado tarde.** Un pago que Openpay confirma después de
   `PAGOS_VIGENCIA_PAGO_EN_CURSO` no se aplica automáticamente: el intento ya se
   cerró y hace falta una revisión manual en el panel de Openpay.

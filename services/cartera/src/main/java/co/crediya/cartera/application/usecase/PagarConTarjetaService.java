@@ -33,10 +33,12 @@ import java.util.Optional;
  *   <li>Busca al cliente en la pasarela; si nunca guardó una tarjeta no existe y se responde 404
  *       TARJETA_NO_ENCONTRADA sin llamarla.</li>
  *   <li>Resuelve el intento pendiente de la cuota con la misma lógica del pago por la página
- *       ({@link IntentosPendientes}), con una diferencia: si tras confirmarlo sigue PENDIENTE con URL (una página de pago
- *       abierta, o un 3D Secure pendiente) responde 409 PAGINA_DE_PAGO_ABIERTA, porque Openpay no permite cerrar esa
- *       página y el cliente podría pagar dos veces.</li>
+ *       ({@link IntentosPendientes}), con una diferencia: si tras confirmarlo sigue PENDIENTE con una página de pago
+ *       abierta, la cierra en la pasarela, vuelve a consultar los cobros y, si nadie pagó, sigue con la tarjeta. Si la
+ *       pasarela no permite cerrarla responde 409 PAGINA_DE_PAGO_ABIERTA, porque el cliente podría pagar dos
+ *       veces.</li>
  *   <li>Comprueba que la tarjeta exista en el cliente de la pasarela (404 TARJETA_NO_ENCONTRADA si no).</li>
+ *   <li>Vuelve a leer el crédito y a validar la cuota: otra petición pudo pagarla mientras tanto.</li>
  *   <li>Guarda un intento nuevo PENDIENTE con método {@code TARJETA_GUARDADA} y, en ese mismo guardado y ANTES de llamar
  *       a la pasarela, con un cobro provisional ({@link #PREFIJO_COBRO}). Así, si el proceso muere o la base de datos
  *       falla después de que Openpay cobró, el intento ya es visible para la confirmación y el reconciliador, que
@@ -121,10 +123,8 @@ public class PagarConTarjetaService implements PagarConTarjetaUseCase {
     @Override
     public PagoEnLinea pagar(CreditoId creditoId, ClienteId clienteId, int numeroCuota, String tarjetaId,
                              String deviceSessionId) {
-        Credito credito = creditos.buscarPorId(creditoId)
-                .filter(c -> c.clienteId().equals(clienteId))
-                .orElseThrow(() -> RecursoNoEncontradoException.credito(creditoId));
-        Cuota cuota = credito.validarPago(numeroCuota);
+        // Se valida al comienzo para rechazar la petición sin llamar a la pasarela.
+        cuotaPorPagar(creditoId, clienteId, numeroCuota);
 
         String clientePasarelaId = clientes.buscar(clienteId).orElseThrow(PagarConTarjetaService::tarjetaNoEncontrada);
 
@@ -135,6 +135,11 @@ public class PagarConTarjetaService implements PagarConTarjetaUseCase {
 
         // La tarjeta se busca en el cliente de la pasarela: nunca se cobra una tarjeta que no sea de este cliente.
         pasarela.buscarTarjeta(clientePasarelaId, tarjetaId).orElseThrow(PagarConTarjetaService::tarjetaNoEncontrada);
+
+        // Segunda lectura, justo antes de crear el intento: resolver el intento anterior (sobre todo, cerrar una página)
+        // toma varias llamadas HTTP, y otra petición pudo pagar la cuota mientras tanto. Sin esta comprobación la
+        // tarjeta se cobraría dos veces por la misma cuota.
+        Cuota cuota = cuotaPorPagar(creditoId, clienteId, numeroCuota);
 
         Instant ahora = reloj.instant();
         IntentoPago intento = IntentoPago.iniciar(IntentoPagoId.nuevo(), creditoId, clienteId, numeroCuota,
@@ -172,6 +177,14 @@ public class PagarConTarjetaService implements PagarConTarjetaUseCase {
                             + "El reconciliador lo termina.", intento.id(), e.getClass().getSimpleName());
             return PagoEnLinea.enMarcha(intento, MOTIVO_INCIERTO);
         }
+    }
+
+    /** La cuota que el cliente quiere pagar, leída ahora: el crédito tiene que ser suyo y la cuota, pagable. */
+    private Cuota cuotaPorPagar(CreditoId creditoId, ClienteId clienteId, int numeroCuota) {
+        Credito credito = creditos.buscarPorId(creditoId)
+                .filter(c -> c.clienteId().equals(clienteId))
+                .orElseThrow(() -> RecursoNoEncontradoException.credito(creditoId));
+        return credito.validarPago(numeroCuota);
     }
 
     private static RecursoNoEncontradoException tarjetaNoEncontrada() {

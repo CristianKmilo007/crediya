@@ -52,8 +52,8 @@ public enum CodigoError {
     /** 409: el cliente ya tiene el máximo de tarjetas guardadas; debe borrar una para guardar otra. */
     TARJETAS_LIMITE,
     /**
-     * 409: la cuota tiene una página de pago de Openpay abierta (o una de 3D Secure pendiente), y mientras siga abierta
-     * no se puede pagar con una tarjeta guardada, porque el cliente podría pagar dos veces. El mensaje dice hasta cuándo.
+     * 409: la cuota tiene una página de pago de Openpay abierta y, al pagar con una tarjeta guardada, Openpay no permitió
+     * cerrarla. No se cobra la tarjeta porque el cliente podría pagar dos veces. El mensaje dice hasta cuándo.
      */
     PAGINA_DE_PAGO_ABIERTA
 }

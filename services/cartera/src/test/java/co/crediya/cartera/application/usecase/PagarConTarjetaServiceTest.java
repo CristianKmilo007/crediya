@@ -3,6 +3,7 @@ package co.crediya.cartera.application.usecase;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -49,6 +50,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -467,21 +469,136 @@ class PagarConTarjetaServiceTest {
     // ---- Intento pendiente de la cuota ----
 
     @Test
-    @DisplayName("página de pago abierta: 409 PAGINA_DE_PAGO_ABIERTA con la hora en que vence, sin buscar la tarjeta ni cobrar")
-    void paginaAbierta() {
-        // Creado hace 10 minutos (17:50 en Bogotá) y con una vigencia de 60: la página cierra a las 18:50.
+    @DisplayName("página abierta que la pasarela cierra: el intento viejo queda RECHAZADO y la tarjeta se cobra una vez en un intento nuevo")
+    void paginaAbiertaSeCierraYSeCobra() {
         IntentoPago pagina = intentoDePagina(Duration.ofMinutes(10));
         when(pasarela.consultarCobro(pagina.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.cerrarPagina("chk1")).thenReturn(true);
+        tarjetaExiste();
+        cobroResponde(Resultado.COMPLETADO, "ch1", null, null);
+
+        PagoEnLinea pago = pagar();
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+        assertThat(pago.intentoId()).isNotEqualTo(pagina.id());
+        assertThat(pagina.estado()).isEqualTo(EstadoIntentoPago.RECHAZADO);
+        assertThat(pagina.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_PAGINA_CERRADA);
+        assertThat(intentos.intentos).hasSize(2);
+        verify(tarjetas, times(1)).cobrarConTarjeta(any(), any());
+        verify(publicador, times(1)).publicar(any());
+        // Primera consulta, cierre, segunda consulta y solo entonces el cobro.
+        InOrder orden = inOrder(pasarela, tarjetas);
+        orden.verify(pasarela).consultarCobro(pagina.id());
+        orden.verify(pasarela).cerrarPagina("chk1");
+        orden.verify(pasarela).consultarCobro(pagina.id());
+        orden.verify(tarjetas).cobrarConTarjeta(any(), any());
+    }
+
+    @Test
+    @DisplayName("página abierta cuyo último intento con tarjeta falló (PENDIENTE con motivo): también se cierra")
+    void paginaConUnFalloSeCierra() {
+        IntentoPago pagina = intentoDePagina(Duration.ofMinutes(10));
+        when(pasarela.consultarCobro(pagina.id()))
+                .thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, "Fondos insuficientes"));
+        when(pasarela.cerrarPagina("chk1")).thenReturn(true);
+        tarjetaExiste();
+        cobroResponde(Resultado.COMPLETADO, "ch1", null, null);
+
+        PagoEnLinea pago = pagar();
+
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+        assertThat(pagina.motivo()).isEqualTo(AplicarResultadoCobroService.MOTIVO_PAGINA_CERRADA);
+    }
+
+    @Test
+    @DisplayName("la pasarela no permite cerrar la página y no hay cobros: 409 PAGINA_DE_PAGO_ABIERTA sin cobrar la tarjeta")
+    void paginaQueNoSePuedeCerrar() {
+        // Creado hace 10 minutos (17:50 en Bogotá) y con una vigencia de 60: la página vence a las 18:50.
+        IntentoPago pagina = intentoDePagina(Duration.ofMinutes(10));
+        when(pasarela.consultarCobro(pagina.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.cerrarPagina("chk1")).thenReturn(false);
 
         assertThatThrownBy(this::pagar).isInstanceOf(ConflictoDeEstadoException.class)
-                .hasMessage("Tiene abierta una página de pago de Openpay para esta cuota hasta el 21 de diciembre "
-                        + "a las 6:50 p. m. Termine el pago allí o espere a que venza para pagar con una tarjeta "
-                        + "guardada.")
+                .hasMessage("Openpay no permitió cerrar la página de pago que esta cuota tiene abierta. Elija «Otro "
+                        + "medio de pago» para terminar el pago allí, o intente de nuevo después del 21 de diciembre "
+                        + "a las 6:50 p. m.")
                 .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.PAGINA_DE_PAGO_ABIERTA);
 
         verify(tarjetas, never()).buscarTarjeta(any(), any());
         verify(tarjetas, never()).cobrarConTarjeta(any(), any());
         assertThat(pagina.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+    }
+
+    @Test
+    @DisplayName("un pago que entró antes del cierre (APROBADO): se devuelve ese pago y la tarjeta no se cobra")
+    void pagoAprobadoAlCerrar() {
+        IntentoPago pagina = intentoDePagina(Duration.ofMinutes(10));
+        when(pasarela.consultarCobro(pagina.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null),
+                new ResultadoCobro(EstadoCobro.APROBADO, null));
+        when(pasarela.cerrarPagina("chk1")).thenReturn(false);
+
+        PagoEnLinea pago = pagar();
+
+        assertThat(pago.intentoId()).isEqualTo(pagina.id());
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.APROBADO);
+        assertThat(credito.cuotas().get(0).estaPagada()).isTrue();
+        verify(tarjetas, never()).cobrarConTarjeta(any(), any());
+        verify(publicador, times(1)).publicar(any());
+    }
+
+    @Test
+    @DisplayName("un pago en marcha que aparece al cerrar (EN_PROCESO): se devuelve sin URL y la tarjeta no se cobra")
+    void pagoEnMarchaAlCerrar() {
+        IntentoPago pagina = intentoDePagina(Duration.ofMinutes(10));
+        when(pasarela.consultarCobro(pagina.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null),
+                new ResultadoCobro(EstadoCobro.EN_PROCESO, null));
+        when(pasarela.cerrarPagina("chk1")).thenReturn(true);
+
+        PagoEnLinea pago = pagar();
+
+        assertThat(pago.intentoId()).isEqualTo(pagina.id());
+        assertThat(pago.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(pago.urlPago()).isNull();
+        assertThat(pagina.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        verify(tarjetas, never()).cobrarConTarjeta(any(), any());
+    }
+
+    @Test
+    @DisplayName("la pasarela falla al cerrar la página: se propaga el error, el intento sigue PENDIENTE y no se cobra")
+    void falloAlCerrarLaPagina() {
+        IntentoPago pagina = intentoDePagina(Duration.ofMinutes(10));
+        when(pasarela.consultarCobro(pagina.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        when(pasarela.cerrarPagina("chk1")).thenThrow(new PasarelaNoDisponibleException());
+
+        assertThatThrownBy(this::pagar).isInstanceOf(PasarelaNoDisponibleException.class);
+
+        assertThat(pagina.estado()).isEqualTo(EstadoIntentoPago.PENDIENTE);
+        assertThat(intentos.intentos).hasSize(1);
+        verify(tarjetas, never()).cobrarConTarjeta(any(), any());
+    }
+
+    @Test
+    @DisplayName("la cuota se pagó mientras se cerraba la página: 409 CUOTA_YA_PAGADA y la tarjeta no se cobra")
+    void cuotaPagadaMientrasSeCerraba() {
+        IntentoPago pagina = intentoDePagina(Duration.ofMinutes(10));
+        when(pasarela.consultarCobro(pagina.id())).thenReturn(new ResultadoCobro(EstadoCobro.PENDIENTE, null));
+        // Lo que devolverá la siguiente lectura: el mismo crédito, con la cuota pagada por otra petición. Es otro
+        // objeto a propósito, para que solo una segunda lectura lo vea.
+        Credito pagado = Credito.desembolsar(credito.id(), new SolicitudId(UUID.randomUUID()), CLIENTE,
+                Dinero.pesos(10_000_000), 12, TasaInteres.deTexto("24.50"), CUOTA,
+                Instant.parse("2026-12-01T10:00:00Z"));
+        pagado.aplicarPago(1, AHORA);
+        when(pasarela.cerrarPagina("chk1")).thenAnswer(invocacion -> {
+            when(creditos.buscarPorId(credito.id())).thenReturn(Optional.of(pagado));
+            return true;
+        });
+        tarjetaExiste();
+
+        assertThatThrownBy(this::pagar).isInstanceOf(CrediYaException.class)
+                .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.CUOTA_YA_PAGADA);
+
+        assertThat(intentos.intentos).hasSize(1);
+        verify(tarjetas, never()).cobrarConTarjeta(any(), any());
     }
 
     @Test
