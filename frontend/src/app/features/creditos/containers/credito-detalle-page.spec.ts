@@ -915,7 +915,7 @@ describe('CreditoDetallePage', () => {
         expect(dialogo).toContain('tarjeta (crédito o débito)');
         expect(dialogo).toContain('PSE (cuenta de ahorros o corriente)');
         expect(dialogo).toContain('efectivo en una tienda');
-        expect(dialogo).toContain('nunca le pide datos de tarjeta ni de cuenta');
+        expect(dialogo).toContain('Los datos de su tarjeta o de su cuenta los recibe Openpay, nunca CrediYa.');
         expect(dialogo).not.toContain('formulario');
         expect(dialogo).toContain('ambiente de pruebas');
         expect(dialogo).toContain('no se cobra dinero real');

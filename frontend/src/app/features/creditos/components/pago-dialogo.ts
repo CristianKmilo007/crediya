@@ -26,8 +26,9 @@ import { EstadoPagoTarjeta, PagoTarjetasComponent } from './pago-tarjetas';
  * Dos modos, según la pasarela activa en cartera (`pasarela`):
  *  - `simulada` (por defecto): el texto y el botón de siempre; el pago se registra directamente;
  *  - `openpay`: explica que se llevará al cliente a la página de pago segura de Openpay, donde elige cómo pagar
- *    (tarjeta crédito o débito, PSE desde una cuenta de ahorros o corriente, o efectivo en una tienda), que
- *    CrediYa nunca pide datos de tarjeta ni de cuenta, que es el ambiente de pruebas (no se cobra dinero real) y
+ *    (tarjeta crédito o débito, PSE desde una cuenta de ahorros o corriente, o efectivo en una tienda), que los
+ *    datos de la tarjeta o de la cuenta los recibe Openpay y nunca CrediYa (también los de "Mis tarjetas", que
+ *    Openpay.js envía directo a Openpay), que es el ambiente de pruebas (no se cobra dinero real) y
  *    que Openpay Colombia solo acepta pesos enteros: si la cuota tiene centavos, el cobro se redondea hacia arriba
  *    y se muestra junto al valor de la cuota. En este modo el botón dice "Continuar a Openpay" y, si algo falla,
  *    `error` se muestra aquí y el botón permite reintentar.
@@ -55,8 +56,9 @@ import { EstadoPagoTarjeta, PagoTarjetasComponent } from './pago-tarjetas';
           <z-alert-dialog-description>
             Lo llevaremos a la página de pago segura de Openpay para que usted pague la cuota
             {{ numero() }}. Allí elige cómo pagar: con tarjeta (crédito o débito), con PSE (cuenta de
-            ahorros o corriente) o en efectivo en una tienda. CrediYa nunca le pide datos de tarjeta
-            ni de cuenta. Es el ambiente de pruebas de Openpay: no se cobra dinero real.
+            ahorros o corriente) o en efectivo en una tienda. Los datos de su tarjeta o de su cuenta
+            los recibe Openpay, nunca CrediYa. Es el ambiente de pruebas de Openpay: no se cobra
+            dinero real.
           </z-alert-dialog-description>
         } @else {
           <z-alert-dialog-description>

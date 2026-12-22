@@ -180,7 +180,7 @@ describe('CreditoDetallePage: pagar con una tarjeta guardada', () => {
       // La opción de la página de Openpay sigue, separada por un "o".
       expect(boton('Continuar a Openpay')).toBeDefined();
       expect(panel()!.querySelector('[role=separator]')?.textContent).toContain('o');
-      expect(plano(panel())).toContain('nunca le pide datos de tarjeta ni de cuenta');
+      expect(plano(panel())).toContain('Los datos de su tarjeta o de su cuenta los recibe Openpay, nunca CrediYa.');
       // La sección tiene su formulario (para el dispositivo) y una región aria-live siempre presente.
       expect(panel()!.querySelector('form#formulario-pago-tarjeta')).not.toBeNull();
       expect(panel()!.querySelector('[data-testid=aviso-tarjeta][aria-live=polite]')).not.toBeNull();
