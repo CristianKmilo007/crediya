@@ -199,12 +199,20 @@ jobs:
             echo "  ConnectTimeout 10"
           } > ~/.ssh/config
 
+      # La IP va en el nombre del paso siguiente: se ve en la página de la ejecución
+      # apenas empieza, sin abrir el registro.
+      - name: Averiguar la IP de este runner
+        id: runner
+        run: |
+          ip="$(curl -s -m 10 https://checkip.amazonaws.com || true)"
+          if ! [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then ip="desconocida"; fi
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+
       # Hasta 15 intentos (unos 5 minutos): da tiempo a que sshd arranque tras
       # encender la instancia y a que usted permita la IP de este runner en el puerto
       # 22 del grupo de seguridad.
-      - name: Esperar a que SSH responda
+      - name: Esperar a que SSH responda (IP de este runner - ${{ steps.runner.outputs.ip }})
         run: |
-          echo "IP de este runner: $(curl -s -m 10 https://checkip.amazonaws.com || echo desconocida)"
           for intento in $(seq 1 15); do
             if ssh crediya-ec2 true; then
               echo "SSH responde (intento $intento)."
