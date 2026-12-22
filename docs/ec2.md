@@ -58,12 +58,14 @@ elija otra región.
 | Puerto | Origen | Para qué |
 |---|---|---|
 | **22** (SSH) | Ver la nota | Conectarse y que GitHub despliegue |
-| **80** (HTTP) | **My IP**, o **Anywhere** durante una demostración compartida | Abrir la aplicación |
+| **80** (HTTP) | **My IP** | Abrir la aplicación desde su equipo. Para compartirla use el link con https (paso 10), no abra este puerto |
 
 **Nota sobre el puerto 22.** SSH acepta solo llave (sin contraseña). Los
-runners de GitHub no tienen IP fija, así que **durante un despliegue el puerto 22
-debe estar abierto a `0.0.0.0/0`**. El resto del tiempo restrínjalo a **My IP**
-(EC2 > Security Groups > Edit inbound rules). La alternativa de producción es
+runners de GitHub no tienen IP fija, así que **el puerto 22 debe abrirse durante
+cada despliegue**. El paso *Esperar a que SSH responda* muestra la IP del runner y
+espera unos 5 minutos: agregue una regla solo para esa IP (`<IP>/32`) en EC2 >
+Security Groups > Edit inbound rules, y quítela al terminar. El resto del tiempo
+deje el puerto restringido a **My IP**. La alternativa de producción es
 **AWS Systems Manager (SSM) Run Command con OIDC de GitHub**: no abre ningún
 puerto, pero exige configurar roles de IAM y queda fuera de esta demostración.
 
@@ -146,8 +148,15 @@ Así ninguna otra rama ni flujo puede leerlos.
 |---|---|---|
 | Secret | `EC2_SSH_KEY` | Todo el contenido de `crediya.pem`, con las líneas `BEGIN` y `END` |
 | Secret | `EC2_HOST_KEY` | La línea `ssh-ed25519 AAAA…` que imprimió `bootstrap.sh` (opcional, muy recomendado: sin ella el flujo confía en la primera llave que vea) |
+| Secret | `OPENPAY_MERCHANT_ID` | Identificador del comercio en Openpay |
+| Secret | `OPENPAY_PRIVATE_KEY` | Llave privada de Openpay (`sk_…`) |
+| Secret | `OPENPAY_PUBLIC_KEY` | Llave pública (`pk_…`); sin ella no se pueden guardar tarjetas |
 | Variable | `EC2_HOST` | La IP pública (cambia en cada encendido; ver paso 9) |
 | Variable | `EC2_USER` | `ubuntu` (es el valor por defecto) |
+
+Las tres llaves de Openpay se pueden copiar del archivo `.env` con un solo comando:
+vea [`pagos-openpay.md`](pagos-openpay.md), "Kubernetes". Sin las dos primeras, el
+flujo se detiene antes de tocar la instancia.
 
 **6.3. Registro de imágenes.** No hay secretos de repositorio que crear: `cd.yml`
 publica con el `GITHUB_TOKEN` y la instancia descarga imágenes públicas. Solo
@@ -164,7 +173,8 @@ confianza en el primer uso, que no detecta una suplantación.
    imágenes. Anote la etiqueta: son los 7 primeros caracteres del commit.
 2. *Actions > Deploy EC2 > Run workflow*: escriba la etiqueta (y el host si
    `EC2_HOST` está vacío o cambió). Apruebe el entorno cuando se lo pida. El flujo
-   espera hasta 1 minuto a que SSH responda (útil justo después de encender).
+   espera unos 5 minutos a que SSH responda: es el momento de permitir la IP del
+   runner en el puerto 22 (paso 4).
 3. El flujo aplica los manifiestos por SSH y espera a que cada pieza esté lista
    (hasta 5 minutos por pieza; la primera vez la JVM tarda).
 
@@ -194,11 +204,42 @@ confianza en el primer uso, que no detecta una suplantación.
   fracción mínima). No use *Terminate*: borraría la instancia y sus datos.
 - **La IP pública cambia en cada encendido.** Actualice la variable `EC2_HOST`
   (del entorno `ec2`) o escriba el host al lanzar *Deploy EC2*. El secreto
-  `EC2_HOST_KEY` no cambia: la llave del servidor persiste. (Una Elastic IP la fija, pero cobra
-  si queda sin usar.)
+  `EC2_HOST_KEY` no cambia: la llave del servidor persiste. El link con https
+  (paso 10) tampoco cambia, porque usa la IP privada.
 - Tras encender, k3s arranca solo y los pods vuelven con sus datos. Si no tuvo
   que cambiar de imágenes, no hace falta volver a desplegar.
 - Cierre el puerto 22 a **My IP** cuando no despliegue.
 - **Nunca pulse "Upgrade plan"** y revise de vez en cuando *Billing > Credits*.
 - Para cambiar las claves de PostgreSQL o RabbitMQ después del primer arranque,
   lea la advertencia de `infra/k8s/README.md`: no basta con cambiar el Secret.
+
+## 10. Link público con https
+
+La IP pública cambia en cada encendido y abre sin https, así que no sirve para
+compartir la aplicación. La plantilla de CloudFormation
+[`infra/ec2/enlace-https.yaml`](../infra/ec2/enlace-https.yaml) crea una dirección
+fija, `https://<id>.execute-api.us-east-1.amazonaws.com`, que llega a la instancia
+por la red privada de AWS. El puerto 80 no se abre a internet.
+
+1. En *EC2 > Instances* seleccione la instancia y copie estos datos: *VPC ID*,
+   *Subnet ID* y *Private IPv4 address* (pestaña *Networking*), y el grupo de
+   seguridad (pestaña *Security*).
+2. En *CloudFormation > Create stack > With new resources* elija *Upload a template
+   file* y suba `infra/ec2/enlace-https.yaml`.
+3. Escriba el nombre `crediya-enlace`, complete los cuatro datos y avance hasta
+   *Submit*. Tarda unos 3 minutos.
+4. La dirección aparece en la pestaña *Outputs*, en `Link`.
+5. Póngala en `PAGOS_URL_RETORNO`, en `infra/k8s/overlays/ec2/kustomization.yaml`:
+   es adonde Openpay devuelve al cliente después de pagar.
+
+Qué debe saber:
+
+- **Responde solo con la instancia encendida.** Apagada, muestra `Service
+  Unavailable`. Al encenderla, espere unos 3 minutos a que arranquen los servicios.
+- **No cambia** al apagar y encender. Cambia si borra la pila de CloudFormation.
+- **Costo:** US$1 por millón de peticiones y US$0,10 al mes. El link acepta 20
+  peticiones por segundo en promedio, para que un abuso no gaste el crédito.
+- **Límite conocido:** la instancia ve a todos los visitantes del link con la misma
+  IP, así que comparten el cupo de 120 simulaciones por minuto.
+- **Para quitarlo:** *CloudFormation > crediya-enlace > Delete*. También quita la
+  regla que agregó al grupo de seguridad de la instancia.

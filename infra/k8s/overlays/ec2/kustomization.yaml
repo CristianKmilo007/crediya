@@ -8,6 +8,7 @@
 #   - Un Ingress de Traefik (el que trae k3s) publica la web en el puerto 80.
 #   - nginx confía en X-Forwarded-For solo si viene de un pod de k3s.
 #   - El límite de simulaciones por minuto es más alto.
+#   - Las cuotas se pagan con Openpay (modo de pruebas).
 #
 # El despliegue (deploy.yml) fija la etiqueta, y el nombre completo a partir del
 # repositorio, con:
@@ -57,3 +58,10 @@ configMapGenerator:
       # solo si la conexión viene de ahí. Un cliente no puede falsificar su IP:
       # se toma la primera dirección no confiable contando desde la derecha.
       - CREDIYA_REAL_IP_FROM=10.42.0.0/16
+      # Pago de cuotas con Openpay. Las llaves NO van aquí: deploy.yml las toma de
+      # los secretos del entorno "ec2" de GitHub y las guarda en crediya-secrets.
+      - PAGOS_PASARELA=openpay
+      # Adonde Openpay devuelve al cliente después de pagar: el link público con
+      # https que crea infra/ec2/enlace-https.yaml, sin barra final. Si crea otro
+      # enlace, cambie esta dirección.
+      - PAGOS_URL_RETORNO=https://w3a79yycm8.execute-api.us-east-1.amazonaws.com

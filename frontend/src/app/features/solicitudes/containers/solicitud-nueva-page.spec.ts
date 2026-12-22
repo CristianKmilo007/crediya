@@ -95,7 +95,7 @@ describe('SolicitudNuevaPage', () => {
   describe('prellenado', () => {
     it('toma monto y plazo de la query string y calcula la cuota con esos valores', () => {
       abrir('5000000', '12');
-      expect(campo('solicitud-monto').value).toBe('5000000');
+      expect(campo('solicitud-monto').value).toBe('5.000.000');
       expect(campo('solicitud-plazo').value).toBe('12');
       expect(campo('solicitud-ingresos').value).toBe('');
 
@@ -151,12 +151,21 @@ describe('SolicitudNuevaPage', () => {
       expect(texto()).toContain('El plazo debe estar entre 6 y 60 meses.');
     });
 
-    it('pide valores enteros para el monto y el plazo', () => {
+    it('deja solo números en los tres campos y los envía sin los puntos de miles', () => {
       abrir();
-      escribir('solicitud-monto', '1500000.5');
-      escribir('solicitud-plazo', '12.5');
-      expect(texto()).toContain('Ingrese el monto en pesos, sin decimales.');
-      expect(texto()).toContain('Ingrese el plazo en meses completos, sin decimales.');
+      escribir('solicitud-monto', '$1.500.000,00');
+      escribir('solicitud-plazo', '12e');
+      escribir('solicitud-ingresos', '-3000000');
+      expect(campo('solicitud-monto').value).toBe('1.500.000');
+      expect(campo('solicitud-plazo').value).toBe('12');
+      expect(campo('solicitud-ingresos').value).toBe('3.000.000');
+
+      enviar();
+      expect(backend.expectOne('/api/solicitudes').request.body).toEqual({
+        monto: 1_500_000,
+        plazoMeses: 12,
+        ingresosMensuales: 3_000_000,
+      });
     });
 
     it('marca el campo inválido para los lectores de pantalla', () => {

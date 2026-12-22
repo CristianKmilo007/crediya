@@ -1,62 +1,37 @@
 import { TestBed } from '@angular/core/testing';
 import { NonNullableFormBuilder } from '@angular/forms';
 
-import { aNumero, aTexto, crearFormularioSolicitud, mensajeDeError } from './solicitud-form';
+import { crearFormularioSolicitud, mensajeDeError } from './solicitud-form';
 
 describe('formulario de solicitud', () => {
-  it('convierte entre el texto del campo y el número', () => {
-    expect(aNumero('5000000')).toBe(5_000_000);
-    expect(aNumero(' 12 ')).toBe(12);
-    expect(aNumero('')).toBeNull();
-    expect(aNumero('   ')).toBeNull();
-    expect(aNumero('abc')).toBeNull();
-    expect(aTexto(24)).toBe('24');
-    expect(aTexto(null)).toBe('');
-  });
+  function crear() {
+    return crearFormularioSolicitud(TestBed.inject(NonNullableFormBuilder));
+  }
 
-  it('empieza vacío e inválido y valida los textos como números', () => {
-    const form = TestBed.runInInjectionContext(() =>
-      crearFormularioSolicitud(TestBed.inject(NonNullableFormBuilder)),
-    );
+  it('empieza vacío e inválido y valida los textos con puntos de miles como números', () => {
+    const form = crear();
     expect(form.invalid).toBe(true);
-    form.setValue({ monto: '10000000', plazoMeses: '24', ingresosMensuales: '3000000.50' });
+    form.setValue({ monto: '10.000.000', plazoMeses: '24', ingresosMensuales: '3.000.000' });
     expect(form.valid).toBe(true);
-
-    form.controls.monto.setValue('1500000.5');
-    expect(mensajeDeError('monto', form.controls.monto)).toBe(
-      'Ingrese el monto en pesos, sin decimales.',
-    );
-    form.controls.plazoMeses.setValue('61');
-    expect(mensajeDeError('plazoMeses', form.controls.plazoMeses)).toContain('entre 6 y 60 meses');
-    form.controls.ingresosMensuales.setValue('0');
-    expect(mensajeDeError('ingresosMensuales', form.controls.ingresosMensuales)).toContain(
-      'mayores que cero',
-    );
   });
 
-  it('los ingresos admiten hasta 2 decimales, como el @Digits del backend', () => {
-    const form = TestBed.runInInjectionContext(() =>
-      crearFormularioSolicitud(TestBed.inject(NonNullableFormBuilder)),
-    );
-    const ingresos = form.controls.ingresosMensuales;
-
-    for (const valido of ['3000000', '3000000.5', '3000000.50', '0.07', '1234567.89']) {
-      ingresos.setValue(valido);
-      expect(mensajeDeError('ingresosMensuales', ingresos), valido).toBeNull();
-    }
-    for (const invalido of ['3000000.505', '0.015', '1234567.891']) {
-      ingresos.setValue(invalido);
-      expect(mensajeDeError('ingresosMensuales', ingresos), invalido).toBe(
-        'Ingrese los ingresos con máximo dos decimales.',
-      );
-    }
+  it.each([
+    ['monto', '1.000.000', '999.999'],
+    ['monto', '50.000.000', '50.000.001'],
+    ['plazoMeses', '6', '5'],
+    ['plazoMeses', '60', '61'],
+    ['ingresosMensuales', '1', '0'],
+    ['ingresosMensuales', '9.999.999.999.999', '10.000.000.000.000'],
+  ] as const)('%s admite %s y rechaza %s', (campo, dentro, fuera) => {
+    const control = crear().controls[campo];
+    control.setValue(dentro);
+    expect(mensajeDeError(campo, control)).toBeNull();
+    control.setValue(fuera);
+    expect(mensajeDeError(campo, control)).toMatch(/entre|mayores que cero|no pueden superar/);
   });
 
-  it('un campo válido no tiene mensaje de error', () => {
-    const form = TestBed.runInInjectionContext(() =>
-      crearFormularioSolicitud(TestBed.inject(NonNullableFormBuilder)),
-    );
-    form.controls.monto.setValue('2000000');
-    expect(mensajeDeError('monto', form.controls.monto)).toBeNull();
+  it('un campo vacío pide el dato', () => {
+    const { monto } = crear().controls;
+    expect(mensajeDeError('monto', monto)).toBe('Ingrese el monto que necesita.');
   });
 });

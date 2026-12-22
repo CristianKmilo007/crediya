@@ -11,8 +11,9 @@
 #      el servidor).
 #   1. Ajusta el overlay "ec2" para usar esas imágenes (kustomize edit set image).
 #   2. Renderiza los manifiestos en el runner (kubectl kustomize).
-#   3. Los aplica en la instancia por SSH (kubectl apply) y espera a que cada
-#      Deployment y StatefulSet termine de actualizarse.
+#   3. Guarda las llaves de Openpay en el Secret del cluster.
+#   4. Aplica los manifiestos en la instancia por SSH (kubectl apply) y espera a que
+#      cada Deployment y StatefulSet termine de actualizarse.
 #
 # Requisitos previos: haber ejecutado infra/ec2/bootstrap.sh en la instancia y
 # configurado los secretos y variables de docs/ec2.md. Las imágenes deben ser
@@ -20,13 +21,14 @@
 #
 # Solo corre desde main: el entorno "ec2" admite únicamente esa rama (política
 # de ramas de despliegue) y el primer paso rechaza cualquier otra referencia.
-# EC2_SSH_KEY, EC2_HOST_KEY, EC2_HOST y EC2_USER pertenecen al entorno "ec2", no
-# al repositorio: ninguna otra rama o flujo puede leerlos.
+# EC2_SSH_KEY, EC2_HOST_KEY, EC2_HOST, EC2_USER y las llaves OPENPAY_* pertenecen al
+# entorno "ec2", no al repositorio: ninguna otra rama o flujo puede leerlos.
 #
-# Seguridad: los runners de GitHub no tienen IP fija, así que mientras se
-# despliega el puerto 22 de la instancia debe aceptar conexiones de cualquier
-# origen (solo con llave, sin contraseña). El entorno "ec2" permite exigir una
-# aprobación manual. La alternativa de producción es AWS SSM con OIDC.
+# Seguridad: los runners de GitHub no tienen IP fija, así que el puerto 22 de la
+# instancia debe abrirse mientras se despliega. El flujo muestra la IP del runner y
+# espera hasta 5 minutos: lo mejor es permitir solo esa IP y quitar la regla al
+# terminar. SSH acepta solo llave, sin contraseña. El entorno "ec2" permite exigir
+# una aprobación manual. La alternativa de producción es AWS SSM con OIDC.
 # =====================================================================
 name: Deploy EC2
 
@@ -88,6 +90,10 @@ jobs:
         env:
           # Solo se comprueba que no esté vacía; nunca se imprime.
           SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          # De las llaves de Openpay solo se revisa que estén y cómo empiezan.
+          OPENPAY_MERCHANT_ID: ${{ secrets.OPENPAY_MERCHANT_ID }}
+          OPENPAY_PRIVATE_KEY: ${{ secrets.OPENPAY_PRIVATE_KEY }}
+          OPENPAY_PUBLIC_KEY: ${{ secrets.OPENPAY_PUBLIC_KEY }}
         run: |
           fallo=0
           if ! [[ "$TAG" =~ ^[A-Za-z0-9._-]{1,128}$ ]]; then
@@ -106,6 +112,19 @@ jobs:
           fi
           if [ -z "$HOST_KEY" ]; then
             echo "::warning::No hay secreto EC2_HOST_KEY: se usará ssh-keyscan (confianza en el primer uso). Vea docs/ec2.md."
+          fi
+          # El overlay ec2 usa PAGOS_PASARELA=openpay: sin estas dos llaves, cartera
+          # no arranca. Es mejor detenerse aquí, antes de tocar el servidor.
+          if [ -z "$OPENPAY_MERCHANT_ID" ]; then
+            echo "::error::Falta el secreto OPENPAY_MERCHANT_ID del entorno ec2. Vea docs/pagos-openpay.md."; fallo=1
+          fi
+          if [[ "$OPENPAY_PRIVATE_KEY" != sk_* ]]; then
+            echo "::error::Falta el secreto OPENPAY_PRIVATE_KEY del entorno ec2, o no empieza por sk_. Vea docs/pagos-openpay.md."; fallo=1
+          fi
+          if [ -z "$OPENPAY_PUBLIC_KEY" ]; then
+            echo "::warning::No hay secreto OPENPAY_PUBLIC_KEY: se podrá pagar, pero no guardar tarjetas."
+          elif [[ "$OPENPAY_PUBLIC_KEY" != pk_* ]]; then
+            echo "::error::OPENPAY_PUBLIC_KEY debe empezar por pk_ (es la llave pública, no la privada)."; fallo=1
           fi
           exit "$fallo"
 
@@ -180,16 +199,26 @@ jobs:
             echo "  ConnectTimeout 10"
           } > ~/.ssh/config
 
-      # Tras encender la instancia, sshd puede tardar un poco en responder:
-      # hasta 6 intentos, separados por 10 segundos.
-      - name: Esperar a que SSH responda
+      # La IP va en el nombre del paso siguiente: se ve en la página de la ejecución
+      # apenas empieza, sin abrir el registro.
+      - name: Averiguar la IP de este runner
+        id: runner
         run: |
-          for intento in 1 2 3 4 5 6; do
+          ip="$(curl -s -m 10 https://checkip.amazonaws.com || true)"
+          if ! [[ "$ip" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; then ip="desconocida"; fi
+          echo "ip=$ip" >> "$GITHUB_OUTPUT"
+
+      # Hasta 15 intentos (unos 5 minutos): da tiempo a que sshd arranque tras
+      # encender la instancia y a que usted permita la IP de este runner en el puerto
+      # 22 del grupo de seguridad.
+      - name: Esperar a que SSH responda (IP de este runner - ${{ steps.runner.outputs.ip }})
+        run: |
+          for intento in $(seq 1 15); do
             if ssh crediya-ec2 true; then
               echo "SSH responde (intento $intento)."
               exit 0
             fi
-            echo "SSH aún no responde (intento $intento de 6)."
+            echo "SSH aún no responde (intento $intento de 15)."
             sleep 10
           done
           echo "::error::No fue posible conectar por SSH. Revise que la instancia esté encendida, el puerto 22 abierto y el host correcto."
@@ -213,12 +242,36 @@ jobs:
           # revisarlos en la salida de la ejecución.
           awk '/^[[:space:]]*(-[[:space:]]+)?image:/ {print $NF}' "$RUNNER_TEMP/manifiestos.yaml" | sort -u
 
+      # Las llaves viajan por la entrada estándar de SSH, nunca en la línea de
+      # comandos (otros procesos podrían verla). Se agregan a crediya-secrets sin
+      # tocar el resto, porque allí también están las claves de PostgreSQL y RabbitMQ.
+      # "cat |" es necesario: la entrada de una sesión SSH puede ser un socket, y un
+      # socket no se puede abrir como /dev/stdin.
+      - name: Guardar las llaves de Openpay en el cluster
+        env:
+          OPENPAY_MERCHANT_ID: ${{ secrets.OPENPAY_MERCHANT_ID }}
+          OPENPAY_PRIVATE_KEY: ${{ secrets.OPENPAY_PRIVATE_KEY }}
+          OPENPAY_PUBLIC_KEY: ${{ secrets.OPENPAY_PUBLIC_KEY }}
+        run: |
+          set -o pipefail
+          jq -n '{stringData: (
+            {OPENPAY_MERCHANT_ID: env.OPENPAY_MERCHANT_ID,
+             OPENPAY_PRIVATE_KEY: env.OPENPAY_PRIVATE_KEY,
+             OPENPAY_PUBLIC_KEY: env.OPENPAY_PUBLIC_KEY} | map_values(gsub("\\s"; "")))}' |
+            ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; cat | kubectl -n crediya patch secret crediya-secrets --type merge --patch-file /dev/stdin'
+
       # En una sesión SSH no interactiva no se carga .bashrc, así que
       # KUBECONFIG se fija a mano. El YAML viaja por la entrada estándar.
+      # Un pod lee el Secret solo al arrancar: si cartera no se iba a actualizar por otro
+      # motivo, se reinicia para que tome las llaves.
       - name: Aplicar en la instancia
         run: |
           ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; kubectl apply -f -' < infra/k8s/namespace.yaml
-          ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; kubectl apply -f -' < "$RUNNER_TEMP/manifiestos.yaml"
+          aplicado="$(ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; kubectl apply -f -' < "$RUNNER_TEMP/manifiestos.yaml")"
+          echo "$aplicado"
+          if [[ "$aplicado" == *"deployment.apps/cartera unchanged"* ]]; then
+            ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; kubectl -n crediya rollout restart deployment/cartera'
+          fi
 
       # Espera hasta 5 minutos por cada pieza. Si alguna falla, muestra el
       # estado de los pods para ver el motivo (ImagePullBackOff, CrashLoop...).

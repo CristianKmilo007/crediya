@@ -196,8 +196,9 @@ recarga la página. Tras cambiar de modo, recargue (F5) antes de probar.
   - `OPENPAY_URL_BASE=https://sandbox-api.openpay.co`.
 - **Overlay `local`** (`infra/k8s/overlays/local/kustomization.yaml`):
   `PAGOS_URL_RETORNO=http://localhost:30080`, la dirección del NodePort de la web.
-- **Overlay `ec2`** no define `PAGOS_URL_RETORNO`. Si activa Openpay allí, agregue
-  esa clave al ConfigMap con la dirección pública del sitio.
+- **Overlay `ec2`** (`infra/k8s/overlays/ec2/kustomization.yaml`):
+  `PAGOS_PASARELA=openpay` y `PAGOS_URL_RETORNO` con el link público con https
+  ([`ec2.md`](ec2.md), paso 10).
 - **Secret** `crediya-secrets`: las claves `OPENPAY_MERCHANT_ID`,
   `OPENPAY_PRIVATE_KEY` y, para guardar tarjetas, `OPENPAY_PUBLIC_KEY`, que
   cartera recibe por `envFrom`. En
@@ -207,6 +208,15 @@ recarga la página. Tras cambiar de modo, recargue (F5) antes de probar.
 
 Para activar Openpay en Kubernetes cambie `PAGOS_PASARELA` a `openpay` en el
 ConfigMap (o en un parche del overlay) y reinicie el Deployment de cartera.
+
+**Llaves en EC2.** No se copian a mano en el servidor: se guardan como secretos del
+entorno `ec2` de GitHub y *Deploy EC2* las agrega a `crediya-secrets`. Este comando
+las toma de su `.env` sin mostrarlas (necesita GitHub CLI, `gh`, con la sesión
+iniciada; ejecútelo en la raíz del repositorio):
+
+```powershell
+'OPENPAY_MERCHANT_ID','OPENPAY_PRIVATE_KEY','OPENPAY_PUBLIC_KEY' | ForEach-Object { $l = Select-String -Path .env -Pattern "^\s*$_\s*=\s*(\S.*?)\s*$" | Select-Object -Last 1; if ($l) { $l.Matches[0].Groups[1].Value.Trim("'`"") | gh secret set $_ --env ec2 } else { "Falta $_ en el archivo .env" } }
+```
 
 ## Cómo probarlo
 

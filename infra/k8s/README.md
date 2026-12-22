@@ -6,15 +6,15 @@ Manifiestos de Kubernetes con **kustomize**: una base común y dos overlays
 | Overlay | Dónde corre | Cómo se entra | Imágenes |
 |---|---|---|---|
 | `overlays/local` | Kubernetes de Docker Desktop | <http://localhost:30080> (NodePort) | `crediya/<nombre>:local`, las que construye Compose |
-| `overlays/ec2` | k3s en una instancia EC2 | puerto 80 de la instancia, por un Ingress de Traefik | GitHub Container Registry, paquetes públicos (`ghcr.io/cristiankmilo007/crediya/<nombre>`; `deploy.yml` pone la etiqueta) |
+| `overlays/ec2` | k3s en una instancia EC2 | puerto 80 de la instancia, por un Ingress de Traefik; también por el link https ([`docs/ec2.md`](../../docs/ec2.md), paso 10) | GitHub Container Registry, paquetes públicos (`ghcr.io/cristiankmilo007/crediya/<nombre>`; `deploy.yml` pone la etiqueta) |
 
 Todo vive en el namespace `crediya`. Dentro del cluster cada pieza se llama como
 en Compose (`postgres`, `redis`, `rabbitmq`, `solicitudes`, `cartera`,
 `notificaciones`, `web`).
 
-> En este repositorio no hay un cluster de pruebas: los manifiestos se validan
-> con `kubectl kustomize` (que los renderiza). La primera aplicación real es la
-> del flujo local de abajo.
+> El overlay `ec2` se aplicó el 20/12/2026 a un k3s real (EC2, un nodo). El
+> overlay `local` solo se ha renderizado con `kubectl kustomize`, sin aplicarlo
+> a un cluster.
 
 ## Flujo local (Docker Desktop)
 
@@ -141,6 +141,9 @@ paso. Lo que lleva este overlay:
   (lo configura el script de arranque con un `HelmChartConfig`).
 - `SIMULACION_LIMITE_POR_MINUTO=120`: si el balanceador de k3s ocultara las IP
   de los clientes, todos compartirían un solo cupo de 30 por minuto.
+- `PAGOS_PASARELA=openpay`: las cuotas se pagan con Openpay en modo de pruebas.
+- `PAGOS_URL_RETORNO`: el link público con https, adonde Openpay devuelve al
+  cliente después de pagar.
 
 Lo que el despliegue debe crear antes de `kubectl apply -k infra/k8s/overlays/ec2`:
 el namespace (`infra/k8s/namespace.yaml`) y `crediya-secrets`.
@@ -195,8 +198,9 @@ la imagen oficial de nginx): `frontend/nginx/default.conf.template` pasa por
 
 ## Limitaciones (aceptadas en la demostración)
 
-- **Sin TLS**: HTTP plano. En producción, certificados con cert-manager o un
-  balanceador con HTTPS.
+- **Sin TLS en el cluster**: el Ingress sirve HTTP plano. El link de API Gateway
+  da HTTPS al visitante, pero llega a la instancia en HTTP por la red privada.
+  En producción, certificados con cert-manager o un balanceador con HTTPS.
 - **Sin NetworkPolicies**: cualquier pod del cluster puede hablar con
   cualquier otro.
 - **Sin `readOnlyRootFilesystem`**: Tomcat, la JVM y nginx escriben en el
@@ -219,5 +223,5 @@ la imagen oficial de nginx): `frontend/nginx/default.conf.template` pasa por
 | `base/web.yaml` | Deployment y Service del nginx con la aplicación Angular. |
 | `base/init/01-crear-bases.sql` | Copia de `infra/docker/postgres/init/01-crear-bases.sql` (kustomize solo lee archivos de su carpeta); crea las tres bases la primera vez. |
 | `overlays/local/kustomization.yaml` | Imágenes `:local` y NodePort 30080. |
-| `overlays/ec2/kustomization.yaml` | Imágenes de GHCR, límite de simulaciones y rango de proxies de confianza. |
+| `overlays/ec2/kustomization.yaml` | Imágenes de GHCR, límite de simulaciones, rango de proxies de confianza y pago con Openpay. |
 | `overlays/ec2/ingress.yaml` | Ingress de Traefik hacia `web`. |

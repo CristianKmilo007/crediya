@@ -22,8 +22,8 @@ repositorio (en Linux o macOS use `./mvnw` en lugar de `.\mvnw.cmd`).
 | Integración (`*IT`) | Servicio real con PostgreSQL, Redis y RabbitMQ reales | `services/*/src/test/java/**/*IT.java` | Docker |
 | Frontend (Vitest) | Servicios HTTP, interceptors, guards, stores y pantallas | `frontend/src/**/*.spec.ts` | Node |
 | Prueba de humo | El flujo completo contra la pila en marcha | `scripts/smoke-test.ps1` | La pila (Compose o Kubernetes) |
-| Carga (JMeter) | Rendimiento y límite de peticiones de `GET /api/simulaciones` | `load-tests/` | JMeter y la pila (nunca ejecutada) |
-| CI | Todo lo anterior en cada cambio | `.github/workflows/ci.yml` | GitHub (nunca ejecutado) |
+| Carga (JMeter) | Rendimiento y límite de peticiones de `GET /api/simulaciones` | `load-tests/` | JMeter y la pila |
+| CI | Todo lo anterior en cada cambio | `.github/workflows/ci.yml` | GitHub |
 
 ## 1. Unitarias de dominio, de aplicación y de la capa web
 
@@ -125,10 +125,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-test.ps1 -Base
 corre en modo CLI, genera el informe HTML y **resume el JTL** (muestras, correctas,
 429, fallidas y tasa de error), con código de salida 1 si algo falló que no sea el
 límite (con `-ResumirJtl`, además, 4 si el archivo no existe y 5 si no se pudo
-resumir). **Nunca se ejecutó** (JMeter no está instalado aquí): solo se revisó el plan
-leyéndolo y se probó el resumen con archivos JTL hechos a mano. Por eso este
-documento **no da ninguna cifra de rendimiento**. Guía completa:
-[`load-tests/README.md`](../load-tests/README.md).
+resumir). Guía completa: [`load-tests/README.md`](../load-tests/README.md).
+
+Se ejecutó el 20/12/2026 con JMeter 5.6.3 en la máquina del autor, contra
+Compose y con el límite de simulaciones elevado: 10 usuarios durante 2 minutos,
+9.823 peticiones, 0 errores, p95 de 17 ms y unas 92 peticiones por segundo. **No
+es una cifra de capacidad**: ese ritmo lo limita la pausa del plan, no la
+aplicación. No se ha ejecutado contra EC2.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File load-tests/ejecutar.ps1
@@ -138,8 +141,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File load-tests/ejecutar.ps1 -Res
 
 ## 7. Trabajos de CI (`ci.yml`)
 
-Cuatro trabajos, en cada *push* y en pull requests de forks. **No se han ejecutado
-en GitHub**; sus comandos sí se probaron por separado en esta máquina.
+Cuatro trabajos, en cada *push* y en pull requests de forks. Corren en GitHub
+desde el 20/12/2026.
 
 | Trabajo | Qué hace |
 |---|---|

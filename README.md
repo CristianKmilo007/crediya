@@ -9,10 +9,17 @@ propia base de datos, un frontend Angular, eventos por RabbitMQ, Redis,
 contenedores, Kubernetes, CI/CD hacia GitHub Container Registry y EC2, y una prueba de carga con
 JMeter.
 
-> Estado honesto: el código, las pruebas, Docker Compose y la prueba de humo se
-> ejecutaron en esta máquina. **Nunca se ejecutaron** los flujos de GitHub
-> Actions, GHCR, EC2 ni JMeter, y Kubernetes solo se renderizó. Vea
-> [Estado](#estado).
+> Estado honesto: las pruebas, Compose y la prueba de humo se ejecutaron en la
+> máquina del autor. GitHub Actions, GHCR y el despliegue en k3s sobre EC2 ya
+> corrieron; JMeter, solo en local. Vea [Estado](#estado).
+
+## Demo en línea
+
+<https://w3a79yycm8.execute-api.us-east-1.amazonaws.com>
+
+Solo responde mientras la instancia EC2 está encendida; apagada, muestra
+`Service Unavailable`. Para ingresar, use los
+[usuarios de demostración](#usuarios-de-demostración).
 
 ## Las 14 tecnologías de la vacante
 
@@ -25,10 +32,10 @@ JMeter.
 | 5 | **PostgreSQL 17** | `services/*/src/main/resources/db/migration` (Flyway), `infra/docker/postgres/init` | Una base por servicio: `solicitudes_db`, `cartera_db`, `notificaciones_db` |
 | 6 | **Redis 7.4** | `services/solicitudes/src/main/java/co/crediya/solicitudes/infrastructure/adapter/in/web/LimiteSimulacionInterceptor.java`, `services/solicitudes/src/main/java/co/crediya/solicitudes/infrastructure/adapter/out/cache/TasaVigenteLector.java`, `services/cartera/src/main/java/co/crediya/cartera/infrastructure/adapter/out/cache/IdempotenciaPagoRedisAdapter.java` | Límite de peticiones, caché de la tasa vigente e idempotencia de pagos |
 | 7 | **RabbitMQ 4** | `services/*/.../RabbitConfig.java`, `.../adapter/out/messaging/OutboxRelay.java`, los `*Listener.java` | Eventos entre servicios con *outbox*, confirmaciones, reintentos y colas de mensajes muertos |
-| 8 | **Amazon EC2** | `infra/ec2/bootstrap.sh`, `docs/ec2.md`, `.github/workflows/deploy.yml` | Una instancia con k3s donde se despliega la pila |
+| 8 | **Amazon EC2** | `infra/ec2/bootstrap.sh`, `infra/ec2/enlace-https.yaml`, `docs/ec2.md`, `.github/workflows/deploy.yml` | Una instancia con k3s donde se despliega la pila, y un link público con https |
 | 9 | **Docker** | `services/*/Dockerfile`, `frontend/Dockerfile`, `docker-compose.yml` | Imágenes multietapa y la pila local completa |
 | 10 | **Kubernetes** | `infra/k8s/base`, `infra/k8s/overlays/local`, `infra/k8s/overlays/ec2` | Manifiestos con kustomize, sondas, HPA, Ingress de Traefik |
-| 11 | **Git** | rama `feat/crediya-demo`, `.gitattributes`, `.gitignore` | Commits convencionales pequeños, uno por unidad de trabajo |
+| 11 | **Git** | una rama por cambio, con pull requests a `main`; `.gitattributes`, `.gitignore` | Commits convencionales pequeños, uno por unidad de trabajo |
 | 12 | **JMeter 5.6** | `load-tests/simulaciones.jmx`, `load-tests/ejecutar.ps1` | Prueba de carga de `GET /api/simulaciones` con informe HTML |
 | 13 | **Artifactory** → reemplazado por **GitHub Container Registry** | `.github/workflows/cd.yml`, [`docs/ghcr.md`](docs/ghcr.md) | Registro de las imágenes. JFrog ya no ofrece plan gratuito en la nube a cuentas nuevas (solo 14 días de prueba); GHCR es gratuito para imágenes públicas |
 | 14 | **DDD** | `services/*/src/main/java/co/crediya/*/domain` | Contextos delimitados, agregados, objetos de valor y eventos de dominio |
@@ -211,7 +218,7 @@ Niveles, qué prueba cada uno y cómo correrlo: [`docs/pruebas.md`](docs/pruebas
 | `docs/` | Arquitectura, pruebas, CI/CD, GHCR, EC2 y pagos con Openpay |
 | `frontend/` | La SPA Angular 21 (`src/app`, `nginx`, `Dockerfile`) |
 | `infra/docker/` | Guía de Compose y scripts SQL de inicio de PostgreSQL |
-| `infra/ec2/` | `bootstrap.sh`: prepara k3s en la instancia |
+| `infra/ec2/` | `bootstrap.sh`: prepara k3s en la instancia. `enlace-https.yaml`: link público con https |
 | `infra/k8s/` | Manifiestos kustomize: `base` y overlays `local` y `ec2` |
 | `load-tests/` | Plan de JMeter, datos CSV y el ejecutor `ejecutar.ps1` |
 | `scripts/` | `smoke-test.ps1`, la prueba de humo de punta a punta |
@@ -223,31 +230,27 @@ Niveles, qué prueba cada uno y cómo correrlo: [`docs/pruebas.md`](docs/pruebas
 
 ## Estado
 
-**Verificado en esta máquina:** las pruebas de los tres servicios y del frontend,
-la construcción de las imágenes, la pila completa en Docker Compose con la prueba
-de humo (10 pasos, en Windows PowerShell 5.1 y PowerShell 7), y la comprobación
-manual en el navegador de los flujos del cliente y del analista.
+| Qué | Resultado |
+|---|---|
+| Pruebas, imágenes y Docker Compose | Ejecutados en la máquina del autor: pruebas de los tres servicios y del frontend, prueba de humo (10 pasos, en Windows PowerShell 5.1 y PowerShell 7) y flujos del cliente y del analista en el navegador |
+| GitHub Actions | `ci.yml`, `cd.yml` y `deploy.yml` corren en GitHub desde el 20/12/2026. CI en cada push; CD publica tras un CI verde en `main`; Deploy EC2 es manual y pide aprobación |
+| GHCR | Las cuatro imágenes están publicadas y son públicas; la etiqueta es el SHA corto del commit |
+| EC2 y Kubernetes | El 20/12/2026, `bootstrap.sh` preparó k3s en una `m7i-flex.large` (Ubuntu 24.04) y Deploy EC2 aplicó el overlay `ec2` (un solo nodo, con el pago simulado) |
+| Link público | El 22/12/2026 respondió bien 60 de 60 peticiones, 0,35 s en promedio |
+| JMeter 5.6.3 | El 20/12/2026, en local contra Compose: 10 usuarios, 2 minutos, 9.823 peticiones, 0 errores, p95 de 17 ms y unas 92 peticiones por segundo, con el límite de simulaciones elevado. La pausa del plan limita ese ritmo: no es una cifra de capacidad |
 
-**Nunca se ejecutó:**
+**No se ha ejecutado:**
 
-- Los flujos de **GitHub Actions** (`ci.yml`, `cd.yml`, `deploy.yml`): solo se
-  analizó su sintaxis y se probaron sus scripts por separado.
-- **GHCR**: la publicación de imágenes y su descarga anónima no se probaron.
-- **EC2**: no hay instancia; `infra/ec2/bootstrap.sh` y el despliegue por SSH no
-  se probaron.
-- **JMeter**: no está instalado; el plan se revisó leyéndolo, y el resumen de
-  resultados de `ejecutar.ps1` se probó solo con archivos JTL hechos a mano.
-- **Kubernetes**: los manifiestos se **renderizaron** con `kubectl kustomize`, pero
-  no se aplicaron a ningún cluster.
+- El overlay `local` en un cluster: solo se renderizó con `kubectl kustomize`.
+- JMeter contra EC2.
+- La prueba de humo contra EC2.
 
-## Siguientes pasos que solo usted puede dar
+## Publicar su propia copia
 
-1. **Crear el repositorio en GitHub y subir el código** (recomendado: público;
-   vea `docs/ec2.md`, paso 6).
-2. **Tras la primera ejecución de CD en `main`, hacer públicos los 4 paquetes**
-   de GitHub Container Registry (una sola vez, desde la web de GitHub):
-   [`docs/ghcr.md`](docs/ghcr.md).
-3. **Lanzar la instancia EC2 y ejecutar el script de preparación**
-   `infra/ec2/bootstrap.sh` (`docs/ec2.md`).
-4. **Instalar JMeter** (`load-tests/README.md`, paso 1).
-5. **Activar Kubernetes en Docker Desktop** para probar el overlay local.
+1. Suba el código a su repositorio y, tras la primera ejecución de CD en `main`,
+   haga públicos los cuatro paquetes: [`docs/ghcr.md`](docs/ghcr.md).
+2. Lance la instancia, prepárela, despliegue y cree el link público:
+   [`docs/ec2.md`](docs/ec2.md).
+3. Instale JMeter y corra la prueba de carga:
+   [`load-tests/README.md`](load-tests/README.md).
+4. Active Kubernetes en Docker Desktop para probar el overlay `local`.
