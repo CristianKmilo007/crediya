@@ -10,7 +10,7 @@ import {
   untracked,
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { catchError, tap, throwError } from 'rxjs';
 
 import { NAVEGADOR, esUrlHttps } from '@/core/navegador';
@@ -26,15 +26,27 @@ import { ZardTabsImports } from '@/shared/components/tabs';
 import { EncabezadoPaginaComponent } from '@/shared/ui/encabezado-pagina';
 import { hoyEnBogota } from '@/shared/ui/fecha';
 
+import { OpenpayService } from '@/features/tarjetas/data-access/openpay.service';
+import { TarjetasApi } from '@/features/tarjetas/data-access/tarjetas.api';
+import { CODIGO_TARJETA_NO_ENCONTRADA, Tarjeta } from '@/features/tarjetas/models/tarjeta.model';
+
 import { CreditoResumenComponent } from '../components/credito-resumen';
 import { MovimientosListaComponent } from '../components/movimientos-lista';
 import { PagoDialogoComponent } from '../components/pago-dialogo';
+import {
+  CargaTarjetasPago,
+  EstadoPagoTarjeta,
+  ID_FORMULARIO_PAGO_TARJETA,
+  LectorPago,
+  MENSAJE_LECTOR_NO_CARGO,
+} from '../components/pago-tarjetas';
 import { TalonarioComponent } from '../components/talonario';
 import { CreditosApi } from '../data-access/creditos.api';
 import {
   CODIGO_CREDITO_NO_ENCONTRADO,
   CODIGO_CUOTA_YA_PAGADA,
   CODIGO_PAGO_DUPLICADO,
+  ConfigTarjetas,
   Cuota,
   ESTADO_CREDITO,
   ESTADO_PAGO_EN_LINEA,
@@ -57,6 +69,12 @@ export const MENSAJE_CUOTA_YA_QUEDO_PAGADA = 'La cuota ya quedó pagada.';
 /** Error cuando Openpay no entrega una dirección `https:` válida para la página de pago. */
 export const MENSAJE_URL_PAGO_INVALIDA =
   'No recibimos una dirección segura para continuar con Openpay. Intente de nuevo en unos minutos.';
+/** Éxito de un pago con una tarjeta guardada. */
+export const mensajePagoConTarjetaAprobado = (numero: number) =>
+  `Pago aprobado. La cuota ${numero} quedó pagada.`;
+/** Rechazo de un pago con tarjeta guardada cuando el servidor no da un motivo. */
+export const MENSAJE_PAGO_CON_TARJETA_RECHAZADO =
+  'El pago no fue aprobado. Pruebe con otra tarjeta o pague en la página de Openpay.';
 /** Error cuando el intento de pago no quedó pendiente ni aprobado y el servidor no dio un motivo. */
 export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Openpay. Intente de nuevo.';
 
@@ -92,6 +110,17 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
  *     - intento APROBADO → la cuota ya estaba pagada: se avisa, se cierra el diálogo y se recarga el crédito;
  *     - cualquier error (409 `PAGO_EN_CURSO`, 503 `PASARELA_NO_DISPONIBLE`...) → su mensaje dentro del diálogo,
  *       con el botón activo otra vez para reintentar.
+ * 6. **Pago con tarjeta guardada** (solo con `openpay` y `tarjetas` no nulo en la respuesta de la pasarela): al abrir el
+ *     diálogo se carga la lista de tarjetas (`GET /api/creditos/tarjetas`) y se prepara Openpay.js; nunca se carga
+ *     en modo simulado ni sin `tarjetas`. Al pagar se pide el identificador del dispositivo al formulario del
+ *     diálogo y se envía `POST .../pago-con-tarjeta` con `{ tarjetaId, deviceSessionId }`:
+ *     - APROBADO → aviso, cierra el diálogo y recarga el crédito, igual que el pago simulado;
+ *     - PENDIENTE con `urlPago` `https:` → 3D Secure: se envía el navegador (token `NAVEGADOR`), con la misma
+ *       comprobación de dirección segura; una dirección insegura se rechaza con un mensaje;
+ *     - PENDIENTE sin `urlPago` → Openpay aún confirma: se navega a `/creditos/pagos/{intentoId}`;
+ *     - RECHAZADO (u otro estado) → su `motivo` dentro de la sección, con el diálogo abierto;
+ *     - error → su mensaje dentro de la sección; un 404 `TARJETA_NO_ENCONTRADA` recarga además la lista. La opción
+ *       "Continuar a Openpay" sigue disponible en todos los casos.
  *     Si no se puede saber la pasarela (error 5xx, de red o una cartera sin el endpoint), el diálogo se abre en modo
  *     `simulada`, el predeterminado: así el pago simulado sigue disponible. Si Openpay estaba activo, cartera
  *     responde 409 `PAGO_SIMULADO_DESHABILITADO` y se muestra su mensaje. El error de la consulta no se guarda.
@@ -203,7 +232,9 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
           [pasarela]="pasarela()"
           [error]="errorDeConexion() ?? errorDeInicio()"
           [enCurso]="avisoEnCurso()"
+          [tarjetas]="estadoTarjetas()"
           (confirmar)="confirmarPago()"
+          (pagarConTarjeta)="pagarConTarjeta($event)"
         />
       } @else if (cargando()) {
         <div class="flex flex-col gap-4" role="status" aria-busy="true">
@@ -224,6 +255,9 @@ export class CreditoDetallePage {
   private readonly reloj = inject(RELOJ);
   private readonly destroyRef = inject(DestroyRef);
   private readonly navegador = inject(NAVEGADOR);
+  private readonly router = inject(Router);
+  private readonly tarjetasApi = inject(TarjetasApi);
+  private readonly openpay = inject(OpenpayService);
 
   // --- el crédito ---------------------------------------------------------------------------------------
 
@@ -299,6 +333,30 @@ export class CreditoDetallePage {
   protected readonly pasarelaConocida = signal<Pasarela | null>(null);
   /** `true` mientras se consulta la pasarela tras pulsar "Pagar cuota" (el diálogo aún no se abre). */
   protected readonly consultandoPasarela = signal(false);
+  /** Datos públicos de Openpay para las tarjetas guardadas; `null` si no hay (simulada o sin llave pública). */
+  private readonly configTarjetas = signal<ConfigTarjetas | null>(null);
+  protected readonly cargaTarjetas = signal<CargaTarjetasPago>('cargando');
+  protected readonly lectorTarjetas = signal<LectorPago>('preparando');
+  protected readonly tarjetasGuardadas = signal<readonly Tarjeta[]>([]);
+  protected readonly pagandoConTarjeta = signal(false);
+  protected readonly avisoTarjeta = signal<string | null>(null);
+  /** Cuenta las cargas de la lista: una respuesta de una carga anterior (o de un diálogo cerrado) se descarta. */
+  private cargasDeTarjetas = 0;
+  /**
+   * Estado de la sección de tarjetas guardadas del diálogo, o `null` (sección oculta) si el diálogo no es de
+   * Openpay o la respuesta de la pasarela no trajo `tarjetas`.
+   */
+  protected readonly estadoTarjetas = computed<EstadoPagoTarjeta | null>(() =>
+    this.pasarela() === PASARELA.OPENPAY && this.configTarjetas() !== null
+      ? {
+          carga: this.cargaTarjetas(),
+          lector: this.lectorTarjetas(),
+          tarjetas: this.tarjetasGuardadas(),
+          pagando: this.pagandoConTarjeta(),
+          aviso: this.avisoTarjeta(),
+        }
+      : null,
+  );
   /** Error del último intento de iniciar un pago con Openpay; se muestra dentro del diálogo. */
   protected readonly errorDeInicio = signal<string | null>(null);
   /** Aviso de un pago que ya está en curso para la cuota (sin URL de pago); se muestra dentro del diálogo. */
@@ -408,10 +466,11 @@ export class CreditoDetallePage {
       .pasarela()
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe({
-        next: ({ pasarela }) => {
+        next: ({ pasarela, tarjetas }) => {
           this.consultandoPasarela.set(false);
           this.pasarela.set(pasarela);
           this.pasarelaConocida.set(pasarela);
+          this.configTarjetas.set(pasarela === PASARELA.OPENPAY ? (tarjetas ?? null) : null);
           this.abrirDialogoDePago(cuota);
         },
         error: () => {
@@ -421,6 +480,7 @@ export class CreditoDetallePage {
           // El error no queda guardado en la API, así que el próximo clic vuelve a consultar.
           this.consultandoPasarela.set(false);
           this.pasarela.set(PASARELA.SIMULADA);
+          this.configTarjetas.set(null);
           this.abrirDialogoDePago(cuota);
         },
       });
@@ -442,12 +502,13 @@ export class CreditoDetallePage {
     this.avisoEnCurso.set(null);
     this.alertaPago.set(null);
     this.dialogoAbierto.set(true);
+    this.prepararTarjetas();
   }
 
   /** El cliente confirmó (o reintentó) el pago. */
   protected confirmarPago(): void {
     const cuota = this.cuotaPorPagar();
-    if (!cuota || this.pagando()) {
+    if (!cuota || this.pagando() || this.pagandoConTarjeta()) {
       return;
     }
     if (this.pasarela() === PASARELA.OPENPAY) {
@@ -561,6 +622,120 @@ export class CreditoDetallePage {
     this.errorDeInicio.set(null);
     this.avisoEnCurso.set(null);
     this.dialogoAbierto.set(false);
+    this.pagandoConTarjeta.set(false);
+    this.avisoTarjeta.set(null);
+  }
+
+  // --- pago con una tarjeta guardada --------------------------------------------------------------------
+
+  /** Al abrir el diálogo de Openpay con tarjetas disponibles: carga la lista y prepara Openpay.js. */
+  private prepararTarjetas(): void {
+    this.avisoTarjeta.set(null);
+    this.pagandoConTarjeta.set(false);
+    const config = this.configTarjetas();
+    if (this.pasarela() !== PASARELA.OPENPAY || config === null) {
+      return;
+    }
+    this.cargarTarjetas();
+    void this.prepararLector(config);
+  }
+
+  /** Pide la lista de tarjetas; si falla, la sección lo dice y la página de Openpay sigue disponible. */
+  private cargarTarjetas(): void {
+    const carga = ++this.cargasDeTarjetas;
+    this.cargaTarjetas.set('cargando');
+    this.tarjetasApi
+      .listar()
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (tarjetas) => {
+          if (carga === this.cargasDeTarjetas) {
+            this.tarjetasGuardadas.set(tarjetas);
+            this.cargaTarjetas.set('lista');
+          }
+        },
+        error: () => {
+          if (carga === this.cargasDeTarjetas) {
+            this.tarjetasGuardadas.set([]);
+            this.cargaTarjetas.set('error');
+          }
+        },
+      });
+  }
+
+  /** Carga Openpay.js (una sola vez por sesión); el botón de la sección espera a que esté listo. */
+  private async prepararLector(config: ConfigTarjetas): Promise<void> {
+    this.lectorTarjetas.set('preparando');
+    try {
+      await this.openpay.preparar(config);
+      this.lectorTarjetas.set('listo');
+    } catch {
+      this.lectorTarjetas.set('error');
+    }
+  }
+
+  /** El cliente eligió pagar con una tarjeta guardada. */
+  protected pagarConTarjeta(tarjetaId: string): void {
+    const cuota = this.cuotaPorPagar();
+    if (!cuota || this.pagando() || this.pagandoConTarjeta() || this.lectorTarjetas() !== 'listo') {
+      return;
+    }
+    let deviceSessionId: string;
+    try {
+      // El formulario de la sección ya está en el diálogo: Openpay.js le agrega el campo oculto del dispositivo.
+      deviceSessionId = this.openpay.sesionDispositivo(ID_FORMULARIO_PAGO_TARJETA);
+    } catch {
+      this.avisoTarjeta.set(MENSAJE_LECTOR_NO_CARGO);
+      return;
+    }
+    this.pagandoConTarjeta.set(true);
+    this.avisoTarjeta.set(null);
+    this.api
+      .pagarConTarjeta(this.id(), cuota.numero, { tarjetaId, deviceSessionId })
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe({
+        next: (pago) => this.alPagarConTarjeta(pago, cuota),
+        error: (fallo: unknown) => {
+          this.pagandoConTarjeta.set(false);
+          this.avisoTarjeta.set(esApiError(fallo) ? fallo.mensaje : MENSAJE_ERROR_INESPERADO);
+          if (esApiError(fallo) && fallo.codigo === CODIGO_TARJETA_NO_ENCONTRADA) {
+            // La tarjeta ya no existe (por ejemplo, se borró en otra pestaña): se actualiza la lista.
+            this.cargarTarjetas();
+          }
+        },
+      });
+  }
+
+  /** Decide qué hacer con el intento que devolvió cartera al cobrar con una tarjeta guardada. */
+  private alPagarConTarjeta(pago: PagoEnLinea, cuota: Cuota): void {
+    if (pago.estado === ESTADO_PAGO_EN_LINEA.APROBADO) {
+      this.terminarIntento();
+      this.sonner.success(mensajePagoConTarjetaAprobado(cuota.numero));
+      this.recienPagada.set(cuota.numero);
+      this.recargar();
+      return;
+    }
+    if (pago.estado === ESTADO_PAGO_EN_LINEA.PENDIENTE && pago.urlPago) {
+      // El banco pide 3D Secure: solo se envía el navegador a una dirección `https:` sin credenciales.
+      if (esUrlHttps(pago.urlPago)) {
+        this.navegador.irA(pago.urlPago);
+      } else {
+        this.avisoTarjeta.set(MENSAJE_URL_PAGO_INVALIDA);
+      }
+      // Si el navegador vuelve a esta página (botón "atrás"), el botón debe estar activo, no ocupado para siempre.
+      this.pagandoConTarjeta.set(false);
+      return;
+    }
+    if (pago.estado === ESTADO_PAGO_EN_LINEA.PENDIENTE) {
+      // Openpay aún confirma: la página de retorno confirma el intento y muestra su estado. El botón sigue
+      // ocupado hasta que la navegación termine, para que no se pague dos veces.
+      void this.router
+        .navigate(['/creditos', 'pagos', pago.intentoId])
+        .finally(() => this.pagandoConTarjeta.set(false));
+      return;
+    }
+    this.pagandoConTarjeta.set(false);
+    this.avisoTarjeta.set(pago.motivo ?? MENSAJE_PAGO_CON_TARJETA_RECHAZADO);
   }
 
   /**
@@ -574,6 +749,9 @@ export class CreditoDetallePage {
     if (!abierto) {
       this.errorDeInicio.set(null);
       this.avisoEnCurso.set(null);
+      this.avisoTarjeta.set(null);
+      // Una respuesta de la lista que llegue con el diálogo cerrado se descarta.
+      this.cargasDeTarjetas++;
     }
     if (!abierto && this.errorDeConexion() !== null) {
       this.errorDeConexion.set(null);

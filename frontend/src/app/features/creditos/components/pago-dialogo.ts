@@ -6,6 +6,7 @@ import { ZardButtonComponent } from '@/shared/components/button';
 import { DineroPipe } from '@/shared/ui/dinero.pipe';
 
 import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
+import { EstadoPagoTarjeta, PagoTarjetasComponent } from './pago-tarjetas';
 
 /**
  * Diálogo de confirmación de un pago (presentacional), construido con el alert-dialog de Zard.
@@ -31,6 +32,10 @@ import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
  *    y se muestra junto al valor de la cuota. En este modo el botón dice "Continuar a Openpay" y, si algo falla,
  *    `error` se muestra aquí y el botón permite reintentar.
  *
+ * Con `tarjetas` (solo en modo `openpay` y con tarjetas disponibles) el diálogo agrega, antes de la opción de la
+ * página de Openpay y separada por un "o", la sección `app-pago-tarjetas` para pagar con una tarjeta guardada.
+ * Mientras ese pago viaja el diálogo tampoco se puede cerrar. Sin `tarjetas` no cambia nada.
+ *
  * Si ya hay un pago en curso para la cuota (por ejemplo, una referencia para pagar en efectivo), el contenedor
  * pasa su texto en `enCurso`: el diálogo lo muestra como un aviso informativo ("Ya tiene un pago en curso"), no
  * ofrece reintentar un pago que no puede hacerse y su única acción es "Cerrar".
@@ -40,10 +45,10 @@ import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
  */
 @Component({
   selector: 'app-pago-dialogo',
-  imports: [DineroPipe, ZardAlertComponent, ZardButtonComponent, ...ZardAlertDialogImports],
+  imports: [DineroPipe, PagoTarjetasComponent, ZardAlertComponent, ZardButtonComponent, ...ZardAlertDialogImports],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <z-alert-dialog [(zVisible)]="abierto" [zPreventClose]="enviando()">
+    <z-alert-dialog [(zVisible)]="abierto" [zPreventClose]="ocupado()">
       <z-alert-dialog-header>
         <z-alert-dialog-title>¿Pagar la cuota {{ numero() }}?</z-alert-dialog-title>
         @if (esOpenpay()) {
@@ -84,6 +89,19 @@ import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
         }
       }
 
+      @if (tarjetas(); as estadoTarjetas) {
+        <app-pago-tarjetas
+          [estado]="estadoTarjetas"
+          [valor]="valorCobrado()"
+          (pagar)="pagarConTarjeta.emit($event)"
+        />
+        <div class="flex items-center gap-3 text-sm text-muted-foreground" role="separator">
+          <span class="h-px flex-1 bg-border"></span>
+          <span>o</span>
+          <span class="h-px flex-1 bg-border"></span>
+        </div>
+      }
+
       @if (enCurso(); as aviso) {
         <z-alert
           zType="default"
@@ -110,7 +128,7 @@ import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
           zType="outline"
           class="h-10"
           z-alert-dialog-close
-          [disabled]="enviando()"
+          [disabled]="ocupado()"
         >
           {{ enCurso() ? 'Cerrar' : 'Cancelar' }}
         </button>
@@ -120,6 +138,7 @@ import { Pasarela, PASARELA, valorACobrar } from '../models/credito.model';
             z-button
             class="h-10"
             [zLoading]="enviando()"
+            [zDisabled]="pagandoConTarjeta()"
             [attr.aria-busy]="enviando()"
             (click)="confirmar.emit()"
           >
@@ -145,6 +164,16 @@ export class PagoDialogoComponent {
   /** Pasarela activa; con `openpay` el diálogo explica la página de pago de Openpay y sus opciones. */
   readonly pasarela = input<Pasarela>(PASARELA.SIMULADA);
 
+  /**
+   * Estado de la sección "Pagar con una tarjeta guardada". `null` (lo habitual) la oculta: pasarela simulada u
+   * Openpay sin tarjetas disponibles, y el diálogo queda exactamente como siempre.
+   */
+  readonly tarjetas = input<EstadoPagoTarjeta | null>(null);
+
+  protected readonly pagandoConTarjeta = computed(() => this.tarjetas()?.pagando ?? false);
+  /** Hay un pago viajando (por la página de Openpay o con una tarjeta): el diálogo no se puede cerrar. */
+  protected readonly ocupado = computed(() => this.enviando() || this.pagandoConTarjeta());
+
   protected readonly esOpenpay = computed(() => this.pasarela() === PASARELA.OPENPAY);
   /** Lo que Openpay cobrará: el valor de la cuota redondeado hacia arriba a pesos enteros. */
   protected readonly valorCobrado = computed(() => valorACobrar(this.valor()));
@@ -159,4 +188,7 @@ export class PagoDialogoComponent {
 
   /** El cliente confirmó el pago (o pidió reintentarlo). */
   readonly confirmar = output<void>();
+
+  /** El cliente pidió pagar con la tarjeta guardada de este id. */
+  readonly pagarConTarjeta = output<string>();
 }

@@ -25,6 +25,9 @@ export interface NuevaTarjeta {
   deviceSessionId: string;
 }
 
+/** 404: la tarjeta ya no existe (por ejemplo, se borró desde otra pestaña); conviene recargar la lista. */
+export const CODIGO_TARJETA_NO_ENCONTRADA = 'TARJETA_NO_ENCONTRADA';
+
 /** Cuántas tarjetas puede guardar un cliente (el backend responde 409 `TARJETAS_LIMITE` al llegar a este número). */
 export const LIMITE_TARJETAS = 10;
 

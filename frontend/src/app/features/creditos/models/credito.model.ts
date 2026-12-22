@@ -102,6 +102,15 @@ export interface PagoEnLinea {
 }
 
 /**
+ * Cuerpo de `POST .../cuotas/{numero}/pago-con-tarjeta`: solo referencias, nunca datos de la tarjeta. La respuesta
+ * es un `PagoEnLinea`.
+ */
+export interface PagoConTarjetaSolicitud {
+  tarjetaId: string;
+  deviceSessionId: string;
+}
+
+/**
  * Valor que Openpay Colombia cobra por una cuota: solo acepta pesos enteros, así que los centavos se redondean
  * hacia arriba y el cobro nunca queda por debajo de la deuda (a lo sumo 0,99 de más).
  */

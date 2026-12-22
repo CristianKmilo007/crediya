@@ -95,7 +95,7 @@ export type VistaPago =
                   <p data-testid="motivo-pago">{{ motivo }}</p>
                 }
                 <p class="text-muted-foreground">
-                  La página de pago de Openpay sigue abierta: puede volver a ella para completar el pago.
+                  La página de pago sigue abierta: puede volver a ella para completar el pago.
                 </p>
               } @else {
                 <h2 class="text-xl font-semibold">Su pago está en curso</h2>

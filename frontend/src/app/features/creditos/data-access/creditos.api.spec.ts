@@ -138,6 +138,19 @@ describe('CreditosApi', () => {
       expect(pago).toEqual(pagoEnLinea);
     });
 
+    it('pagarConTarjeta envía POST con solo el id de la tarjeta y el del dispositivo', () => {
+      let pago;
+      api
+        .pagarConTarjeta(ID, 2, { tarjetaId: 't1', deviceSessionId: 'dispositivo-falso' })
+        .subscribe((p) => (pago = p));
+
+      const peticion = backend.expectOne(`/api/creditos/${ID}/cuotas/2/pago-con-tarjeta`);
+      expect(peticion.request.method).toBe('POST');
+      expect(peticion.request.body).toEqual({ tarjetaId: 't1', deviceSessionId: 'dispositivo-falso' });
+      peticion.flush({ ...pagoEnLinea, estado: 'APROBADO', urlPago: null });
+      expect(pago).toMatchObject({ estado: 'APROBADO', urlPago: null });
+    });
+
     it('confirmarPagoEnLinea envía POST sin cuerpo a .../pagos/intentos/{id}/confirmacion', () => {
       let pago;
       api.confirmarPagoEnLinea(INTENTO).subscribe((p) => (pago = p));
