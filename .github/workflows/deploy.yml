@@ -246,8 +246,7 @@ jobs:
       # comandos (otros procesos podrían verla). Se agregan a crediya-secrets sin
       # tocar el resto, porque allí también están las claves de PostgreSQL y RabbitMQ.
       # "cat |" es necesario: la entrada de una sesión SSH puede ser un socket, y un
-      # socket no se puede abrir como /dev/stdin. kubectl responde "(no change)" si las
-      # llaves ya eran las mismas.
+      # socket no se puede abrir como /dev/stdin.
       - name: Guardar las llaves de Openpay en el cluster
         env:
           OPENPAY_MERCHANT_ID: ${{ secrets.OPENPAY_MERCHANT_ID }}
@@ -255,26 +254,22 @@ jobs:
           OPENPAY_PUBLIC_KEY: ${{ secrets.OPENPAY_PUBLIC_KEY }}
         run: |
           set -o pipefail
-          salida="$(
-            jq -n '{stringData: (
-              {OPENPAY_MERCHANT_ID: env.OPENPAY_MERCHANT_ID,
-               OPENPAY_PRIVATE_KEY: env.OPENPAY_PRIVATE_KEY,
-               OPENPAY_PUBLIC_KEY: env.OPENPAY_PUBLIC_KEY} | map_values(gsub("\\s"; "")))}' |
-              ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; cat | kubectl -n crediya patch secret crediya-secrets --type merge --patch-file /dev/stdin'
-          )"
-          echo "$salida"
-          if [[ "$salida" != *"(no change)"* ]]; then echo "LLAVES_NUEVAS=1" >> "$GITHUB_ENV"; fi
+          jq -n '{stringData: (
+            {OPENPAY_MERCHANT_ID: env.OPENPAY_MERCHANT_ID,
+             OPENPAY_PRIVATE_KEY: env.OPENPAY_PRIVATE_KEY,
+             OPENPAY_PUBLIC_KEY: env.OPENPAY_PUBLIC_KEY} | map_values(gsub("\\s"; "")))}' |
+            ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; cat | kubectl -n crediya patch secret crediya-secrets --type merge --patch-file /dev/stdin'
 
       # En una sesión SSH no interactiva no se carga .bashrc, así que
       # KUBECONFIG se fija a mano. El YAML viaja por la entrada estándar.
-      # Un pod lee el Secret solo al arrancar: si las llaves cambiaron y cartera no se
-      # iba a actualizar por otro motivo, se reinicia.
+      # Un pod lee el Secret solo al arrancar: si cartera no se iba a actualizar por otro
+      # motivo, se reinicia para que tome las llaves.
       - name: Aplicar en la instancia
         run: |
           ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; kubectl apply -f -' < infra/k8s/namespace.yaml
           aplicado="$(ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; kubectl apply -f -' < "$RUNNER_TEMP/manifiestos.yaml")"
           echo "$aplicado"
-          if [ "${LLAVES_NUEVAS:-}" = 1 ] && [[ "$aplicado" == *"deployment.apps/cartera unchanged"* ]]; then
+          if [[ "$aplicado" == *"deployment.apps/cartera unchanged"* ]]; then
             ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; kubectl -n crediya rollout restart deployment/cartera'
           fi
 
