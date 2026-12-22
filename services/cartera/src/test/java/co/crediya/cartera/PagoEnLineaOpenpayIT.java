@@ -43,6 +43,9 @@ import org.springframework.context.annotation.Primary;
                 "crediya.pagos.pasarela=openpay",
                 "crediya.pagos.openpay.merchant-id=mprueba",
                 "crediya.pagos.openpay.private-key=sk_prueba",
+                // Vacía a propósito: aquí se prueba el modo openpay sin tarjetas guardadas. Sin esta línea, la llave
+                // pública del archivo .env local activaría las tarjetas y la prueba dependería de cada computador.
+                "crediya.pagos.openpay.llave-publica=",
                 "crediya.pagos.url-retorno=http://sitio.prueba",
                 // El reconciliador programado se apaga para que las pruebas sean deterministas: la prueba de
                 // reconciliación invoca su caso de uso a mano.
