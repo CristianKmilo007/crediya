@@ -235,7 +235,7 @@ Niveles, qué prueba cada uno y cómo correrlo: [`docs/pruebas.md`](docs/pruebas
 | Pruebas, imágenes y Docker Compose | Ejecutados en la máquina del autor: pruebas de los tres servicios y del frontend, prueba de humo (10 pasos, en Windows PowerShell 5.1 y PowerShell 7) y flujos del cliente y del analista en el navegador |
 | GitHub Actions | `ci.yml`, `cd.yml` y `deploy.yml` corren en GitHub desde el 20/12/2026. CI en cada push; CD publica tras un CI verde en `main`; Deploy EC2 es manual y pide aprobación |
 | GHCR | Las cuatro imágenes están publicadas y son públicas; la etiqueta es el SHA corto del commit |
-| EC2 y Kubernetes | El 20/12/2026, `bootstrap.sh` preparó k3s en una `m7i-flex.large` (Ubuntu 24.04) y Deploy EC2 aplicó el overlay `ec2` (un solo nodo, con el pago simulado) |
+| EC2 y Kubernetes | El 20/12/2026, `bootstrap.sh` preparó k3s en una `m7i-flex.large` (Ubuntu 24.04) y Deploy EC2 aplicó el overlay `ec2` (un solo nodo). Desde el 22/12/2026 usa Openpay en modo de prueba |
 | Link público | El 22/12/2026 respondió bien 60 de 60 peticiones, 0,35 s en promedio |
 | JMeter 5.6.3 | El 20/12/2026, en local contra Compose: 10 usuarios, 2 minutos, 9.823 peticiones, 0 errores, p95 de 17 ms y unas 92 peticiones por segundo, con el límite de simulaciones elevado. La pausa del plan limita ese ritmo: no es una cifra de capacidad |
 
