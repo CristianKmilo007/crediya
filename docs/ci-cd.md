@@ -16,7 +16,7 @@ usted, a mano, desde main ────────► Deploy EC2 (deploy.yml, et
 |---|---|---|
 | `ci.yml` | Cada push y cada pull request **de un fork**. Un pull request de una rama del mismo repositorio se omite: el push de esa rama ya lo cubre | `servicios`: `./mvnw verify` de cada servicio (unitarias + integración con Testcontainers). `frontend`: `npm ci`, `npm test`, `npm run build`. `infra`: valida Compose, renderiza los dos overlays de Kubernetes, compara las dos copias del SQL, `shellcheck` y la sintaxis de PowerShell. `e2e`: levanta la pila con Compose y corre la prueba de humo. |
 | `cd.yml` | Al terminar el CI en verde de un push a `main` (`workflow_run`), y a mano solo desde `main` | Construye el commit que probó el CI y publica `solicitudes`, `cartera`, `notificaciones` y `web` en `ghcr.io/<propietario>/<repositorio>/<nombre>` con el SHA corto como etiqueta. Se autentica con `GITHUB_TOKEN` (`packages: write` solo en el trabajo que publica); no necesita secretos propios. |
-| `deploy.yml` | Solo a mano, solo desde `main` | Fija las imágenes del overlay `ec2`, renderiza, aplica por SSH y espera el despliegue de los 4 Deployments y los 3 StatefulSets. Usa el entorno `ec2` (secretos propios, solo `main`, revisor obligatorio). |
+| `deploy.yml` | Solo a mano, solo desde `main` | Fija las imágenes del overlay `ec2`, renderiza, guarda las llaves de Openpay en el cluster, aplica por SSH y espera el despliegue de los 4 Deployments y los 3 StatefulSets. Usa el entorno `ec2` (secretos propios, solo `main`, revisor obligatorio). |
 
 **Importante:** GitHub solo dispara un `workflow_run` cuando el archivo del flujo
 (`cd.yml`) ya está en la rama por defecto. Mientras `cd.yml` no esté en `main`,
@@ -36,6 +36,9 @@ las dependencias de Maven Central.
 |---|---|---|---|---|
 | `EC2_SSH_KEY` | Entorno `ec2` | Secret | deploy | Para desplegar |
 | `EC2_HOST_KEY` | Entorno `ec2` | Secret | deploy | No (muy recomendado) |
+| `OPENPAY_MERCHANT_ID` | Entorno `ec2` | Secret | deploy | Para desplegar |
+| `OPENPAY_PRIVATE_KEY` | Entorno `ec2` | Secret | deploy | Para desplegar |
+| `OPENPAY_PUBLIC_KEY` | Entorno `ec2` | Secret | deploy | No (sin ella no se guardan tarjetas) |
 | `EC2_HOST` | Entorno `ec2` | Variable | deploy | No (también es una entrada) |
 | `EC2_USER` | Entorno `ec2` | Variable | deploy | No (`ubuntu`) |
 
