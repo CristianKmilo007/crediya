@@ -363,12 +363,21 @@ ella sin pasar por la página de Openpay. Solo existe en modo `openpay` y con
 4. cartera crea una sola vez al cliente en Openpay (con su identificador de
    CrediYa como `external_id`) y guarda la tarjeta en ese cliente usando el
    token.
+5. Si el cliente ya tenía una tarjeta con la misma marca, terminación y
+   vencimiento, cartera borra la nueva y responde `TARJETA_YA_GUARDADA`. Openpay
+   documenta un error para ese caso (2002), pero su sandbox aceptó la misma
+   tarjeta dos veces.
 
 En su base de datos cartera conserva únicamente el vínculo entre el cliente de
 CrediYa y su cliente en Openpay (tabla `clientes_pasarela`). Las tarjetas **no**
 se copian: se consultan en Openpay cada vez, hasta 10. Toda llamada pasa por el
 cliente de Openpay de quien inició sesión, así que nadie puede ver, borrar ni
 cobrar las tarjetas de otro.
+
+Si la base de datos no tiene ese vínculo, al listar las tarjetas cartera busca al
+cliente en Openpay por su `external_id` y lo registra. Por eso dos instalaciones
+con las mismas llaves (por ejemplo, su PC y EC2) muestran a cada cliente las
+mismas tarjetas.
 
 ### Configuración
 
@@ -412,7 +421,7 @@ Errores de estos endpoints, con el formato de [Errores](#errores):
 | HTTP | `codigo` | Mensaje y cuándo |
 |---|---|---|
 | 409 | `TARJETAS_NO_DISPONIBLES` | «Guardar tarjetas no está disponible en este ambiente.» Modo `simulada` o sin llave pública. |
-| 409 | `TARJETA_YA_GUARDADA` | «Esta tarjeta ya está guardada.» |
+| 409 | `TARJETA_YA_GUARDADA` | «Esta tarjeta ya está guardada.» El cliente ya tiene una con la misma marca, terminación y vencimiento. |
 | 409 | `TARJETAS_LIMITE` | «Ya tiene 10 tarjetas guardadas. Borre una para guardar otra.» |
 | 409 | `PAGINA_DE_PAGO_ABIERTA` | «Openpay no permitió cerrar la página de pago que esta cuota tiene abierta. Elija «Otro medio de pago» para terminar el pago allí, o intente de nuevo después del …» Solo si, al pagar con una tarjeta guardada, Openpay no cierra la página. No se cobra la tarjeta, porque el cliente aún podría pagar en la página. |
 | 409 | `PAGO_EN_CURSO` | «Ya se está preparando un pago para esta cuota. Intente de nuevo en unos segundos.» Rara vez (ver [Seguridad del dinero](#seguridad-del-dinero)). |

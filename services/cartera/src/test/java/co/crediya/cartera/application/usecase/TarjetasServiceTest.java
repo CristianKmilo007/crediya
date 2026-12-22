@@ -25,12 +25,14 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 /**
- * Pruebas de los casos de uso de tarjetas con dobles de Mockito: crear o reutilizar el cliente de la pasarela, lista vacía
- * sin llamar a la pasarela, 404 al borrar sin cliente, y el caso de uso deshabilitado.
+ * Pruebas de los casos de uso de tarjetas con dobles de Mockito: crear o reutilizar el cliente de la pasarela, tarjeta
+ * repetida, cliente que solo conoce la pasarela, 404 al borrar sin cliente, y el caso de uso deshabilitado.
  */
 @ExtendWith(MockitoExtension.class)
 class TarjetasServiceTest {
@@ -106,7 +108,7 @@ class TarjetasServiceTest {
 
     private static List<Tarjeta> tarjetas(int cantidad) {
         return java.util.stream.IntStream.range(0, cantidad)
-                .mapToObj(i -> new Tarjeta("t" + i, "visa", "1111", null, null, null, null, null)).toList();
+                .mapToObj(i -> new Tarjeta("t" + i, "visa", "000" + i, null, null, null, null, null)).toList();
     }
 
     @Test
@@ -137,37 +139,86 @@ class TarjetasServiceTest {
     }
 
     @Test
-    @DisplayName("guardar: un cliente sin cuenta en la pasarela no se lista: no tiene tarjetas")
-    void guardarSinClienteNoLista() {
+    @DisplayName("guardar: la misma tarjeta guardada desde otra instalación responde 409 y se borra solo la nueva")
+    void guardarUnaTarjetaRepetida() {
+        // Esta base no conoce al cliente, pero la pasarela sí: guardó la tarjeta desde otra instalación.
         when(clientes.buscar(CLIENTE, "openpay")).thenReturn(Optional.empty());
         when(pasarela.crearOBuscarCliente(CLIENTE, "Ana")).thenReturn("cust1");
         when(clientes.registrar(CLIENTE, "openpay", "cust1", AHORA)).thenReturn("cust1");
-        when(pasarela.guardarTarjeta("cust1", "tok", "ses")).thenReturn(TARJETA);
+        when(pasarela.listarTarjetas("cust1"))
+                .thenReturn(List.of(new Tarjeta("vieja", "visa", "1111", "ANA PEREZ", "12", "29", "Banco", "credit")));
+        when(pasarela.guardarTarjeta("cust1", "tok", "ses"))
+                .thenReturn(new Tarjeta("nueva", "visa", "1111", "Ana Pérez", "12", "29", null, null));
 
-        new GuardarTarjetaService(clientes, pasarela, RELOJ).guardar(CLIENTE, "Ana", "tok", "ses");
+        assertThatThrownBy(() -> new GuardarTarjetaService(clientes, pasarela, RELOJ)
+                .guardar(CLIENTE, "Ana", "tok", "ses"))
+                .isInstanceOf(ConflictoDeEstadoException.class)
+                .hasMessage("Esta tarjeta ya está guardada.")
+                .extracting(e -> ((CrediYaException) e).codigo()).isEqualTo(CodigoError.TARJETA_YA_GUARDADA);
 
-        verify(pasarela, never()).listarTarjetas(org.mockito.ArgumentMatchers.any());
+        verify(pasarela).eliminarTarjeta("cust1", "nueva");
+        verify(pasarela, never()).eliminarTarjeta("cust1", "vieja");
+    }
+
+    @ParameterizedTest(name = "{0} {1} {2}/{3} con id {4}")
+    @CsvSource({
+            "mastercard, 1111, 12, 29, nueva",
+            "visa,       2222, 12, 29, nueva",
+            "visa,       1111, 11, 29, nueva",
+            "visa,       1111, 12, 30, nueva",
+            "visa,           , 12, 29, nueva",
+            // La pasarela devolvió el registro que ya existía: borrarlo dejaría al cliente sin su tarjeta.
+            "visa,       1111, 12, 29, vieja"})
+    @DisplayName("guardar: otra marca, terminación o vencimiento es otra tarjeta, y nunca se borra la que ya estaba")
+    void guardarUnaTarjetaDistinta(String marca, String terminacion, String mes, String anio, String id) {
+        Tarjeta nueva = new Tarjeta(id, marca, terminacion, null, mes, anio, null, null);
+        when(clientes.buscar(CLIENTE, "openpay")).thenReturn(Optional.of("cust1"));
+        when(pasarela.listarTarjetas("cust1"))
+                .thenReturn(List.of(new Tarjeta("vieja", "visa", "1111", null, "12", "29", null, null)));
+        when(pasarela.guardarTarjeta("cust1", "tok", "ses")).thenReturn(nueva);
+
+        assertThat(new GuardarTarjetaService(clientes, pasarela, RELOJ).guardar(CLIENTE, "Ana", "tok", "ses"))
+                .isEqualTo(nueva);
+
+        verify(pasarela, never()).eliminarTarjeta(org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any());
     }
 
     @Test
-    @DisplayName("listar: con el cliente registrado se piden las tarjetas a la pasarela")
+    @DisplayName("listar: con el cliente registrado se piden las tarjetas a la pasarela, sin buscarlo allí")
     void lista() {
         when(clientes.buscar(CLIENTE, "openpay")).thenReturn(Optional.of("cust1"));
+        when(pasarela.listarTarjetas("cust1")).thenReturn(List.of(TARJETA));
+
+        assertThat(new ListarTarjetasService(clientes, pasarela, RELOJ).listar(CLIENTE)).containsExactly(TARJETA);
+
+        verify(pasarela, never()).buscarCliente(org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    @DisplayName("listar: si esta base no conoce al cliente pero la pasarela sí, lo registra y muestra sus tarjetas")
+    void listaUnClienteQueSoloConoceLaPasarela() {
+        when(clientes.buscar(CLIENTE, "openpay")).thenReturn(Optional.empty());
+        when(pasarela.buscarCliente(CLIENTE)).thenReturn(Optional.of("cust1"));
+        when(clientes.registrar(CLIENTE, "openpay", "cust1", AHORA)).thenReturn("cust1");
         when(pasarela.listarTarjetas("cust1")).thenReturn(List.of(TARJETA));
 
         assertThat(new ListarTarjetasService(clientes, pasarela, RELOJ).listar(CLIENTE)).containsExactly(TARJETA);
     }
 
     @Test
-    @DisplayName("listar: un cliente que nunca guardó una tarjeta recibe una lista vacía y no se llama a la pasarela")
+    @DisplayName("listar: un cliente que la pasarela tampoco conoce recibe una lista vacía; no se crea ni se registra")
     void listaVaciaSinCliente() {
         when(clientes.buscar(CLIENTE, "openpay")).thenReturn(Optional.empty());
+        when(pasarela.buscarCliente(CLIENTE)).thenReturn(Optional.empty());
 
         assertThat(new ListarTarjetasService(clientes, pasarela, RELOJ).listar(CLIENTE)).isEmpty();
 
         verify(pasarela, never()).listarTarjetas(org.mockito.ArgumentMatchers.any());
         verify(pasarela, never()).crearOBuscarCliente(org.mockito.ArgumentMatchers.any(),
                 org.mockito.ArgumentMatchers.any());
+        verify(clientes, never()).registrar(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any(),
+                org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
     }
 
     @Test

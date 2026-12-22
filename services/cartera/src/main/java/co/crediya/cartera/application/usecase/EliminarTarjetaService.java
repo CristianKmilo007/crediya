@@ -10,8 +10,8 @@ import java.time.Clock;
 
 /**
  * Caso de uso: borrar una tarjeta del cliente. La operación siempre pasa por la cuenta del propio cliente en la
- * pasarela, así que nadie puede borrar la tarjeta de otro. Un cliente que nunca guardó una tarjeta no tiene cuenta en la
- * pasarela: se responde 404 sin llamarla.
+ * pasarela, así que nadie puede borrar la tarjeta de otro. Un cliente sin registro todavía no vio ninguna tarjeta (la
+ * lista lo registra antes de mostrarlas): se responde 404 sin llamar a la pasarela.
  *
  * <p>No es transaccional, a propósito: la llamada HTTP a la pasarela no debe ocurrir dentro de una transacción.
  */

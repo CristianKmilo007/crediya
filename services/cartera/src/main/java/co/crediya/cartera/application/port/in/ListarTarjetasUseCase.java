@@ -7,6 +7,6 @@ import java.util.List;
 /** Puerto de entrada: un cliente consulta las tarjetas que tiene guardadas en la pasarela. */
 public interface ListarTarjetasUseCase {
 
-    /** Las tarjetas del cliente; vacía si no tiene ninguna (sin llamar a la pasarela si nunca guardó una). */
+    /** Las tarjetas del cliente; vacía si no tiene ninguna en la pasarela. */
     List<Tarjeta> listar(ClienteId clienteId);
 }

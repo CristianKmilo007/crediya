@@ -31,6 +31,20 @@ class ClientesDePasarela {
     }
 
     /**
+     * El cliente en la pasarela; si esta base de datos no lo conoce, lo busca allí y lo registra. Pasa cuando otra
+     * instalación de CrediYa usa la misma cuenta de la pasarela, o cuando la base de datos se creó de nuevo: el cliente y
+     * sus tarjetas siguen en la pasarela. Si no existe, no lo crea.
+     */
+    Optional<String> encontrar(ClienteId clienteId) {
+        Optional<String> conocido = buscar(clienteId);
+        if (conocido.isPresent()) {
+            return conocido;
+        }
+        return pasarela.buscarCliente(clienteId)
+                .map(encontrado -> clientes.registrar(clienteId, pasarela.nombre(), encontrado, reloj.instant()));
+    }
+
+    /**
      * El cliente en la pasarela, creándolo la primera vez. Si dos peticiones lo crean a la vez, la pasarela responde a la
      * segunda con el cliente que ya existe y la base de datos se queda con un solo registro (el repositorio devuelve el
      * que ganó).

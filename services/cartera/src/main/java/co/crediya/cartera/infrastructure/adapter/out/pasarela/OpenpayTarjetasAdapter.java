@@ -89,7 +89,6 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
     private static final int ERROR_CVV_INVALIDO_ALTERNO = 2009;
     private static final int ERROR_TARJETA_DE_PRUEBA = 2007;
 
-    static final String MENSAJE_YA_GUARDADA = "Esta tarjeta ya está guardada.";
     static final String MENSAJE_NUMERO_INVALIDO = "El número de la tarjeta no es válido.";
     static final String MENSAJE_TARJETA_DE_PRUEBA = "Esta tarjeta no se puede usar en este ambiente.";
     static final String MENSAJE_VENCIDA = "La tarjeta está vencida.";
@@ -157,7 +156,10 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
             return idDelCliente(leer(cuerpo));
         } catch (ClienteYaExiste yaExiste) {
             // Otra petición (o un intento anterior que no llegó a registrarse) ya lo creó: se busca por external_id.
-            return buscarCliente(externo);
+            return buscarCliente(clienteId).orElseThrow(() -> {
+                LOG.warn("Openpay informó que el cliente ya existe, pero la búsqueda por external_id no lo devolvió");
+                return new PasarelaNoDisponibleException();
+            });
         }
     }
 
@@ -176,22 +178,25 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
         return cuerpo;
     }
 
-    private String buscarCliente(String externo) {
+    @Override
+    public Optional<String> buscarCliente(ClienteId clienteId) {
+        String externo = clienteId.valor();
         String cuerpo = ejecutar("buscar el cliente", () -> cliente.get()
                 .uri("/v1/{merchantId}/customers?external_id={externo}", merchantId, externo)
                 .retrieve()
                 .body(String.class), codigo -> new PasarelaNoDisponibleException());
         JsonNode clientes = leer(cuerpo);
-        if (clientes.isArray()) {
-            for (JsonNode candidato : clientes) {
-                // Se exige que la referencia coincida: nunca se toma el primer cliente que devuelva la lista.
-                if (externo.equals(texto(candidato.path("external_id")))) {
-                    return idDelCliente(candidato);
-                }
+        if (!clientes.isArray()) {
+            LOG.warn("Openpay respondió a la búsqueda del cliente con algo que no es una lista");
+            throw new PasarelaNoDisponibleException();
+        }
+        for (JsonNode candidato : clientes) {
+            // Se exige que la referencia coincida: nunca se toma el primer cliente que devuelva la lista.
+            if (externo.equals(texto(candidato.path("external_id")))) {
+                return Optional.of(idDelCliente(candidato));
             }
         }
-        LOG.warn("Openpay informó que el cliente ya existe, pero la búsqueda por external_id no lo devolvió");
-        throw new PasarelaNoDisponibleException();
+        return Optional.empty();
     }
 
     private static String idDelCliente(JsonNode cliente) {

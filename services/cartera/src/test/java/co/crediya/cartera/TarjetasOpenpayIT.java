@@ -41,12 +41,16 @@ import org.springframework.context.annotation.Primary;
 @Import(TarjetasOpenpayIT.TarjetasFalsasConfiguracion.class)
 class TarjetasOpenpayIT extends IntegracionBase {
 
-    private static final String CUERPO = "{\"tokenId\":\"kqh8abc123\",\"deviceSessionId\":\"sesion_ABC-123\"}";
+    /** La pasarela falsa usa los últimos 4 caracteres del token como terminación de la tarjeta. */
+    private static final String CUERPO = "{\"tokenId\":\"kqh8abc1111\",\"deviceSessionId\":\"sesion_ABC-123\"}";
+    private static final String OTRA_TARJETA = CUERPO.replace("1111", "2222");
 
-    /** Pasarela falsa: crea clientes con id predecible, guarda tarjetas por cliente y puede fallar la próxima vez. */
+    /** Pasarela falsa: recuerda a los clientes, guarda sus tarjetas (acepta repetidas) y puede fallar la próxima vez. */
     static final class TarjetasFalsas implements TarjetasPasarelaPort {
         final AtomicInteger clientesCreados = new AtomicInteger();
+        final AtomicInteger tarjetasCreadas = new AtomicInteger();
         final AtomicInteger listados = new AtomicInteger();
+        final Map<String, String> clientes = new ConcurrentHashMap<>();
         final Map<String, List<Tarjeta>> tarjetas = new ConcurrentHashMap<>();
         volatile boolean fallar;
 
@@ -57,7 +61,12 @@ class TarjetasOpenpayIT extends IntegracionBase {
 
         @Override
         public String crearOBuscarCliente(ClienteId clienteId, String nombreCliente) {
-            return "cust" + clientesCreados.incrementAndGet();
+            return clientes.computeIfAbsent(clienteId.valor(), k -> "cust" + clientesCreados.incrementAndGet());
+        }
+
+        @Override
+        public java.util.Optional<String> buscarCliente(ClienteId clienteId) {
+            return java.util.Optional.ofNullable(clientes.get(clienteId.valor()));
         }
 
         @Override
@@ -65,8 +74,9 @@ class TarjetasOpenpayIT extends IntegracionBase {
             if (fallar) {
                 throw new PasarelaNoDisponibleException();
             }
-            Tarjeta tarjeta = new Tarjeta("tar" + tarjetas.values().stream().mapToInt(List::size).sum() + "x",
-                    "visa", "1111", "ANA PEREZ", "12", "29", "Banco de Prueba", "credit");
+            Tarjeta tarjeta = new Tarjeta("tar" + tarjetasCreadas.incrementAndGet() + "x",
+                    "visa", tokenId.substring(tokenId.length() - 4), "ANA PEREZ", "12", "29", "Banco de Prueba",
+                    "credit");
             tarjetas.computeIfAbsent(clientePasarelaId, k -> new ArrayList<>()).add(tarjeta);
             return tarjeta;
         }
@@ -138,7 +148,7 @@ class TarjetasOpenpayIT extends IntegracionBase {
         String tokenAna = tokenCliente(ana);
         String tokenBeto = tokenCliente(beto);
 
-        // Antes de guardar: lista vacía sin tocar la pasarela, y borrar responde 404.
+        // Antes de guardar: lista vacía, sin crear ni registrar al cliente, y borrar responde 404.
         int listadosAntes = falsas.listados.get();
         Respuesta vacia = enviar("GET", "/api/creditos/tarjetas", tokenAna, null);
         assertThat(vacia.estado()).isEqualTo(200);
@@ -156,8 +166,12 @@ class TarjetasOpenpayIT extends IntegracionBase {
         assertThat(filasDelCliente(ana)).isEqualTo(1);
         int clientesTrasLaPrimera = falsas.clientesCreados.get();
 
+        // La misma tarjeta otra vez: 409, y sigue habiendo una sola.
+        assertCodigo(enviarJson("POST", "/api/creditos/tarjetas", tokenAna, CUERPO), 409, "TARJETA_YA_GUARDADA");
+        assertThat(enviar("GET", "/api/creditos/tarjetas", tokenAna, null).json().size()).isEqualTo(1);
+
         // Una segunda tarjeta reutiliza al cliente: no se crea otro.
-        assertThat(enviarJson("POST", "/api/creditos/tarjetas", tokenAna, CUERPO).estado()).isEqualTo(201);
+        assertThat(enviarJson("POST", "/api/creditos/tarjetas", tokenAna, OTRA_TARJETA).estado()).isEqualTo(201);
         assertThat(falsas.clientesCreados.get()).isEqualTo(clientesTrasLaPrimera);
         assertThat(filasDelCliente(ana)).isEqualTo(1);
         assertThat(enviar("GET", "/api/creditos/tarjetas", tokenAna, null).json().size()).isEqualTo(2);
@@ -173,6 +187,22 @@ class TarjetasOpenpayIT extends IntegracionBase {
         assertThat(enviar("DELETE", "/api/creditos/tarjetas/" + tarjetaDeAna, tokenAna, null).estado())
                 .isEqualTo(204);
         assertThat(enviar("GET", "/api/creditos/tarjetas", tokenAna, null).json().size()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("una tarjeta guardada desde otra instalación aparece desde el principio y no se puede repetir")
+    void tarjetaDeOtraInstalacion() throws Exception {
+        String cliente = clienteUnico("TAROP");
+        String token = tokenCliente(cliente);
+        // La pasarela ya tiene al cliente y su tarjeta, pero esta base de datos no lo conoce.
+        falsas.guardarTarjeta(falsas.crearOBuscarCliente(new ClienteId(cliente), "Ana"), "kqh8abc1111", "sesion");
+        assertThat(filasDelCliente(cliente)).isZero();
+
+        assertThat(enviar("GET", "/api/creditos/tarjetas", token, null).json().size()).isEqualTo(1);
+        assertThat(filasDelCliente(cliente)).isEqualTo(1);
+
+        assertCodigo(enviarJson("POST", "/api/creditos/tarjetas", token, CUERPO), 409, "TARJETA_YA_GUARDADA");
+        assertThat(enviar("GET", "/api/creditos/tarjetas", token, null).json().size()).isEqualTo(1);
     }
 
     @Test

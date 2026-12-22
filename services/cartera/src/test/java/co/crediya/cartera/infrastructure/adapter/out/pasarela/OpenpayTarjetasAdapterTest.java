@@ -177,6 +177,37 @@ class OpenpayTarjetasAdapterTest {
                 .isInstanceOf(PasarelaNoDisponibleException.class);
     }
 
+    // ---- buscarCliente ----
+
+    @Test
+    @DisplayName("buscarCliente: GET ?external_id= sin crear nada; vacío si la respuesta no trae a ese cliente")
+    void buscaSinCrear() {
+        servidor.expect(requestTo(CLIENTES + "?external_id=CLI-001")).andExpect(method(HttpMethod.GET))
+                .andRespond(withSuccess("[{\"id\":\"" + CLIENTE_OPENPAY + "\",\"external_id\":\"CLI-001\"}]",
+                        MediaType.APPLICATION_JSON));
+        assertThat(adaptador.buscarCliente(CLIENTE)).contains(CLIENTE_OPENPAY);
+
+        for (String sinElCliente : List.of("[]", "[{\"id\":\"otro\",\"external_id\":\"CLI-002\"}]")) {
+            servidor.reset();
+            servidor.expect(requestTo(CLIENTES + "?external_id=CLI-001"))
+                    .andRespond(withSuccess(sinElCliente, MediaType.APPLICATION_JSON));
+            assertThat(adaptador.buscarCliente(CLIENTE)).as(sinElCliente).isEmpty();
+        }
+    }
+
+    @Test
+    @DisplayName("buscarCliente: una respuesta que no es una lista, o un error, lanza PasarelaNoDisponibleException")
+    void errorAlBuscarElCliente() {
+        servidor.expect(requestTo(CLIENTES + "?external_id=CLI-001"))
+                .andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> adaptador.buscarCliente(CLIENTE)).isInstanceOf(PasarelaNoDisponibleException.class);
+
+        servidor.reset();
+        servidor.expect(requestTo(CLIENTES + "?external_id=CLI-001"))
+                .andRespond(withStatus(HttpStatus.SERVICE_UNAVAILABLE));
+        assertThatThrownBy(() -> adaptador.buscarCliente(CLIENTE)).isInstanceOf(PasarelaNoDisponibleException.class);
+    }
+
     // ---- guardarTarjeta ----
 
     @Test

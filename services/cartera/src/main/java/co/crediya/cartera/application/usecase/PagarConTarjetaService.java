@@ -30,7 +30,7 @@ import java.util.Optional;
  * <ol>
  *   <li>Carga el crédito del cliente (de otro cliente responde 404) y valida que la cuota se pueda pagar, igual que el
  *       pago por la página.</li>
- *   <li>Busca al cliente en la pasarela; si nunca guardó una tarjeta no existe y se responde 404
+ *   <li>Busca el registro del cliente en la pasarela; sin él todavía no vio ninguna tarjeta y se responde 404
  *       TARJETA_NO_ENCONTRADA sin llamarla.</li>
  *   <li>Resuelve el intento pendiente de la cuota con la misma lógica del pago por la página
  *       ({@link IntentosPendientes}), con una diferencia: si tras confirmarlo sigue PENDIENTE con una página de pago

@@ -129,6 +129,12 @@ class PagoConTarjetaOpenpayIT extends IntegracionBase {
         }
 
         @Override
+        public java.util.Optional<String> buscarCliente(ClienteId clienteId) {
+            // Esta prueba nunca lista a un cliente que la base de datos no conozca.
+            return java.util.Optional.empty();
+        }
+
+        @Override
         public Tarjeta guardarTarjeta(String clientePasarelaId, String tokenId, String deviceSessionId) {
             Tarjeta tarjeta = new Tarjeta("tar" + tarjetasCreadas.incrementAndGet() + "x", "visa", "1111", "ANA PEREZ",
                     "12", "29", "Banco de Prueba", "credit");
