@@ -19,11 +19,12 @@ import { montoValido, plazoValido } from '@/features/simulador/models/simulacion
 import { ZardCardImports } from '@/shared/components/card';
 import { ZardSonnerService } from '@/shared/components/sonner';
 import { EncabezadoPaginaComponent } from '@/shared/ui/encabezado-pagina';
+import { aNumero, aTexto } from '@/shared/ui/numero-con-miles.directive';
 
 import { EstimacionCuotaComponent } from '../components/estimacion-cuota';
 import { SolicitudFormComponent } from '../components/solicitud-form';
 import { SolicitudesApi } from '../data-access/solicitudes.api';
-import { aNumero, aTexto, crearFormularioSolicitud } from '../models/solicitud-form';
+import { crearFormularioSolicitud } from '../models/solicitud-form';
 import {
   CampoSolicitud,
   NuevaSolicitud,

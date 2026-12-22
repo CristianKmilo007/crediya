@@ -1,10 +1,10 @@
-import { ChangeDetectionStrategy, Component, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, input, output, signal } from '@angular/core';
 
 import { ZardInputComponent } from '@/shared/components/input';
 import { ZardInputGroupImports } from '@/shared/components/input-group';
 import { ZardSliderComponent } from '@/shared/components/slider';
 import { formatearDinero } from '@/shared/ui/dinero.pipe';
-import { SoloDigitosDirective } from '@/shared/ui/solo-digitos.directive';
+import { aNumero, aTexto, NumeroConMilesDirective } from '@/shared/ui/numero-con-miles.directive';
 
 import { montoValido, RANGO_MONTO, RANGO_PLAZO } from '../models/simulacion.model';
 
@@ -15,14 +15,14 @@ import { montoValido, RANGO_MONTO, RANGO_PLAZO } from '../models/simulacion.mode
  * llama a la API (eso lo hace el contenedor). Equivalente en React: un componente controlado
  * (`value` + `onChange`).
  *
- * El campo numérico no deja escribir letras ni signos (`appSoloDigitos`) y solo emite valores dentro del
+ * El campo numérico no deja escribir letras ni signos (`appNumeroConMiles`) y solo emite valores dentro del
  * rango. Mientras el monto escrito no sea válido muestra el motivo y no cambia el monto, así no se envían
  * peticiones que la API rechazaría.
  */
 @Component({
   selector: 'app-simulador-controles',
   imports: [
-    SoloDigitosDirective,
+    NumeroConMilesDirective,
     ZardInputComponent,
     ZardSliderComponent,
     ...ZardInputGroupImports,
@@ -38,12 +38,12 @@ import { montoValido, RANGO_MONTO, RANGO_PLAZO } from '../models/simulacion.mode
           </z-input-group-addon>
           <input
             z-input
-            appSoloDigitos
+            appNumeroConMiles
             id="simulador-monto"
             type="text"
             inputmode="numeric"
             class="cifras h-full text-lg md:text-lg"
-            [value]="monto()"
+            [value]="montoTexto()"
             [attr.aria-invalid]="errorMonto() ? 'true' : null"
             [attr.aria-describedby]="
               errorMonto() ? 'simulador-monto-error' : 'simulador-monto-ayuda'
@@ -111,6 +111,9 @@ export class SimuladorControlesComponent {
   protected readonly minimoMonto = formatearDinero(RANGO_MONTO.min);
   protected readonly maximoMonto = formatearDinero(RANGO_MONTO.max);
 
+  /** El monto como se ve en el campo, con puntos de miles. */
+  protected readonly montoTexto = computed(() => aTexto(this.monto()));
+
   /** Mensaje de validación del campo numérico; `null` cuando el texto escrito es válido. */
   protected readonly errorMonto = signal<string | null>(null);
 
@@ -124,9 +127,8 @@ export class SimuladorControlesComponent {
   }
 
   protected alEscribirMonto(evento: Event): void {
-    const texto = (evento.target as HTMLInputElement).value;
-    const valor = texto === '' ? Number.NaN : Number(texto);
-    if (montoValido(valor)) {
+    const valor = aNumero((evento.target as HTMLInputElement).value);
+    if (valor !== null && montoValido(valor)) {
       this.errorMonto.set(null);
       this.montoCambia.emit(valor);
     } else {

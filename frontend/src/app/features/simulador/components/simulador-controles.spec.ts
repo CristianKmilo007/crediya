@@ -27,10 +27,14 @@ describe('SimuladorControlesComponent', () => {
     expect(raiz.querySelector('[role=alert]')).toBeNull();
   });
 
+  it('muestra el monto con puntos de miles', () => {
+    expect(crear().campo.value).toBe('10.000.000');
+  });
+
   it('no deja letras ni signos en el monto', () => {
     const { campo, montos, escribir, raiz } = crear();
-    escribir('-2.500.000e');
-    expect(campo.value).toBe('2500000');
+    escribir('-2500000e');
+    expect(campo.value).toBe('2.500.000');
     expect(montos).toEqual([2_500_000]);
     expect(raiz.querySelector('[role=alert]')).toBeNull();
   });

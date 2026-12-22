@@ -7,16 +7,16 @@ import { ZardFieldImports } from '@/shared/components/field';
 import { ZardInputComponent } from '@/shared/components/input';
 import { ZardInputGroupImports } from '@/shared/components/input-group';
 import { formatearDinero } from '@/shared/ui/dinero.pipe';
-import { SoloDigitosDirective } from '@/shared/ui/solo-digitos.directive';
+import { aNumero, NumeroConMilesDirective } from '@/shared/ui/numero-con-miles.directive';
 import { RANGO_MONTO, RANGO_PLAZO } from '@/features/simulador/models/simulacion.model';
 
-import { aNumero, FormularioSolicitud, mensajeDeError } from '../models/solicitud-form';
+import { FormularioSolicitud, mensajeDeError } from '../models/solicitud-form';
 import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
 
 /**
  * Campos del formulario de solicitud (presentacional): monto, plazo e ingresos mensuales, con sus mensajes
- * de validación y el botón de envío. Los tres son números enteros: `appSoloDigitos` no deja escribir letras,
- * signos ni decimales.
+ * de validación y el botón de envío. Los tres son números enteros: `appNumeroConMiles` no deja escribir letras
+ * ni signos y muestra los puntos de miles.
  *
  * El `FormGroup` lo crea y posee el contenedor (así puede leer los valores para calcular la cuota
  * estimada); este componente solo lo dibuja y emite `enviar` con los valores ya válidos. Entre los campos
@@ -29,7 +29,7 @@ import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
   selector: 'app-solicitud-form',
   imports: [
     ReactiveFormsModule,
-    SoloDigitosDirective,
+    NumeroConMilesDirective,
     ZardAlertComponent,
     ZardButtonComponent,
     ZardInputComponent,
@@ -61,7 +61,7 @@ import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
           </z-input-group-addon>
           <input
             z-input
-            appSoloDigitos
+            appNumeroConMiles
             id="solicitud-monto"
             type="text"
             inputmode="numeric"
@@ -86,7 +86,7 @@ import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
         <label z-field-label for="solicitud-plazo">Plazo en meses</label>
         <input
           z-input
-          appSoloDigitos
+          appNumeroConMiles
           id="solicitud-plazo"
           type="text"
           inputmode="numeric"
@@ -114,7 +114,7 @@ import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
           </z-input-group-addon>
           <input
             z-input
-            appSoloDigitos
+            appNumeroConMiles
             id="solicitud-ingresos"
             type="text"
             inputmode="numeric"

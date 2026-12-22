@@ -1,5 +1,10 @@
 import { Pipe, PipeTransform } from '@angular/core';
 
+/** Pone el punto de miles a un número escrito solo con dígitos: `12500000` → `12.500.000`. */
+export function separarMiles(digitos: string): string {
+  return digitos.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+}
+
 /**
  * Da formato de pesos colombianos a un número: `10000000` → `$10.000.000,00`.
  *
@@ -20,7 +25,7 @@ export function formatearDinero(valor: number): string {
   const centavos = Math.round(Math.abs(valor) * 100);
   const enteros = Math.floor(centavos / 100);
   const decimales = String(centavos % 100).padStart(2, '0');
-  const conMiles = String(enteros).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  const conMiles = separarMiles(String(enteros));
   const signo = valor < 0 && centavos > 0 ? '-' : '';
   return `${signo}$${conMiles},${decimales}`;
 }

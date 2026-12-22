@@ -95,7 +95,7 @@ describe('SolicitudNuevaPage', () => {
   describe('prellenado', () => {
     it('toma monto y plazo de la query string y calcula la cuota con esos valores', () => {
       abrir('5000000', '12');
-      expect(campo('solicitud-monto').value).toBe('5000000');
+      expect(campo('solicitud-monto').value).toBe('5.000.000');
       expect(campo('solicitud-plazo').value).toBe('12');
       expect(campo('solicitud-ingresos').value).toBe('');
 
@@ -151,14 +151,14 @@ describe('SolicitudNuevaPage', () => {
       expect(texto()).toContain('El plazo debe estar entre 6 y 60 meses.');
     });
 
-    it('deja solo números en los tres campos y los envía así', () => {
+    it('deja solo números en los tres campos y los envía sin los puntos de miles', () => {
       abrir();
       escribir('solicitud-monto', '$1.500.000,00');
       escribir('solicitud-plazo', '12e');
-      escribir('solicitud-ingresos', '-3.000.000');
-      expect(campo('solicitud-monto').value).toBe('1500000');
+      escribir('solicitud-ingresos', '-3000000');
+      expect(campo('solicitud-monto').value).toBe('1.500.000');
       expect(campo('solicitud-plazo').value).toBe('12');
-      expect(campo('solicitud-ingresos').value).toBe('3000000');
+      expect(campo('solicitud-ingresos').value).toBe('3.000.000');
 
       enviar();
       expect(backend.expectOne('/api/solicitudes').request.body).toEqual({
