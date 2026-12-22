@@ -64,6 +64,21 @@ class AuthControllerTest {
     }
 
     @Test
+    @DisplayName("200: IAS Software ingresa con su propia clave y su propio clienteId; la clave de los otros clientes no le sirve")
+    void loginIasSoftware() throws Exception {
+        String cuerpo = login("iassoftware", "iassoftware123");
+
+        assertThat(json.readTree(cuerpo).get("nombre").asString()).isEqualTo("IAS Software");
+        assertThat(json.readTree(cuerpo).get("rol").asString()).isEqualTo("CLIENTE");
+        Jwt token = decodificador.decode(json.readTree(cuerpo).get("token").asString());
+        assertThat(token.getClaimAsString("clienteId")).isEqualTo("CLI-003");
+
+        mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"usuario\": \"iassoftware\", \"clave\": \"cliente123\"}"))
+                .andExpect(status().isUnauthorized());
+    }
+
+    @Test
     @DisplayName("200: el analista recibe el rol ANALISTA y no tiene clienteId")
     void loginAnalista() throws Exception {
         String cuerpo = login("analista1", "analista123");

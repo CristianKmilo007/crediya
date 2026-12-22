@@ -168,6 +168,7 @@ sin cluster: `kubectl kustomize infra/k8s/overlays/local`. Guía:
 |---|---|---|---|
 | `cliente1` | `cliente123` | CLIENTE (`CLI-001`) | Ana Gómez |
 | `cliente2` | `cliente123` | CLIENTE (`CLI-002`) | Luis Pérez |
+| `iassoftware` | `iassoftware123` | CLIENTE (`CLI-003`) | IAS Software |
 | `analista1` | `analista123` | ANALISTA | Marta Ríos |
 
 Son solo de demostración (en memoria, con clave BCrypt). Un cliente simula (sin

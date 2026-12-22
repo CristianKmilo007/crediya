@@ -74,6 +74,7 @@ Usuarios de la demostración:
 |---|---|---|---|
 | cliente1 | cliente123 | CLIENTE | CLI-001 |
 | cliente2 | cliente123 | CLIENTE | CLI-002 |
+| iassoftware | iassoftware123 | CLIENTE | CLI-003 |
 | analista1 | analista123 | ANALISTA | (ninguno) |
 
 ## Cómo probarlo

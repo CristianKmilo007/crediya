@@ -12,7 +12,8 @@
 #   1. Ajusta el overlay "ec2" para usar esas imágenes (kustomize edit set image).
 #   2. Renderiza los manifiestos en el runner (kubectl kustomize).
 #   3. Guarda las llaves de Openpay en el Secret del cluster.
-#   4. Aplica los manifiestos en la instancia por SSH (kubectl apply) y espera a que
+#   4. Solo si se marca "reiniciar_datos": borra todos los datos de la demostración.
+#   5. Aplica los manifiestos en la instancia por SSH (kubectl apply) y espera a que
 #      cada Deployment y StatefulSet termine de actualizarse.
 #
 # Requisitos previos: haber ejecutado infra/ec2/bootstrap.sh en la instancia y
@@ -43,6 +44,11 @@ on:
         description: "IP o nombre de la instancia (vacío = variable EC2_HOST)"
         required: false
         type: string
+      reiniciar_datos:
+        description: "Borrar todos los datos de la demo antes de instalar (no se puede deshacer)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -260,6 +266,27 @@ jobs:
              OPENPAY_PUBLIC_KEY: env.OPENPAY_PUBLIC_KEY} | map_values(gsub("\\s"; "")))}' |
             ssh crediya-ec2 'export KUBECONFIG=$HOME/.kube/config; cat | kubectl -n crediya patch secret crediya-secrets --type merge --patch-file /dev/stdin'
 
+      # Borra los volúmenes de PostgreSQL, Redis y RabbitMQ: solicitudes, créditos, pagos,
+      # notificaciones y colas. NO se puede deshacer. Se conservan los usuarios (están en
+      # el código) y las tarjetas guardadas (las guarda Openpay).
+      #
+      # Un volumen no se puede borrar mientras un pod lo usa, así que primero se quitan los
+      # pods ("foreground" espera a que terminen). El paso siguiente crea todo de nuevo,
+      # como en la primera instalación, y cada servicio crea sus tablas con Flyway.
+      - name: Borrar los datos de la demo
+        if: ${{ inputs.reiniciar_datos }}
+        run: |
+          ssh crediya-ec2 'bash -s' <<'REMOTO'
+          set -euo pipefail
+          export KUBECONFIG=$HOME/.kube/config
+          kubectl -n crediya delete deployment solicitudes cartera notificaciones \
+            --ignore-not-found --cascade=foreground --timeout=180s
+          kubectl -n crediya delete statefulset postgres redis rabbitmq \
+            --ignore-not-found --cascade=foreground --timeout=180s
+          kubectl -n crediya delete pvc datos-postgres-0 datos-redis-0 datos-rabbitmq-0 \
+            --ignore-not-found --timeout=180s
+          REMOTO
+
       # En una sesión SSH no interactiva no se carga .bashrc, así que
       # KUBECONFIG se fija a mano. El YAML viaja por la entrada estándar.
       # Un pod lee el Secret solo al arrancar: si cartera no se iba a actualizar por otro
@@ -290,4 +317,20 @@ jobs:
             kubectl -n crediya describe pods | tail -n 80
           fi
           exit "$fallo"
+          REMOTO
+
+      # Deja la prueba en el registro: después de un reinicio, todo debe quedar en 0.
+      # Dentro del contenedor, psql entra por el socket local y no necesita clave.
+      - name: Contar los datos después del reinicio
+        if: ${{ inputs.reiniciar_datos }}
+        run: |
+          ssh crediya-ec2 'bash -s' <<'REMOTO'
+          set -euo pipefail
+          export KUBECONFIG=$HOME/.kube/config
+          for tabla in solicitudes_db.solicitudes cartera_db.creditos cartera_db.intentos_pago \
+                       cartera_db.clientes_pasarela notificaciones_db.notificaciones; do
+            total="$(kubectl -n crediya exec postgres-0 -- sh -c \
+              'psql -U "$POSTGRES_USER" -d "$1" -Atc "SELECT count(*) FROM $2"' _ "${tabla%.*}" "${tabla#*.}")"
+            echo "${tabla#*.}: $total"
+          done
           REMOTO

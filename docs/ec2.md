@@ -178,6 +178,12 @@ confianza en el primer uso, que no detecta una suplantación.
 3. El flujo aplica los manifiestos por SSH y espera a que cada pieza esté lista
    (hasta 5 minutos por pieza; la primera vez la JVM tarda).
 
+**Dejar la demo en cero.** Al lanzar el flujo, marque *Borrar todos los datos de la
+demo antes de instalar* (`reiniciar_datos`). Borra las solicitudes, los créditos, los
+pagos, las notificaciones y las colas, y **no se puede deshacer**. Los usuarios no
+cambian, porque están en el código, y las tarjetas guardadas siguen, porque las guarda
+Openpay. La aplicación deja de responder unos minutos mientras se crea todo de nuevo.
+
 ## 8. Verificar
 
 - Abra `http://<IP-publica>/` en el navegador (ingrese como `cliente1`; los
