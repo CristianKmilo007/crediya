@@ -3,8 +3,9 @@
 Esta guía explica cómo pagar una cuota a través de Openpay, la pasarela de
 pagos, en su ambiente de pruebas (*sandbox*). El cliente elige cómo pagar en la
 página de pago de Openpay: tarjeta (crédito o débito), PSE (cuenta de ahorros o
-corriente) o efectivo en una tienda. Cubre qué hace, cómo activarlo, cómo
-probarlo y qué límites tiene.
+corriente) o efectivo en una tienda, o paga con una tarjeta que guardó antes en
+«Mis tarjetas». Cubre qué hace, cómo activarlo, cómo probarlo y qué límites
+tiene.
 
 ## Qué hace y los dos modos
 
@@ -66,7 +67,9 @@ cuota. Pasado `PAGOS_VIGENCIA_PAGO_EN_CURSO`, el intento se cierra como
   - el **identificador del comercio** (*merchant id*);
   - la **llave privada**, que empieza por `sk_`.
 
-  No use la llave pública (`pk_`): no sirve aquí y el servicio no arranca con ella.
+  No use la llave pública (`pk_`) como llave privada: el servicio no arranca con
+  ella. La llave pública solo se usa, aparte, para guardar tarjetas (ver
+  [Tarjetas guardadas](#tarjetas-guardadas)).
 
 ## Configuración
 
@@ -77,7 +80,7 @@ cuota. Pasado `PAGOS_VIGENCIA_PAGO_EN_CURSO`, el intento se cierra como
 | `PAGOS_PASARELA` | `simulada` | Modo de pago: `simulada` u `openpay`. |
 | `OPENPAY_MERCHANT_ID` | vacío | Identificador del comercio. Obligatorio con `openpay`. |
 | `OPENPAY_PRIVATE_KEY` | vacío | Llave privada (`sk_...`). Obligatoria con `openpay`. |
-| `OPENPAY_PUBLIC_KEY` | vacío | Llave pública (`pk_...`), opcional: sin ella no se pueden guardar tarjetas (los endpoints de `/api/creditos/tarjetas` responden 409). cartera no arranca si empieza por `sk_`, es igual a la llave privada o no empieza por `pk_`. |
+| `OPENPAY_PUBLIC_KEY` | vacío | Llave pública (`pk_...`), opcional: sin ella no se pueden guardar tarjetas (ver [Tarjetas guardadas](#tarjetas-guardadas)). cartera no arranca si empieza por `sk_`, es igual a la llave privada o no empieza por `pk_`. |
 | `OPENPAY_URL_BASE` | `https://sandbox-api.openpay.co` | Dirección de la API. Debe empezar por `https://`, porque la llave viaja en cada petición. |
 | `PAGOS_URL_RETORNO` | `http://localhost:8080` | Dirección pública del sitio, sin barra final. Openpay devuelve al cliente a `<PAGOS_URL_RETORNO>/creditos/pagos/{intentoId}`. cartera la arma en el servidor y nunca a partir de la petición, para evitar una redirección abierta. |
 | `PAGOS_ESPERA_INTENTO_SIN_COBRO` | `60s` | Cuánto debe tener un intento pendiente **sin cobro** para que otra petición lo reemplace. Mientras sea más reciente puede estar esperando a Openpay. |
@@ -114,6 +117,8 @@ nombra el ajuste y nunca imprime un valor:
 - En modo `openpay` son obligatorios `OPENPAY_MERCHANT_ID` y
   `OPENPAY_PRIVATE_KEY`; la llave debe empezar por `sk_`; y `OPENPAY_URL_BASE`
   debe empezar por `https://`.
+- Si `OPENPAY_PUBLIC_KEY` no está en blanco (en cualquier modo), no puede empezar
+  por `sk_` ni ser igual a la llave privada, y debe empezar por `pk_`.
 - `PAGOS_VIGENCIA_PAGO_EN_CURSO` debe ser **mayor** que
   `PAGOS_VIGENCIA_INTENTO`.
 - `crediya.pagos.reconciliacion.ventana` debe ser **mayor** que
@@ -146,7 +151,11 @@ resto) pueden ir en el mismo `.env`. En `.env` basta con las líneas:
 ```properties
 OPENPAY_MERCHANT_ID=<su-merchant-id>
 OPENPAY_PRIVATE_KEY=<su-llave-privada>
+OPENPAY_PUBLIC_KEY=<su-llave-publica>
 ```
+
+La tercera línea solo hace falta para guardar tarjetas (ver
+[Tarjetas guardadas](#tarjetas-guardadas)).
 
 ### Cambiar de modo con Docker Compose
 
@@ -188,8 +197,9 @@ recarga la página. Tras cambiar de modo, recargue (F5) antes de probar.
   `PAGOS_URL_RETORNO=http://localhost:30080`, la dirección del NodePort de la web.
 - **Overlay `ec2`** no define `PAGOS_URL_RETORNO`. Si activa Openpay allí, agregue
   esa clave al ConfigMap con la dirección pública del sitio.
-- **Secret** `crediya-secrets`: las claves `OPENPAY_MERCHANT_ID` y
-  `OPENPAY_PRIVATE_KEY`, que cartera recibe por `envFrom`. En
+- **Secret** `crediya-secrets`: las claves `OPENPAY_MERCHANT_ID`,
+  `OPENPAY_PRIVATE_KEY` y, para guardar tarjetas, `OPENPAY_PUBLIC_KEY`, que
+  cartera recibe por `envFrom`. En
   `infra/k8s/secrets.env.example` están comentadas, porque solo se necesitan con
   `openpay`. Descoméntelas en su copia local `infra/k8s/secrets.env` (ignorada
   por Git) y cree el Secret como indica [`infra/k8s/README.md`](../infra/k8s/README.md).
@@ -311,13 +321,164 @@ la redirección. Corre solo en modo `openpay`.
   abandonada no bloquee la cuota para siempre.
 - El fallo de un intento no detiene la pasada.
 
-## Referencia de la API
+## Tarjetas guardadas
 
-Los tres endpoints son solo para el rol CLIENTE.
+Además de la página de pago de Openpay, el cliente puede guardar una tarjeta en
+la página «Mis tarjetas» (menú lateral, solo rol CLIENTE) y pagar una cuota con
+ella sin pasar por la página de Openpay. Solo existe en modo `openpay` y con
+`OPENPAY_PUBLIC_KEY` configurada.
+
+### Cómo se guarda una tarjeta
+
+1. El cliente escribe la tarjeta en un formulario de CrediYa. Esos campos no se
+   envían a CrediYa: los lee **Openpay.js**, el script de Openpay, que los manda
+   directamente desde el navegador a Openpay.
+2. Openpay responde con un **token**: un código de un solo uso que representa la
+   tarjeta sin revelarla.
+3. El navegador envía a cartera solo el identificador del token y el
+   identificador de sesión del dispositivo (`deviceSessionId`, que Openpay usa
+   contra el fraude). cartera **nunca recibe** el número, el vencimiento ni el
+   CVV.
+4. cartera crea una sola vez al cliente en Openpay (con su identificador de
+   CrediYa como `external_id`) y guarda la tarjeta en ese cliente usando el
+   token.
+
+En su base de datos cartera conserva únicamente el vínculo entre el cliente de
+CrediYa y su cliente en Openpay (tabla `clientes_pasarela`). Las tarjetas **no**
+se copian: se consultan en Openpay cada vez, hasta 10. Toda llamada pasa por el
+cliente de Openpay de quien inició sesión, así que nadie puede ver, borrar ni
+cobrar las tarjetas de otro.
+
+### Configuración
+
+La llave pública (`pk_...`) está en el mismo panel de Openpay que el
+identificador del comercio y la llave privada. Agréguela al `.env`, o al Secret
+`crediya-secrets` en Kubernetes (ver [Dónde van las llaves](#dónde-van-las-llaves)):
+
+```properties
+OPENPAY_PUBLIC_KEY=<su-llave-publica>
+```
+
+- Sin ella, guardar tarjetas no está disponible: la página dice «Guardar tarjetas
+  no está disponible en este ambiente.» y los endpoints responden 409.
+- Es pública porque el navegador la usa con Openpay.js, pero el arranque
+  rechaza una llave que empiece por `sk_`, una igual a la llave privada y una no
+  vacía que no empiece por `pk_`. Los mensajes de error nunca imprimen llaves.
+- Tras editar `.env`, recree cartera para que lea el valor:
+
+  ```powershell
+  $env:PAGOS_PASARELA="openpay"; docker compose --profile app up -d cartera
+  ```
+
+  (Si `PAGOS_PASARELA=openpay` ya está en `.env`, basta
+  `docker compose --profile app up -d cartera`.)
+- Nunca pegue llaves en chats, tickets ni commits.
+
+### Los endpoints
+
+Todos son solo para el rol CLIENTE.
 
 | Método y ruta | Qué hace | Respuesta |
 |---|---|---|
-| `GET /api/creditos/pagos/pasarela` | Indica el modo activo. | `200` con `{"pasarela": "simulada"}` u `{"pasarela": "openpay"}` |
+| `GET /api/creditos/pagos/pasarela` | El campo `tarjetas` trae `{merchantId, llavePublica, sandbox}` solo en modo `openpay` con la llave pública; en otro caso es `null`. | `200` |
+| `GET /api/creditos/tarjetas` | Lista las tarjetas guardadas (hasta 10), consultándolas en Openpay. Cada una trae `id`, `marca`, `terminacion`, `titular`, `mesVencimiento`, `anioVencimiento`, `banco` y `tipo`. | `200` |
+| `POST /api/creditos/tarjetas` | Guarda una tarjeta. Cuerpo: `{"tokenId": "…", "deviceSessionId": "…"}`. | `201` con la tarjeta |
+| `DELETE /api/creditos/tarjetas/{tarjetaId}` | Borra una tarjeta. | `204` |
+| `POST /api/creditos/{creditoId}/cuotas/{numeroCuota}/pago-con-tarjeta` | Paga una cuota con una tarjeta guardada. Cuerpo: `{"tarjetaId": "…", "deviceSessionId": "…"}`. | `200` con el mismo JSON del intento (ver [Referencia de la API](#referencia-de-la-api)) |
+
+Errores de estos endpoints, con el formato de [Errores](#errores):
+
+| HTTP | `codigo` | Mensaje y cuándo |
+|---|---|---|
+| 409 | `TARJETAS_NO_DISPONIBLES` | «Guardar tarjetas no está disponible en este ambiente.» Modo `simulada` o sin llave pública. |
+| 409 | `TARJETA_YA_GUARDADA` | «Esta tarjeta ya está guardada.» |
+| 409 | `TARJETAS_LIMITE` | «Ya tiene 10 tarjetas guardadas. Borre una para guardar otra.» |
+| 409 | `PAGINA_DE_PAGO_ABIERTA` | «Tiene abierta una página de pago de Openpay para esta cuota hasta el …» Una tarjeta guardada no puede pagar una cuota que tiene abierta la página de Openpay, porque Openpay no permite cerrarla y el cliente aún podría pagarla. |
+| 409 | `PAGO_EN_CURSO` | «Ya se está preparando un pago para esta cuota. Intente de nuevo en unos segundos.» Rara vez (ver [Seguridad del dinero](#seguridad-del-dinero)). |
+| 422 | `TARJETA_NUMERO_INVALIDO` | «El número de la tarjeta no es válido.», o «Esta tarjeta no se puede usar en este ambiente.» |
+| 422 | `TARJETA_VENCIDA` | «La tarjeta está vencida.» |
+| 422 | `TARJETA_CVV_INVALIDO` | «El código de seguridad de la tarjeta no es válido.» |
+| 422 | `TARJETA_RECHAZADA` | «El banco no aceptó la tarjeta. Pruebe con otra o consulte con su banco.» |
+| 422 | `TARJETA_TOKEN_INVALIDO` | «No se pudo leer la tarjeta. Escríbala de nuevo e intente otra vez.» |
+| 404 | `TARJETA_NO_ENCONTRADA` | «No se encontró la tarjeta.» No existe, es de otro cliente, o el cliente no ha guardado ninguna. |
+| 503 | `PASARELA_NO_DISPONIBLE` | «La pasarela de pagos no está disponible en este momento. Intente de nuevo en unos minutos.» |
+
+Los errores de la cuota (`CREDITO_NO_ENCONTRADO`, `CUOTA_YA_PAGADA`,
+`CUOTA_FUERA_DE_ORDEN`…) son los de la tabla de [Errores](#errores).
+
+### Pagar con una tarjeta guardada
+
+1. En el diálogo «Pagar cuota», si hay tarjetas, aparecen como opciones con el
+   botón «Pagar $X con esta tarjeta». Debajo, tras un separador «o», sigue la
+   opción «Continuar a Openpay», la página de pago de siempre. Sin tarjetas o sin
+   la llave pública, el diálogo no cambia.
+2. cartera crea un intento y cobra la tarjeta en Openpay. El valor es el mismo
+   redondeado al peso que muestra el botón.
+3. La respuesta es el JSON del intento:
+   - `APROBADO`: se cierra el diálogo, aparece un aviso y se recarga el crédito.
+   - `PENDIENTE` con `urlPago`: el banco pide **3D Secure**; el navegador va a esa
+     dirección (solo `https`) y, al terminar, vuelve a la página de resultado.
+   - `PENDIENTE` sin `urlPago`: el cobro aún no termina (o se está confirmando);
+     el cliente va a la página de resultado, que consulta sola.
+   - `RECHAZADO`: el motivo se muestra en el diálogo (por ejemplo, fondos
+     insuficientes) y la cuota sigue pendiente.
+
+### Seguridad del dinero
+
+Cobrar una tarjeta es el paso que no se puede deshacer, así que cartera lo
+protege así:
+
+- **Primero se guarda, después se cobra.** El intento se guarda con un cobro
+  provisional (`por-confirmar-<intentoId>`) antes de llamar a Openpay.
+- **La respuesta se aplica con el intento bloqueado.** cartera bloquea la fila
+  del intento y aplica la respuesta de Openpay solo si nadie lo resolvió mientras
+  tanto (por ejemplo, la confirmación o el reconciliador).
+- **Un fallo después del cobro no pierde el dinero.** Si el proceso se cae o la
+  base de datos falla después de que Openpay cobró, el intento sigue
+  `PENDIENTE` y el [reconciliador](#el-reconciliador) lo termina: encuentra el
+  cobro por `order_id`, que es el identificador del intento. Si no hubo cobro,
+  el intento se cierra por vencimiento.
+- **Una segunda petición simultánea no cobra dos veces.** Recibe «Estamos
+  confirmando el pago con Openpay…» (o el estado final), nunca un segundo cobro.
+
+### Política de seguridad de contenido (CSP)
+
+Como el formulario de tarjeta está en una página de CrediYa, nginx
+(`frontend/nginx/default.conf.template`) envía la cabecera
+`Content-Security-Policy`. Evita que un script ajeno lea los campos o que se
+envíen datos a un sitio no previsto:
+
+- `script-src`: solo scripts de CrediYa y de Openpay.js
+  (`openpay.s3.amazonaws.com`), sin `unsafe-inline` ni `unsafe-eval`.
+- `connect-src`: `/api` y las API de Openpay (sandbox y producción), adonde
+  Openpay.js envía la tarjeta.
+- `img-src` y `frame-src` permiten `https`, por la huella de dispositivo de
+  Openpay y porque Openpay devuelve al cliente desde su página de pago.
+- `style-src` admite estilos en línea, porque Angular y los diálogos los
+  escriben; no ejecutan código.
+- Sin plugins, sin cambiar la base de las URL, formularios solo hacia CrediYa y
+  sin que nadie incruste la aplicación.
+
+Como `script-src` no admite scripts en línea, `angular.json` desactiva
+`inlineCritical`: esa opción añadía al enlace del CSS un manejador `onload` en
+línea, que la política bloquearía. Si Openpay cambia las direcciones de sus
+scripts, hay que ajustar la política y las constantes de
+`frontend/src/app/features/tarjetas/data-access/openpay.service.ts`.
+
+### Tarjetas de prueba
+
+Openpay publica tarjetas aprobadas y rechazadas para el *sandbox* en
+<https://documents.openpay.co/pruebas>. Úselas con un vencimiento futuro y un
+CVV de tres dígitos. Esta guía no copia números de tarjeta.
+
+## Referencia de la API
+
+Los tres endpoints de esta tabla son solo para el rol CLIENTE. Los de tarjetas
+guardadas están en [Tarjetas guardadas](#tarjetas-guardadas).
+
+| Método y ruta | Qué hace | Respuesta |
+|---|---|---|
+| `GET /api/creditos/pagos/pasarela` | Indica el modo activo y, si se pueden guardar tarjetas, los datos públicos para Openpay.js. | `200` con `{"pasarela": "simulada", "tarjetas": null}` u `{"pasarela": "openpay", "tarjetas": …}` |
 | `POST /api/creditos/{id}/cuotas/{numero}/pago-en-linea` | Inicia el pago de una cuota. Sin cuerpo. Repetirlo devuelve el mismo intento mientras siga pendiente. | `200` con el intento |
 | `POST /api/creditos/pagos/intentos/{intentoId}/confirmacion` | Confirma el intento con Openpay y, si se completó, aplica el pago. Es seguro repetirlo. | `200` con el intento |
 
@@ -374,14 +535,37 @@ Todos usan el formato `{"codigo": "…", "mensaje": "…", "detalles": []}`.
   la respuesta no llega a tiempo, el intento queda `FALLIDO` y el cobro queda sin
   seguimiento. Es raro. Se puede encontrar en el panel de Openpay buscando por
   `order_id`, que es el UUID del intento.
-- **Pagar una página vencida.** Si el cliente paga más tarde la página de pago de
-  un intento ya vencido, queda un cobro que ningún intento sigue.
+- **Pagar una página vencida.** No se puede: Openpay cierra la página de pago
+  cuando vence. El 21 de diciembre de 2026, una página vencida mostró «El link
+  de cobro ya fue procesado, esta en estado: EXPIRED». El cliente debe empezar un
+  pago nuevo desde CrediYa.
+- **El *sandbox* no cancela el efectivo vencido.** Un cobro en efectivo que nadie
+  pagó sigue `in_progress` en Openpay después de su `due_date`. CrediYa lo cierra
+  como `RECHAZADO` pasado `PAGOS_VIGENCIA_PAGO_EN_CURSO` (2 h por defecto).
+- **Página de pago abandonada.** El reconciliador cierra un intento de página que
+  nadie pagó justo al vencer su vigencia, con «El intento de pago venció sin
+  completarse. Inicie un nuevo pago.»
 - **Pago confirmado tarde.** Un pago que Openpay confirma después de
   `PAGOS_VIGENCIA_PAGO_EN_CURSO` no se aplica automáticamente: el intento ya se
   cerró y hace falta una revisión manual en el panel de Openpay.
 - **Medios de pago.** Openpay no ofrece Nequi ni Daviplata. Bre-B requiere que el
   soporte de Openpay habilite los cobros con QR. CrediYa no puede cambiar el
   aspecto de la página de Openpay.
+- **3D Secure abandonado.** Si el cliente deja a medias la página de 3D Secure de
+  su banco, la cuota queda ocupada hasta 2 horas (`PAGOS_VIGENCIA_PAGO_EN_CURSO`)
+  mientras Openpay reporta el cobro pendiente.
+- **Cliente borrado en Openpay.** Si alguien borra al cliente de Openpay fuera de
+  CrediYa, el vínculo guardado queda obsoleto: guardar una tarjeta responde
+  «No se pudo leer la tarjeta…» (`TARJETA_TOKEN_INVALIDO`) y listar responde 503.
+  CrediYa no limpia ese vínculo solo.
+- **El límite de 10 tarjetas no es atómico.** Dos guardados simultáneos podrían
+  dejar 11.
+- **`PAGO_EN_CURSO` (409) es raro, pero posible.** Con tarjeta guardada una
+  segunda petición simultánea recibe «Estamos confirmando…». El 409 solo queda
+  para dos inserciones en el mismo instante o un intento de página sin cobro.
+- **Sin verificar con el *sandbox* real** (falta cargar la llave pública): el
+  servidor al que Openpay.js envía el token, los datos de dispositivo con la
+  política de seguridad, y guardar, pagar y borrar con tarjetas reales de prueba.
 - **El monto cobrado no se compara** con el valor de la cuota.
 - **Fuera de alcance:** devoluciones, pagos parciales y mostrar en CrediYa la referencia de efectivo (la muestra Openpay).
 - **Sin verificar:** cómo completa el *sandbox* los pagos con PSE y las referencias de efectivo.
@@ -406,6 +590,9 @@ Todos usan el formato `{"codigo": "…", "mensaje": "…", "detalles": []}`.
 - **409 `PAGO_EN_LINEA_DESHABILITADO`.** El modo es `simulada`.
 - **409 `PAGO_EN_CURSO`.** Fue un doble clic o una petición simultánea. Espere unos
   segundos y reintente.
+- **«Guardar tarjetas no está disponible en este ambiente.»** Falta
+  `OPENPAY_PUBLIC_KEY`, o cartera no se recreó después de editar `.env`
+  (ver [Tarjetas guardadas](#tarjetas-guardadas)).
 - **La sesión se perdió al volver de Openpay.** El servidor web envía a
   `localhost` las visitas que llegan por `127.0.0.1`. Si la página aún pide
   ingresar, el cliente inició sesión desde otra dirección, o en otra ventana u
