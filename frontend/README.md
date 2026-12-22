@@ -326,8 +326,10 @@ Paleta de la marca aplicada con los tokens de Zard en `src/styles.css`: tinta `#
 `#1E5B43` (primario), hoja `#DDEBE3` (superficies resaltadas), papel `#F7F8F6` (fondo), oro `#B7862B`
 (acento decorativo, nunca texto) y cereza `#B4233C` (errores). Tipografía autoalojada: Archivo (titulares y
 montos, con cifras tabulares) y Atkinson Hyperlegible Next (texto). El elemento distintivo es el **cupón** con
-borde perforado (`shared/ui/cupon.ts`). Foco visible por teclado en todo elemento interactivo, adaptado desde
-360 px de ancho y con `prefers-reduced-motion` respetado. El modo oscuro está fuera de alcance.
+borde perforado (`shared/ui/cupon.ts`): lo usan la simulación, la próxima cuota y el resultado de un pago con
+Openpay. El sello "Pagada" (`.sello-pagada`, en `styles.css`) marca la cuota ya pagada. Foco visible por
+teclado en todo elemento interactivo, adaptado desde 360 px de ancho y con `prefers-reduced-motion` respetado.
+El modo oscuro está fuera de alcance.
 
 ### Animaciones
 
@@ -339,7 +341,8 @@ quita al terminar. Los fotogramas están en `src/styles.css` y solo usan `transf
 |---|---|---|
 | Cupón del simulador (`resultado-cupon.ts`) | `anim-aparece` | Solo la primera vez que hay resultado; mover los deslizadores recalcula, pero el bloque `@if` conserva su elemento y no vuelve a animarlo. |
 | Notificaciones (`notificaciones-lista.ts`) | `anim-aparece` | Solo las que llegan con "Actualizar" y no estaban en la lista anterior. La primera carga no anima nada, y una actualización fallida no consume las novedades. |
-| Sello "Pagada" (`cupon-cuota.ts`) | `anim-sello` | Solo el de la cuota que se acaba de pagar en esta sesión (`recienPagada` en el detalle del crédito). El sello vive girado -7°, así que el giro va dentro de los fotogramas. |
+| Sello "Pagada" del talonario (`cupon-cuota.ts`) | `anim-sello` | Solo el de la cuota que se acaba de pagar en esta sesión (`recienPagada` en el detalle del crédito). El sello vive girado -7°, así que el giro va dentro de los fotogramas. |
+| Sello "Pagada" del resultado de un pago (`pago-resultado.ts`) | `anim-sello` | Cuando Openpay confirma que el pago fue aprobado. Es la única vista de esa pantalla que lleva sello. |
 
 Todo está dentro de `@media (prefers-reduced-motion: no-preference)`: con `reduce` no hay animación alguna (no una
 versión acortada), y además la regla global de la misma hoja anula transiciones y animaciones restantes. jsdom no

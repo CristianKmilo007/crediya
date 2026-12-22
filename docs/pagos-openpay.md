@@ -243,25 +243,27 @@ ConfigMap (o en un parche del overlay) y reinicie el Deployment de cartera.
 
 ### Qué muestra la página de resultado
 
-La página `/creditos/pagos/{intentoId}` confirma el pago al abrirse y muestra:
+La página `/creditos/pagos/{intentoId}` confirma el pago al abrirse y muestra el
+resultado en un cupón como el de la cuota por pagar: arriba, el resultado; en el
+centro, la cuota y su valor; abajo, el botón con lo que se puede hacer.
 
 | Situación | Lo que ve el cliente |
 |---|---|
-| Consultando | «Estamos confirmando su pago con Openpay…» |
-| Aprobado | «Su pago fue aprobado», con la cuota y el valor, y un botón para ver el crédito. Si la cuota ya estaba pagada, añade un aviso «Tenga en cuenta» (ver [Confirmación](#confirmación)). |
+| Consultando | «Confirmando su pago…» |
+| Aprobado | «Su pago fue aprobado», con el valor, la cuota y el sello «Pagada», y un botón para ver el crédito. Si la cuota ya estaba pagada, añade un aviso «Tenga en cuenta» (ver [Confirmación](#confirmación)). |
 | Pendiente, página de pago abierta | «Su pago todavía no se completó», con el último error de Openpay si lo hay. La página consulta sola hasta 3 veces, cada 3 s. Después ofrece «Verificar de nuevo» y «Volver a la página de pago». |
 | Pendiente, pago en curso | «Su pago está en curso», con el aviso de Openpay (por ejemplo, el plazo para pagar en tienda). Consulta igual, pero no ofrece volver a la página de pago. |
-| Rechazado | «El pago no fue aprobado.», con el motivo si lo hay. No afirma que la cuota siga pendiente, porque pudo pagarse después con otro intento (por ejemplo, con una tarjeta guardada). |
-| Fallido | «No se pudo completar el pago.» |
-| No existe | «No encontramos ese intento de pago.» (también si el intento es de otro cliente) |
-| Sin Openpay | «No pudimos comunicarnos con Openpay en este momento.», con «Verificar de nuevo». |
-| Sin servidor | «No pudimos comunicarnos con el servidor…», con «Verificar de nuevo». |
+| Rechazado | «El pago no fue aprobado», con el motivo si lo hay. No afirma que la cuota siga pendiente, porque pudo pagarse después con otro intento (por ejemplo, con una tarjeta guardada). |
+| Fallido | «No se pudo completar el pago», con el motivo si lo hay. |
+| No existe | «No encontramos ese intento de pago» (también si el intento es de otro cliente). |
+| Sin Openpay | «No pudimos comunicarnos con Openpay», con «Verificar de nuevo». |
+| Sin servidor | «No pudimos comunicarnos con el servidor», con «Verificar de nuevo». |
 | Modo simulado | «El pago en línea no está disponible». |
 
 ### Probar una tarjeta rechazada
 
 Pague con una tarjeta rechazada de la lista de Openpay. El intento queda
-`RECHAZADO`, la página muestra «El pago no fue aprobado.» y la cuota sigue sin
+`RECHAZADO`, la página muestra «El pago no fue aprobado» y la cuota sigue sin
 pagar. El cliente vuelve al crédito, pulsa de nuevo «Pagar cuota» y cartera crea
 un intento nuevo.
 

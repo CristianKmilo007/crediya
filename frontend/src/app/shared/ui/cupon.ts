@@ -5,8 +5,7 @@ import { ChangeDetectionStrategy, Component } from '@angular/core';
  * semicirculares a los lados de una línea punteada dorada separan el cuerpo (el resultado) del talón
  * (acciones o datos secundarios).
  *
- * En T5a contiene el resultado de la simulación; en la sección de créditos se reutilizará como talonario
- * de cuotas.
+ * Lo usan el resultado de la simulación, la próxima cuota del talonario y el resultado de un pago con Openpay.
  *
  * Proyección de contenido (equivalente a `children` y "slots" con nombre en React):
  *  - `[cupon-cabecera]`: título del cupón, arriba del cuerpo;

@@ -19,7 +19,6 @@ import {
   esErrorDeConexion,
   MENSAJE_ERROR_INESPERADO,
 } from '@/core/http/api-error';
-import { EncabezadoPaginaComponent } from '@/shared/ui/encabezado-pagina';
 
 import { PagoResultadoComponent, VistaPago } from '../components/pago-resultado';
 import { CreditosApi } from '../data-access/creditos.api';
@@ -43,7 +42,7 @@ export const ESPERA_REINTENTO_MS = 3_000;
  *  1. Pide a cartera confirmar el intento (`POST .../pagos/intentos/{intentoId}/confirmacion`). Los parámetros de
  *     consulta que Openpay agregue (como `?id=`) se IGNORAN a propósito: cartera consulta a Openpay con su propia
  *     llave y no confía en nada que llegue por la dirección.
- *  2. Dibuja el resultado con `app-pago-resultado`.
+ *  2. Dibuja el resultado con `app-pago-resultado`, que pone el título de la página (el resultado mismo).
  *  3. Si el intento sigue PENDIENTE, vuelve a consultar sola hasta `REINTENTOS_AUTOMATICOS` veces, cada
  *     `ESPERA_REINTENTO_MS`; después ofrece "Verificar de nuevo", que reinicia ese conteo. La confirmación es
  *     idempotente, así que repetirla es seguro y nunca crea un intento nuevo.
@@ -58,14 +57,12 @@ export const ESPERA_REINTENTO_MS = 3_000;
  */
 @Component({
   selector: 'app-pago-retorno-page',
-  imports: [EncabezadoPaginaComponent, PagoResultadoComponent],
+  imports: [PagoResultadoComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <app-encabezado-pagina
-      titulo="Resultado de su pago"
-      descripcion="Confirmamos con Openpay si su pago se completó."
-    />
+    <!-- El cupón va solo y centrado, con el mismo ancho que el de la próxima cuota en el talonario. -->
     <app-pago-resultado
+      class="mx-auto block max-w-xl md:mt-4"
       [vista]="vista()"
       [pago]="pago()"
       [mensaje]="mensaje()"

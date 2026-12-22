@@ -22,6 +22,11 @@ describe('PagoRetornoPage', () => {
   const plano = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ').trim();
   const texto = () => plano(raiz());
   const region = () => raiz().querySelector<HTMLElement>('[data-testid=resultado-pago]')!;
+  const titulo = () => plano(raiz().querySelector('h1'));
+  /** La fila "Cuota N — valor" de las vistas que no son el pago aprobado. */
+  const cuota = () =>
+    [...raiz().querySelectorAll('[data-testid=cuota-pago] > *')].map(plano).join(' ');
+  const sello = () => raiz().querySelector('.sello-pagada');
   const boton = (nombre: string) =>
     [...raiz().querySelectorAll<HTMLElement>('button, a')].find((e) =>
       e.textContent?.includes(nombre),
@@ -91,9 +96,8 @@ describe('PagoRetornoPage', () => {
     const peticion = backend.expectOne(URL_CONFIRMACION);
     expect(peticion.request.method).toBe('POST');
     expect(peticion.request.body).toBeNull();
-    expect(texto()).toContain('Estamos confirmando su pago con Openpay…');
+    expect(titulo()).toBe('Confirmando su pago…');
     expect(region().getAttribute('aria-busy')).toBe('true');
-    expect(raiz().querySelector('h1')?.textContent).toContain('Resultado de su pago');
     peticion.flush(intento({ estado: 'APROBADO', urlPago: null }));
   });
 
@@ -103,7 +107,16 @@ describe('PagoRetornoPage', () => {
 
     expect(region().getAttribute('aria-live')).toBe('polite');
     expect(region().getAttribute('aria-busy')).toBe('false');
-    expect(raiz().querySelector('h2')?.textContent).toContain('Su pago fue aprobado');
+    expect(titulo()).toBe('Su pago fue aprobado');
+  });
+
+  it('el resultado es el único título de la página y está dentro de la región que se anuncia', () => {
+    abrir();
+    responder(intento({ estado: 'APROBADO', urlPago: null }));
+
+    const titulos = raiz().querySelectorAll('h1');
+    expect(titulos).toHaveLength(1);
+    expect(region().contains(titulos[0])).toBe(true);
   });
 
   it('ignora los parámetros de consulta: solo envía el intentoId de la ruta', () => {
@@ -116,11 +129,13 @@ describe('PagoRetornoPage', () => {
   });
 
   describe('APROBADO', () => {
-    it('muestra la cuota y el valor, y lleva al crédito', () => {
+    it('muestra el valor, la cuota y el sello "Pagada", y lleva al crédito', () => {
       abrir();
       responder(intento({ estado: 'APROBADO', urlPago: null }));
 
-      expect(texto()).toContain('La cuota 3 por $936.496,68 quedó pagada.');
+      expect(texto()).toContain('$936.496,68');
+      expect(texto()).toContain('Cuota 3');
+      expect(plano(sello())).toBe('Pagada');
       expect(raiz().querySelector('z-alert')).toBeNull();
       const ver = boton('Ver el crédito') as HTMLAnchorElement;
       expect(ver.getAttribute('href')).toBe(`/creditos/${CREDITO}`);
@@ -132,7 +147,25 @@ describe('PagoRetornoPage', () => {
       abrir();
       responder(intento({ estado: 'APROBADO', urlPago: null, motivo }));
 
-      expect(plano(raiz().querySelector('z-alert'))).toContain(motivo);
+      const aviso = raiz().querySelector('z-alert');
+      expect(plano(aviso)).toContain(motivo);
+      // Ya está dentro de una región "polite": con role="alert" un lector de pantalla lo interrumpiría y lo repetiría.
+      expect(aviso?.getAttribute('role')).toBe('status');
+    });
+
+    it.each([
+      ['pendiente con la página de pago abierta', { estado: 'PENDIENTE' }],
+      ['pendiente con un pago en curso', { estado: 'PENDIENTE', urlPago: null }],
+      ['rechazado', { estado: 'RECHAZADO', urlPago: null }],
+      ['fallido', { estado: 'FALLIDO', urlPago: null }],
+      ['con un estado desconocido', { estado: 'OTRO', urlPago: null }],
+    ])('el sello es exclusivo del pago aprobado: un pago %s no lo lleva', (_, parcial) => {
+      vi.useFakeTimers();
+      abrir();
+      responder(intento(parcial));
+
+      expect(sello()).toBeNull();
+      expect(cuota()).toBe('Cuota 3 $936.496,68');
     });
   });
 
@@ -143,7 +176,9 @@ describe('PagoRetornoPage', () => {
       abrir();
       responder(intento());
 
-      expect(texto()).toContain('Su pago todavía no se completó');
+      expect(titulo()).toBe('Su pago todavía no se completó');
+      expect(texto()).toContain('Volveremos a consultar en unos segundos. No cierre esta página.');
+      expect(texto()).not.toContain('La página de pago sigue abierta'); // el enlace para volver aún no se ofrece
       expect(boton('Verificar de nuevo')).toBeUndefined();
       backend.expectNone(URL_CONFIRMACION); // aún no pasaron los 3 s
     });
@@ -163,6 +198,10 @@ describe('PagoRetornoPage', () => {
       backend.expectNone(URL_CONFIRMACION);
 
       expect(boton('Verificar de nuevo')).toBeDefined();
+      expect(texto()).not.toContain('Volveremos a consultar');
+      expect(texto()).toContain(
+        'La página de pago sigue abierta: puede volver a ella para completar el pago.',
+      );
       const volver = boton('Volver a la página de pago') as HTMLAnchorElement;
       expect(volver.getAttribute('href')).toBe(URL_OPENPAY);
     });
@@ -223,10 +262,10 @@ describe('PagoRetornoPage', () => {
 
       esperarReintento();
       responder(intento({ estado: 'RECHAZADO', urlPago: null, motivo: 'Fondos insuficientes.' }));
-      expect(texto()).toContain('El pago no fue aprobado.');
+      expect(titulo()).toBe('El pago no fue aprobado');
     });
 
-    it('no ofrece volver a la página si la dirección no es https', () => {
+    it('no ofrece volver a la página si la dirección no es https, ni dice que se puede', () => {
       abrir();
       responder(intento({ urlPago: 'http://sandbox-dashboard.openpay.co/pago' }));
       for (let i = 0; i < REINTENTOS_AUTOMATICOS; i++) {
@@ -236,9 +275,10 @@ describe('PagoRetornoPage', () => {
 
       expect(boton('Verificar de nuevo')).toBeDefined();
       expect(boton('Volver a la página de pago')).toBeUndefined();
+      expect(texto()).not.toContain('La página de pago sigue abierta');
     });
 
-    it('sin urlPago (el intento aún se prepara) solo ofrece verificar', () => {
+    it('sin urlPago ni motivo (el intento aún se prepara) lo dice y solo ofrece verificar', () => {
       abrir();
       responder(intento({ urlPago: null }));
       for (let i = 0; i < REINTENTOS_AUTOMATICOS; i++) {
@@ -246,6 +286,20 @@ describe('PagoRetornoPage', () => {
         responder(intento({ urlPago: null }));
       }
 
+      expect(texto()).toContain('Aún no tenemos una respuesta definitiva.');
+      expect(boton('Verificar de nuevo')).toBeDefined();
+      expect(boton('Volver a la página de pago')).toBeUndefined();
+    });
+
+    it('si un reintento falla, dice que no hubo conexión, conserva la cuota y no ofrece volver a la página', () => {
+      abrir();
+      responder(intento());
+      esperarReintento();
+      backend.expectOne(URL_CONFIRMACION).error(new ProgressEvent('error'));
+      fixture.detectChanges();
+
+      expect(titulo()).toBe('No pudimos comunicarnos con el servidor');
+      expect(cuota()).toBe('Cuota 3 $936.496,68');
       expect(boton('Verificar de nuevo')).toBeDefined();
       expect(boton('Volver a la página de pago')).toBeUndefined();
     });
@@ -271,7 +325,7 @@ describe('PagoRetornoPage', () => {
         }),
       );
 
-      expect(texto()).toContain('El pago no fue aprobado.');
+      expect(titulo()).toBe('El pago no fue aprobado');
       expect(texto()).toContain('El intento de pago venció sin completarse. Inicie un nuevo pago.');
       expect(boton('Volver al crédito')?.getAttribute('href')).toBe(`/creditos/${CREDITO}`);
       expect(boton('Verificar de nuevo')).toBeUndefined();
@@ -296,7 +350,7 @@ describe('PagoRetornoPage', () => {
       abrir();
       responder(intento({ estado: 'FALLIDO', urlPago: null, motivo: 'Openpay rechazó la creación.' }));
 
-      expect(texto()).toContain('No se pudo completar el pago.');
+      expect(titulo()).toBe('No se pudo completar el pago');
       expect(texto()).toContain('Openpay rechazó la creación.');
       expect(boton('Volver al crédito')?.getAttribute('href')).toBe(`/creditos/${CREDITO}`);
     });
@@ -315,7 +369,8 @@ describe('PagoRetornoPage', () => {
       abrir();
       responderError('CREDITO_NO_ENCONTRADO', 'No existe.', 404);
 
-      expect(texto()).toContain('No encontramos ese intento de pago.');
+      expect(titulo()).toBe('No encontramos ese intento de pago');
+      expect(cuota()).toBe(''); // no se conoce ningún intento: no hay cuota que mostrar
       expect(boton('Ir a Mis créditos')?.getAttribute('href')).toBe('/creditos');
       expect(boton('Verificar de nuevo')).toBeUndefined();
     });
@@ -325,7 +380,10 @@ describe('PagoRetornoPage', () => {
       abrir();
       responderError('PASARELA_NO_DISPONIBLE', 'Openpay no respondió.', 503);
 
-      expect(texto()).toContain('No pudimos comunicarnos con Openpay en este momento.');
+      expect(titulo()).toBe('No pudimos comunicarnos con Openpay');
+      expect(texto()).toContain(
+        'Su pago no se perdió. Intente verificar de nuevo en unos segundos.',
+      );
       vi.advanceTimersByTime(ESPERA_REINTENTO_MS * 5);
       backend.expectNone(URL_CONFIRMACION);
 
@@ -342,10 +400,11 @@ describe('PagoRetornoPage', () => {
         backend.expectOne(URL_CONFIRMACION).flush('<html>', { status, statusText: 'x' });
         fixture.detectChanges();
 
+        expect(titulo()).toBe('No pudimos comunicarnos con el servidor');
         expect(texto()).toContain(
-          'No pudimos comunicarnos con el servidor. Intente verificar de nuevo en unos minutos.',
+          'Su pago no se perdió. Intente verificar de nuevo en unos minutos.',
         );
-        expect(texto()).not.toContain('Openpay en este momento');
+        expect(texto()).not.toContain('Openpay');
         expect(boton('Verificar de nuevo')).toBeDefined();
       },
     );
@@ -355,8 +414,8 @@ describe('PagoRetornoPage', () => {
       backend.expectOne(URL_CONFIRMACION).error(new ProgressEvent('error'));
       fixture.detectChanges();
 
-      expect(texto()).toContain('No pudimos comunicarnos con el servidor.');
-      expect(texto()).not.toContain('Openpay en este momento');
+      expect(titulo()).toBe('No pudimos comunicarnos con el servidor');
+      expect(texto()).not.toContain('Openpay');
       expect(boton('Verificar de nuevo')).toBeDefined();
     });
 

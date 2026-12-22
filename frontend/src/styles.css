@@ -168,6 +168,27 @@
 }
 
 /*
+ * El sello "Pagada": marco y texto en cafetal, algo girado, como una marca de caja. Lo llevan las cuotas pagadas
+ * del talonario (`cupon-cuota.ts`, pequeño) y el resultado de un pago aprobado (`pago-resultado.ts`, grande).
+ *
+ * El tamaño lo decide la clase de texto que lo acompaña (`text-xs`, `text-xl`): el marco, las esquinas y el
+ * relleno crecen con la letra, y `max()` les pone un mínimo para que no se adelgacen en el tamaño pequeño.
+ */
+.sello-pagada {
+  display: inline-block;
+  transform: rotate(-7deg);
+  border: max(2px, 0.125em) solid var(--cafetal);
+  border-radius: max(0.25rem, 0.25em);
+  padding: 0 max(0.4rem, 0.5em);
+  color: var(--cafetal);
+  font-family: var(--font-display);
+  font-weight: 800;
+  line-height: 1.4;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+/*
  * Foco visible por teclado en todo elemento interactivo. Va fuera de las capas de Tailwind a propósito:
  * una regla sin capa gana siempre sobre `outline-none` y los anillos translúcidos de Zard, así que
  * ningún componente puede dejar al usuario de teclado sin indicador de foco.
@@ -183,9 +204,9 @@
  *
  *  - `.anim-aparece`: el cupón del simulador la primera vez que hay resultado y cada notificación que llega
  *    con "Actualizar". Sube 8 px mientras aparece.
- *  - `.anim-sello`: el sello "Pagada" de la cuota que se acaba de pagar. Entra algo más grande y se asienta.
- *    El sello vive girado -7° (ver `cupon-cuota.ts`), así que el giro va dentro de los fotogramas: si no, la
- *    animación lo enderezaría mientras dura.
+ *  - `.anim-sello`: el sello "Pagada" de la cuota que se acaba de pagar, en el talonario y en el resultado del
+ *    pago. Entra algo más grande y se asienta. El sello vive girado -7° (ver `.sello-pagada`), así que el giro va
+ *    dentro de los fotogramas: si no, la animación lo enderezaría mientras dura.
  *
  * Solo `transform` y `opacity` (no provocan reflujo), de 200 a 250 ms. `backwards` mantiene el elemento en el
  * primer fotograma mientras no empieza. Todo vive dentro de `no-preference`: quien pide menos movimiento

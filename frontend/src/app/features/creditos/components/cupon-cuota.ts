@@ -15,8 +15,9 @@ import { Cuota, SITUACION_CUOTA, SituacionCuota } from '../models/credito.model'
  *  - `VENCIDA`: su fecha pasó y no se pagó; se marca "Vencida" en cereza;
  *  - `AL_DIA`: pendiente y aún dentro del plazo; solo muestra la fecha de vencimiento.
  *
- * El sello tiene el elemento estable `.sello-pagada` (atributo `data-sello="pagada"`). Si `selloNuevo` es
- * `true` (la cuota recién pagada) entra con la animación `anim-sello`; en cualquier otro caso aparece quieto.
+ * El sello tiene el elemento estable `.sello-pagada` (atributo `data-sello="pagada"`). Su estilo vive en
+ * `styles.css` porque también lo lleva el resultado de un pago con Openpay. Si `selloNuevo` es `true` (la cuota
+ * recién pagada) entra con la animación `anim-sello`; en cualquier otro caso aparece quieto.
  *
  * El troquel (la línea punteada) es decorativo y va oculto para los lectores de pantalla; el resto es texto
  * normal: "Cuota 5", el valor, "Vence el ..." y el estado.
@@ -45,20 +46,6 @@ import { Cuota, SITUACION_CUOTA, SituacionCuota } from '../models/credito.model'
     .troquel {
       left: var(--corte);
       border-left: 2px dashed var(--oro);
-    }
-    /* El sello: marco y texto en cafetal, algo girado, como una marca de caja. Ancla estable de la animación. */
-    .sello-pagada {
-      display: inline-block;
-      transform: rotate(-7deg);
-      border: 2px solid var(--cafetal);
-      border-radius: 0.25rem;
-      color: var(--cafetal);
-      font-family: var(--font-display);
-      font-weight: 800;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      padding: 0 0.4rem;
-      line-height: 1.4;
     }
   `,
   template: `
