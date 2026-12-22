@@ -4,6 +4,7 @@ import { ZardInputComponent } from '@/shared/components/input';
 import { ZardInputGroupImports } from '@/shared/components/input-group';
 import { ZardSliderComponent } from '@/shared/components/slider';
 import { formatearDinero } from '@/shared/ui/dinero.pipe';
+import { SoloDigitosDirective } from '@/shared/ui/solo-digitos.directive';
 
 import { montoValido, RANGO_MONTO, RANGO_PLAZO } from '../models/simulacion.model';
 
@@ -14,30 +15,34 @@ import { montoValido, RANGO_MONTO, RANGO_PLAZO } from '../models/simulacion.mode
  * llama a la API (eso lo hace el contenedor). Equivalente en React: un componente controlado
  * (`value` + `onChange`).
  *
- * El campo numérico solo emite valores válidos (entero dentro del rango). Mientras el texto escrito no
- * sea válido muestra el motivo y no cambia el monto, así no se envían peticiones que la API rechazaría.
+ * El campo numérico no deja escribir letras ni signos (`appSoloDigitos`) y solo emite valores dentro del
+ * rango. Mientras el monto escrito no sea válido muestra el motivo y no cambia el monto, así no se envían
+ * peticiones que la API rechazaría.
  */
 @Component({
   selector: 'app-simulador-controles',
-  imports: [ZardInputComponent, ZardSliderComponent, ...ZardInputGroupImports],
+  imports: [
+    SoloDigitosDirective,
+    ZardInputComponent,
+    ZardSliderComponent,
+    ...ZardInputGroupImports,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="flex flex-col gap-8">
       <div class="flex flex-col gap-3">
         <label for="simulador-monto" class="text-sm font-medium">¿Cuánto necesita?</label>
-        <z-input-group>
+        <z-input-group class="h-11">
           <z-input-group-addon>
             <span z-input-group-text aria-hidden="true">$</span>
           </z-input-group-addon>
           <input
             z-input
+            appSoloDigitos
             id="simulador-monto"
-            type="number"
+            type="text"
             inputmode="numeric"
-            class="cifras h-11 text-lg"
-            [min]="rangoMonto.min"
-            [max]="rangoMonto.max"
-            [step]="rangoMonto.paso"
+            class="cifras h-full text-lg md:text-lg"
             [value]="monto()"
             [attr.aria-invalid]="errorMonto() ? 'true' : null"
             [attr.aria-describedby]="
@@ -125,9 +130,7 @@ export class SimuladorControlesComponent {
       this.errorMonto.set(null);
       this.montoCambia.emit(valor);
     } else {
-      this.errorMonto.set(
-        `Ingrese un monto en pesos, sin decimales, entre ${this.minimoMonto} y ${this.maximoMonto}.`,
-      );
+      this.errorMonto.set(`Ingrese un monto entre ${this.minimoMonto} y ${this.maximoMonto}.`);
     }
   }
 }

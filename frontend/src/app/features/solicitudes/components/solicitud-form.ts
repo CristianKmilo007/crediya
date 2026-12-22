@@ -7,6 +7,7 @@ import { ZardFieldImports } from '@/shared/components/field';
 import { ZardInputComponent } from '@/shared/components/input';
 import { ZardInputGroupImports } from '@/shared/components/input-group';
 import { formatearDinero } from '@/shared/ui/dinero.pipe';
+import { SoloDigitosDirective } from '@/shared/ui/solo-digitos.directive';
 import { RANGO_MONTO, RANGO_PLAZO } from '@/features/simulador/models/simulacion.model';
 
 import { aNumero, FormularioSolicitud, mensajeDeError } from '../models/solicitud-form';
@@ -14,7 +15,8 @@ import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
 
 /**
  * Campos del formulario de solicitud (presentacional): monto, plazo e ingresos mensuales, con sus mensajes
- * de validación y el botón de envío.
+ * de validación y el botón de envío. Los tres son números enteros: `appSoloDigitos` no deja escribir letras,
+ * signos ni decimales.
  *
  * El `FormGroup` lo crea y posee el contenedor (así puede leer los valores para calcular la cuota
  * estimada); este componente solo lo dibuja y emite `enviar` con los valores ya válidos. Entre los campos
@@ -27,6 +29,7 @@ import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
   selector: 'app-solicitud-form',
   imports: [
     ReactiveFormsModule,
+    SoloDigitosDirective,
     ZardAlertComponent,
     ZardButtonComponent,
     ZardInputComponent,
@@ -52,16 +55,17 @@ import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
 
       <z-field>
         <label z-field-label for="solicitud-monto">Monto que necesita</label>
-        <z-input-group>
+        <z-input-group class="h-11">
           <z-input-group-addon>
             <span z-input-group-text aria-hidden="true">$</span>
           </z-input-group-addon>
           <input
             z-input
+            appSoloDigitos
             id="solicitud-monto"
-            type="number"
+            type="text"
             inputmode="numeric"
-            class="cifras h-11"
+            class="cifras h-full"
             formControlName="monto"
             [attr.aria-invalid]="error('monto') ? 'true' : null"
             [attr.aria-describedby]="
@@ -82,8 +86,9 @@ import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
         <label z-field-label for="solicitud-plazo">Plazo en meses</label>
         <input
           z-input
+          appSoloDigitos
           id="solicitud-plazo"
-          type="number"
+          type="text"
           inputmode="numeric"
           class="cifras h-11"
           formControlName="plazoMeses"
@@ -103,16 +108,17 @@ import { CampoSolicitud, NuevaSolicitud } from '../models/solicitud.model';
 
       <z-field>
         <label z-field-label for="solicitud-ingresos">Ingresos mensuales</label>
-        <z-input-group>
+        <z-input-group class="h-11">
           <z-input-group-addon>
             <span z-input-group-text aria-hidden="true">$</span>
           </z-input-group-addon>
           <input
             z-input
+            appSoloDigitos
             id="solicitud-ingresos"
-            type="number"
-            inputmode="decimal"
-            class="cifras h-11"
+            type="text"
+            inputmode="numeric"
+            class="cifras h-full"
             formControlName="ingresosMensuales"
             [attr.aria-invalid]="error('ingresosMensuales') ? 'true' : null"
             [attr.aria-describedby]="

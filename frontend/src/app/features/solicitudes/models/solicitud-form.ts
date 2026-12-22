@@ -14,8 +14,8 @@ import { CampoSolicitud, INGRESOS_MAXIMOS } from './solicitud.model';
 
 /**
  * Formulario tipado de la solicitud. Cada control guarda el TEXTO del campo (`''` si está vacío), no un
- * número: el `input` de Zard UI entrega siempre `target.value`, que es un `string` incluso en un campo
- * `type="number"`. Tipar los controles como `number` sería mentir; los números salen de `aNumero()`.
+ * número: el `input` de Zard UI entrega siempre `target.value`, que es un `string`. Tipar los controles como
+ * `number` sería mentir; los números salen de `aNumero()`.
  */
 export type FormularioSolicitud = FormGroup<Record<CampoSolicitud, FormControl<string>>>;
 

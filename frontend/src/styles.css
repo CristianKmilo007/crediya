@@ -147,17 +147,6 @@
     font-stretch: 108%;
     letter-spacing: -0.01em;
   }
-
-  input[type='number']::-webkit-inner-spin-button,
-  input[type='number']::-webkit-outer-spin-button {
-    -webkit-appearance: none;
-    margin: 0;
-  }
-
-  input[type='number'] {
-    -moz-appearance: textfield;
-    appearance: textfield;
-  }
 }
 
 /* Cifras tabulares: los montos alinean sus columnas y no "bailan" al recalcularse. */
@@ -196,6 +185,28 @@
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+
+/*
+ * En los campos de texto el contorno va pegado al borde: separado se leía como un segundo recuadro. En un grupo
+ * (`z-input-group`, el monto con su "$") el borde que se ve es el del grupo, así que el contorno se dibuja ahí
+ * y no en el campo. Si el valor tiene un error, el contorno es rojo, como el borde.
+ */
+:is(input:not([type='radio'], [type='checkbox']), textarea):focus-visible,
+[data-slot='input-group']:has([data-slot='input-group-control']:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+
+:is(input, textarea)[aria-invalid='true']:focus-visible,
+[data-slot='input-group']:has(
+  [data-slot='input-group-control'][aria-invalid='true']:focus-visible
+) {
+  outline-color: var(--destructive);
+}
+
+[data-slot='input-group'] [data-slot='input-group-control']:focus-visible {
+  outline: none;
 }
 
 /*
