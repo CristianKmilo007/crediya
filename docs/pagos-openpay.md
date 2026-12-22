@@ -412,8 +412,12 @@ Los errores de la cuota (`CREDITO_NO_ENCONTRADO`, `CUOTA_YA_PAGADA`,
    botón «Pagar $X con esta tarjeta». Debajo, tras un separador «o», sigue la
    opción «Continuar a Openpay», la página de pago de siempre. Sin tarjetas o sin
    la llave pública, el diálogo no cambia.
-2. cartera crea un intento y cobra la tarjeta en Openpay. El valor es el mismo
-   redondeado al peso que muestra el botón.
+2. cartera comprueba que la tarjeta esté en la lista de tarjetas del cliente en
+   Openpay, crea un intento y cobra la tarjeta. El valor es el mismo redondeado
+   al peso que muestra el botón. La tarjeta se busca en la lista porque la
+   consulta de una sola tarjeta (`GET /customers/{id}/cards/{tarjeta}`) responde
+   404 con el error 1005 en Openpay Colombia aunque la tarjeta exista (se
+   comprobó en el *sandbox*: la lista la mostraba y el cobro funcionaba).
 3. La respuesta es el JSON del intento:
    - `APROBADO`: se cierra el diálogo, aparece un aviso y se recarga el crédito.
    - `PENDIENTE` con `urlPago`: el banco pide **3D Secure**; el navegador va a esa
@@ -592,6 +596,8 @@ Todos usan el formato `{"codigo": "…", "mensaje": "…", "detalles": []}`.
 - **409 `PAGO_EN_LINEA_DESHABILITADO`.** El modo es `simulada`.
 - **409 `PAGO_EN_CURSO`.** Fue un doble clic o una petición simultánea. Espere unos
   segundos y reintente.
+- **«No se encontró la tarjeta» al pagar.** La tarjeta ya no está en Openpay: se
+  borró en otra ventana o en el panel de Openpay. Recargue la página y elija otra.
 - **«Guardar tarjetas no está disponible en este ambiente.»** Falta
   `OPENPAY_PUBLIC_KEY`, o cartera no se recreó después de editar `.env`
   (ver [Tarjetas guardadas](#tarjetas-guardadas)).

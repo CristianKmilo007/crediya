@@ -50,8 +50,9 @@ import tools.jackson.databind.JsonNode;
  *       {@code GET /customers?external_id=};</li>
  *   <li>{@code POST /customers/{id}/cards}: guarda la tarjeta que corresponde a un token ({@code token_id}) y a la sesión
  *       del dispositivo ({@code device_session_id});</li>
- *   <li>{@code GET /customers/{id}/cards}: lista las tarjetas;</li>
- *   <li>{@code GET /customers/{id}/cards/{tarjeta}}: busca una tarjeta (404 con el error 1005 si no existe);</li>
+ *   <li>{@code GET /customers/{id}/cards}: lista las tarjetas. También se usa para buscar una tarjeta antes de cobrarla
+ *       (ver {@link #buscarTarjeta}): {@code GET /customers/{id}/cards/{tarjeta}} no sirve, porque Openpay Colombia
+ *       responde 404 con el error 1005 aunque la tarjeta exista;</li>
  *   <li>{@code DELETE /customers/{id}/cards/{tarjeta}}: borra una tarjeta (cualquier 404 es una tarjeta que no existe);</li>
  *   <li>{@code POST /customers/{id}/charges}: cobra una cuota a una tarjeta guardada ({@code method=card} y
  *       {@code source_id}). Ver {@link #cobrarConTarjeta}.</li>
@@ -280,24 +281,18 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
                 : new PasarelaNoDisponibleException());
     }
 
+    /**
+     * Busca la tarjeta en la lista del cliente ({@link #listarTarjetas}) y no con
+     * {@code GET /customers/{id}/cards/{tarjeta}}. En el sandbox de Openpay Colombia esa llamada respondió 404 con el
+     * error 1005 a una tarjeta que sí existía: aparecía en la lista y Openpay la cobró con {@code source_id}. Buscarla en
+     * la lista también confirma que la tarjeta es de este cliente. Una tarjeta que no está en la lista da vacío; un
+     * error de Openpay o una respuesta que no es una lista dan {@link PasarelaNoDisponibleException}, como al listar.
+     */
     @Override
     public Optional<Tarjeta> buscarTarjeta(String clientePasarelaId, String tarjetaId) {
-        try {
-            String cuerpo = ejecutar("buscar la tarjeta", () -> cliente.get()
-                    .uri("/v1/{merchantId}/customers/{clienteId}/cards/{tarjetaId}", merchantId, clientePasarelaId,
-                            tarjetaId)
-                    .retrieve()
-                    .body(String.class), codigo -> codigo == ERROR_NO_ENCONTRADO
-                    ? new TarjetaInexistente() : new PasarelaNoDisponibleException());
-            Tarjeta tarjeta = aTarjeta(leer(cuerpo));
-            if (tarjeta == null) {
-                LOG.warn("Openpay respondió al buscar la tarjeta sin el identificador de la tarjeta");
-                throw new PasarelaNoDisponibleException();
-            }
-            return Optional.of(tarjeta);
-        } catch (TarjetaInexistente inexistente) {
-            return Optional.empty();
-        }
+        return listarTarjetas(clientePasarelaId).stream()
+                .filter(tarjeta -> tarjeta.id().equals(tarjetaId))
+                .findFirst();
     }
 
     // ---- Cobro con tarjeta guardada ----
@@ -462,15 +457,6 @@ class OpenpayTarjetasAdapter implements TarjetasPasarelaPort {
     }
 
     // ---- Ejecución y manejo de errores ----
-
-    /** La tarjeta no existe (error 1005); solo se usa dentro de este adaptador para devolver vacío. */
-    private static final class TarjetaInexistente extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
-        TarjetaInexistente() {
-            super("La tarjeta no existe en la pasarela", null, false, false);
-        }
-    }
 
     /** El cliente ya existe en Openpay (error 2003); solo se usa dentro de este adaptador para buscarlo. */
     private static final class ClienteYaExiste extends RuntimeException {

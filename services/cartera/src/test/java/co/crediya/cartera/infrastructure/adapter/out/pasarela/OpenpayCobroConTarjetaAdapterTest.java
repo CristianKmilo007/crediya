@@ -50,6 +50,7 @@ class OpenpayCobroConTarjetaAdapterTest {
     private static final String CLIENTE_OPENPAY = "a3cenmdjsalnukqrulr4";
     private static final String CLIENTE_URL = BASE + "/v1/mprueba/customers/" + CLIENTE_OPENPAY;
     private static final String COBROS = CLIENTE_URL + "/charges";
+    private static final String LISTA_DE_TARJETAS = CLIENTE_URL + "/cards?offset=0&limit=10";
     private static final String TARJETA = "k9x2abcsecreta";
     private static final String SESION = "sesion_secreta-123";
     private static final IntentoPagoId INTENTO = IntentoPagoId.nuevo();
@@ -295,13 +296,14 @@ class OpenpayCobroConTarjetaAdapterTest {
     // ---- buscarTarjeta ----
 
     @Test
-    @DisplayName("buscarTarjeta: GET de la tarjeta en el cliente y la devuelve")
-    void buscaLaTarjeta() {
-        servidor.expect(requestTo(CLIENTE_URL + "/cards/k9x2abc"))
+    @DisplayName("buscarTarjeta: la busca en la lista del cliente (GET /cards), nunca con GET /cards/{tarjeta}, que Openpay Colombia responde con 404 aunque la tarjeta exista")
+    void buscaLaTarjetaEnLaListaDelCliente() {
+        servidor.expect(requestTo(LISTA_DE_TARJETAS))
                 .andExpect(method(HttpMethod.GET))
                 .andExpect(header("Authorization", org.hamcrest.Matchers.containsString("Basic ")))
-                .andRespond(withSuccess("{\"id\":\"k9x2abc\",\"card_number\":\"411111XXXXXX1111\","
-                        + "\"brand\":\"VISA\"}", MediaType.APPLICATION_JSON));
+                .andRespond(withSuccess("[{\"id\":\"otra\",\"card_number\":\"555555XXXXXX4444\",\"brand\":\"MASTERCARD\"},"
+                        + "{\"id\":\"k9x2abc\",\"card_number\":\"411111XXXXXX1111\",\"brand\":\"VISA\"}]",
+                        MediaType.APPLICATION_JSON));
 
         Optional<Tarjeta> tarjeta = adaptador.buscarTarjeta(CLIENTE_OPENPAY, "k9x2abc");
 
@@ -312,29 +314,32 @@ class OpenpayCobroConTarjetaAdapterTest {
     }
 
     @Test
-    @DisplayName("buscarTarjeta: 404 con el error 1005 es vacío; cualquier otro error, o una respuesta sin id, es PasarelaNoDisponibleException")
-    void buscaUnaTarjetaInexistente() {
-        servidor.expect(requestTo(CLIENTE_URL + "/cards/nada"))
-                .andRespond(withStatus(HttpStatus.NOT_FOUND).contentType(MediaType.APPLICATION_JSON)
-                        .body(error(404, 1005, "The resource was not found")));
+    @DisplayName("buscarTarjeta: una tarjeta que no está en la lista del cliente es vacío; un error de Openpay o una respuesta que no es una lista es PasarelaNoDisponibleException")
+    void buscaUnaTarjetaQueNoEstaEnLaLista() {
+        servidor.expect(requestTo(LISTA_DE_TARJETAS))
+                .andRespond(withSuccess("[{\"id\":\"otra\",\"brand\":\"VISA\"}]", MediaType.APPLICATION_JSON));
         assertThat(adaptador.buscarTarjeta(CLIENTE_OPENPAY, "nada")).isEmpty();
 
         servidor.reset();
-        servidor.expect(requestTo(CLIENTE_URL + "/cards/nada"))
+        servidor.expect(requestTo(LISTA_DE_TARJETAS)).andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
+        assertThat(adaptador.buscarTarjeta(CLIENTE_OPENPAY, "nada")).isEmpty();
+
+        servidor.reset();
+        servidor.expect(requestTo(LISTA_DE_TARJETAS))
                 .andRespond(withStatus(HttpStatus.NOT_FOUND).contentType(MediaType.APPLICATION_JSON)
-                        .body(error(404, 1006, "otro")));
+                        .body(error(404, 1005, "The customer with id 'x' does not exists.")));
         assertThatThrownBy(() -> adaptador.buscarTarjeta(CLIENTE_OPENPAY, "nada"))
                 .isInstanceOf(PasarelaNoDisponibleException.class);
 
         servidor.reset();
-        servidor.expect(requestTo(CLIENTE_URL + "/cards/nada")).andRespond(withStatus(HttpStatus.BAD_GATEWAY));
+        servidor.expect(requestTo(LISTA_DE_TARJETAS)).andRespond(withStatus(HttpStatus.BAD_GATEWAY));
         assertThatThrownBy(() -> adaptador.buscarTarjeta(CLIENTE_OPENPAY, "nada"))
                 .isInstanceOf(PasarelaNoDisponibleException.class);
 
         servidor.reset();
-        servidor.expect(requestTo(CLIENTE_URL + "/cards/nada"))
-                .andRespond(withSuccess("{\"brand\":\"VISA\"}", MediaType.APPLICATION_JSON));
-        assertThatThrownBy(() -> adaptador.buscarTarjeta(CLIENTE_OPENPAY, "nada"))
+        servidor.expect(requestTo(LISTA_DE_TARJETAS))
+                .andRespond(withSuccess("{\"id\":\"k9x2abc\"}", MediaType.APPLICATION_JSON));
+        assertThatThrownBy(() -> adaptador.buscarTarjeta(CLIENTE_OPENPAY, "k9x2abc"))
                 .isInstanceOf(PasarelaNoDisponibleException.class);
     }
 
