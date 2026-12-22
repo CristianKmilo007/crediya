@@ -15,6 +15,7 @@ import { catchError, tap, throwError } from 'rxjs';
 
 import { NAVEGADOR, esUrlHttps } from '@/core/navegador';
 import { RELOJ } from '@/core/reloj';
+import { crearUuid } from '@/core/uuid';
 import { esApiError, esErrorDeConexion, MENSAJE_ERROR_INESPERADO } from '@/core/http/api-error';
 import { crearCargaRemota } from '@/core/http/carga-remota';
 import { ZardAlertComponent } from '@/shared/components/alert';
@@ -92,7 +93,7 @@ export const MENSAJE_PAGO_NO_INICIADO = 'No fue posible iniciar el pago con Open
  *     cargados. En cambio, si falla la PRIMERA página (la carga inicial o la recarga tras un pago) se descartan
  *     la lista y el cursor: así "Cargar más" nunca agrega páginas a una lista vencida y solo queda "Reintentar".
  *  4. **Pago**: un diálogo de confirmación y una petición con `Idempotency-Key`.
- *     - Cada intento (cada diálogo confirmado) crea su propia llave con `crypto.randomUUID()`.
+ *     - Cada intento (cada diálogo confirmado) crea su propia llave con `crearUuid()`.
  *     - La llave se conserva únicamente para reintentar el MISMO intento tras un error de conexión: si la
  *       primera petición sí llegó al servidor, el reintento recibe 409 `PAGO_DUPLICADO` en vez de cobrar dos
  *       veces (el mismo patrón de Stripe). Sobrevive también a cerrar y reabrir el diálogo, siempre que sea la
@@ -519,7 +520,7 @@ export class CreditoDetallePage {
       return;
     }
     // Una llave por intento: se crea en la primera confirmación y solo sobrevive a un error de conexión.
-    this.llave ??= crypto.randomUUID();
+    this.llave ??= crearUuid();
     this.llaveCuota = cuota.numero;
     this.pagando.set(true);
     this.errorDeConexion.set(null);

@@ -552,6 +552,23 @@ describe('CreditoDetallePage', () => {
       pedirDetalle().flush(creditoDetalleDePrueba());
     });
 
+    it('sin contexto seguro (http y una IP) el pago también se envía, con su llave', async () => {
+      // Ese navegador no tiene `crypto.randomUUID`: antes, pulsar "Pagar cuota" no hacía nada.
+      const real = globalThis.crypto;
+      vi.stubGlobal('crypto', {
+        getRandomValues: (bytes: Uint8Array<ArrayBuffer>) => real.getRandomValues(bytes),
+      });
+      try {
+        const peticion = await confirmar_();
+        expect(peticion.request.headers.get('Idempotency-Key')).toMatch(UUID);
+        peticion.flush(respuestaPago);
+        await asentar();
+        pedirDetalle().flush(creditoDetalleDePrueba());
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it('mientras el pago viaja el botón queda ocupado y no se envía un segundo pago', async () => {
       await abrirDialogo();
       botonDelDialogo('Pagar cuota').click();
