@@ -277,6 +277,21 @@ describe('PagoRetornoPage', () => {
       expect(boton('Verificar de nuevo')).toBeUndefined();
     });
 
+    it('RECHAZADO no afirma que la cuota siga pendiente: pudo pagarse después con una tarjeta guardada', () => {
+      abrir();
+      responder(
+        intento({
+          estado: 'RECHAZADO',
+          urlPago: null,
+          motivo: 'La página de pago se cerró porque eligió pagar con una tarjeta guardada.',
+        }),
+      );
+
+      expect(texto()).toContain('La página de pago se cerró porque eligió pagar con una tarjeta guardada.');
+      expect(texto()).toContain('Si la cuota sigue pendiente, puede intentar el pago de nuevo desde el crédito.');
+      expect(texto()).not.toContain('Su cuota sigue pendiente');
+    });
+
     it('FALLIDO muestra el motivo y vuelve al crédito', () => {
       abrir();
       responder(intento({ estado: 'FALLIDO', urlPago: null, motivo: 'Openpay rechazó la creación.' }));

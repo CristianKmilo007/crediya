@@ -44,6 +44,9 @@ export type VistaPago =
  * página de pago"); sin URL, hay un pago en curso (por ejemplo, efectivo en una tienda): se muestra el `motivo` y no
  * se ofrece volver, porque un segundo pago no está permitido. Las consultas automáticas no cambian.
  *
+ * La vista `rechazado` habla solo de este intento y no afirma que la cuota siga pendiente: pudo pagarse después con
+ * otro. Es lo normal cuando el cliente dejó abierta la página de Openpay y pagó con una tarjeta guardada.
+ *
  * Accesibilidad: el resultado vive en una región `aria-live="polite"` que se marca ocupada (`aria-busy`) mientras
  * se consulta, así un lector de pantalla anuncia el cambio de "confirmando" al resultado; cada vista tiene su
  * propio `h2` bajo el `h1` de la página.
@@ -131,7 +134,7 @@ export type VistaPago =
                 <p>{{ motivo }}</p>
               }
               <p class="text-muted-foreground">
-                Su cuota sigue pendiente. Puede intentar el pago de nuevo desde el crédito.
+                Si la cuota sigue pendiente, puede intentar el pago de nuevo desde el crédito.
               </p>
               <div>
                 <a z-button class="h-10" [routerLink]="rutaCredito()">Volver al crédito</a>

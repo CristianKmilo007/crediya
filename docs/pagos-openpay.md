@@ -251,7 +251,7 @@ La página `/creditos/pagos/{intentoId}` confirma el pago al abrirse y muestra:
 | Aprobado | «Su pago fue aprobado», con la cuota y el valor, y un botón para ver el crédito. Si la cuota ya estaba pagada, añade un aviso «Tenga en cuenta» (ver [Confirmación](#confirmación)). |
 | Pendiente, página de pago abierta | «Su pago todavía no se completó», con el último error de Openpay si lo hay. La página consulta sola hasta 3 veces, cada 3 s. Después ofrece «Verificar de nuevo» y «Volver a la página de pago». |
 | Pendiente, pago en curso | «Su pago está en curso», con el aviso de Openpay (por ejemplo, el plazo para pagar en tienda). Consulta igual, pero no ofrece volver a la página de pago. |
-| Rechazado | «El pago no fue aprobado.», con el motivo si lo hay. La cuota sigue pendiente. |
+| Rechazado | «El pago no fue aprobado.», con el motivo si lo hay. No afirma que la cuota siga pendiente, porque pudo pagarse después con otro intento (por ejemplo, con una tarjeta guardada). |
 | Fallido | «No se pudo completar el pago.» |
 | No existe | «No encontramos ese intento de pago.» (también si el intento es de otro cliente) |
 | Sin Openpay | «No pudimos comunicarnos con Openpay en este momento.», con «Verificar de nuevo». |
