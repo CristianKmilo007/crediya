@@ -232,6 +232,21 @@ describe('errorInterceptor', () => {
     expect(error()?.codigo).toBe('SIN_CONEXION');
   });
 
+  it('un 503 PASARELA_NO_DISPONIBLE conserva su código y su mensaje (no es un problema de conexión)', () => {
+    const { error } = pedir('/api/creditos');
+    backend
+      .expectOne('/api/creditos')
+      .flush(
+        { codigo: 'PASARELA_NO_DISPONIBLE', mensaje: 'Openpay no respondió.' },
+        { status: 503, statusText: 'x' },
+      );
+    expect(error()).toMatchObject({
+      status: 503,
+      codigo: 'PASARELA_NO_DISPONIBLE',
+      mensaje: 'Openpay no respondió.',
+    });
+  });
+
   it('un 4xx sin el cuerpo estándar recibe el mensaje genérico del estado', () => {
     const { error } = pedir('/api/creditos');
     backend.expectOne('/api/creditos').flush('no', { status: 404, statusText: 'Not Found' });

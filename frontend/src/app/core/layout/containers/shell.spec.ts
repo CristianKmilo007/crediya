@@ -147,6 +147,39 @@ describe('ShellComponent', () => {
     expect(pagina?.isConnected).toBe(true);
   });
 
+  describe('Mis tarjetas', () => {
+    const enlacesDelMenu = () =>
+      [...(harness.fixture.nativeElement as HTMLElement).querySelectorAll('z-sidebar a')].map(
+        (a) => [a.textContent?.trim(), a.getAttribute('href')],
+      );
+
+    it('el cliente ve "Mis tarjetas" en el menú y su ruta abre la pantalla con su miga', async () => {
+      await harness.navigateByUrl('/');
+      expect(enlacesDelMenu()).toContainEqual(['Mis tarjetas', '/tarjetas']);
+
+      await harness.navigateByUrl('/tarjetas');
+      backend.match(() => true);
+      harness.detectChanges();
+
+      expect(router.url).toBe('/tarjetas');
+      expect(texto()).toContain('Mis tarjetas');
+      expect(
+        (harness.fixture.nativeElement as HTMLElement).querySelector('app-tarjetas-page'),
+      ).not.toBeNull();
+    });
+
+    it('el analista no ve "Mis tarjetas" y /tarjetas lo lleva a su bandeja', async () => {
+      sesion.cerrar();
+      sesion.iniciar(respuestaLogin('ANALISTA'));
+      await harness.navigateByUrl('/tarjetas');
+      backend.match(() => true);
+      harness.detectChanges();
+
+      expect(router.url).toBe('/analista');
+      expect(enlacesDelMenu().map(([etiqueta]) => etiqueta)).not.toContain('Mis tarjetas');
+    });
+  });
+
   it('el enlace "Ir al contenido" enfoca el contenido sin cambiar la ruta', async () => {
     await harness.navigateByUrl('/solicitudes');
     const enlace = (harness.fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>(

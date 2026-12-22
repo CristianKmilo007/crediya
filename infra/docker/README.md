@@ -69,6 +69,15 @@ hace que el límite de simulaciones por IP use la IP real del cliente: nginx
 sobrescribe `X-Forwarded-For` con la dirección que ve, así que el navegador no
 puede falsificarla.
 
+Compose también pasa a cartera las variables de los pagos en línea
+(`PAGOS_PASARELA`, `PAGOS_URL_RETORNO`, `OPENPAY_MERCHANT_ID`,
+`OPENPAY_PRIVATE_KEY` y `OPENPAY_URL_BASE`), que lee del `.env` de la raíz. Por
+defecto el pago es simulado; la llave privada nunca se escribe en el archivo de
+Compose. Con Openpay, el cliente elige en su página de pago tarjeta, PSE o
+efectivo en tienda. Los plazos (`PAGOS_VIGENCIA_INTENTO`, 60 min, y
+`PAGOS_VIGENCIA_PAGO_EN_CURSO`, 2 h) no se pasan desde Compose: rigen sus
+valores por defecto. Guía: [`docs/pagos-openpay.md`](../../docs/pagos-openpay.md).
+
 ### nginx (imagen `web`)
 
 La configuración de nginx es una **plantilla**: `frontend/nginx/default.conf.template`.
@@ -85,7 +94,10 @@ fijados en el `Dockerfile`:
 | `CREDIYA_NOTIFICACIONES_UPSTREAM` | `notificaciones:8083` | |
 | `CREDIYA_REAL_IP_FROM` | `127.0.0.1/32` | Proxies de los que se acepta `X-Forwarded-For`. El valor por defecto no confía en nadie. |
 
-Además: `server_tokens off` (la cabecera `Server` no muestra la versión); las
+Además: las visitas de página del navegador (`Sec-Fetch-Mode: navigate`) que
+llegan por `127.0.0.1` se redirigen con `307` a `localhost` con el mismo puerto,
+porque el entorno de pruebas de Openpay devuelve al cliente a `127.0.0.1` y la
+sesión pertenece al origen `localhost`; `server_tokens off` (la cabecera `Server` no muestra la versión); las
 cabeceras `X-Forwarded-Host`, `-Port`, `-Prefix` y `Forwarded` que mande el
 cliente se descartan; solo los archivos con hash en el nombre
 (`main-XXXXXXXX.js`, fuentes) llevan `immutable`, el resto (`favicon.ico`,

@@ -125,3 +125,47 @@ crediya:
     # Registro de eventos entrantes ya procesados (idempotencia del consumidor): se borran los de más de 30 días.
     # La restricción UNIQUE de creditos.solicitud_id sigue bloqueando una aprobación tardía repetida.
     retencion: 30d
+  pagos:
+    # Cómo se paga una cuota: "simulada" (por defecto: el cliente confirma un diálogo y la cuota se marca pagada, sin
+    # pasarela) u "openpay" (el cliente paga en la página de Openpay: tarjeta, PSE o efectivo). Con "openpay" el pago simulado
+    # se rechaza, y con "simulada" se rechaza el pago en línea.
+    pasarela: ${PAGOS_PASARELA:simulada}
+    # Dirección pública del sitio, sin barra final: Openpay devuelve al cliente a <url>/creditos/pagos/<intento>.
+    url-retorno: ${PAGOS_URL_RETORNO:http://localhost:8080}
+    # Cuánto debe tener un intento de pago pendiente SIN cobro para que otra petición lo reemplace. Mientras es más
+    # reciente puede estar esperando a Openpay, y reemplazarlo dejaría un cobro sin registrar. Debe ser mayor que los
+    # tiempos de conexión y de lectura de Openpay juntos (5 s + 20 s) y mayor que cero (si no, el servicio no arranca).
+    espera-intento-sin-cobro: ${PAGOS_ESPERA_INTENTO_SIN_COBRO:60s}
+    # Cuánto puede esperar un intento pendiente (con cobro) a que el cliente pague. Pasado ese tiempo, si Openpay todavía
+    # lo reporta pendiente, se cierra como vencido (RECHAZADO) y el cliente puede empezar un pago nuevo. Mayor que cero.
+    vigencia-intento: ${PAGOS_VIGENCIA_INTENTO:60m}
+    # Lo máximo que, desde que se crea el intento, se espera a que Openpay termine un pago que informa en marcha (efectivo
+    # antes del plazo que muestra la página, o PSE esperando al banco). Pasado ese tiempo el intento se cierra como
+    # RECHAZADO. Debe ser mayor que vigencia-intento, y la ventana del reconciliador debe superarlo por al menos 1 h (si
+    # no, el servicio no arranca).
+    vigencia-pago-en-curso: ${PAGOS_VIGENCIA_PAGO_EN_CURSO:2h}
+    # Reconciliador: tarea programada (solo con "openpay") que confirma con Openpay los pagos a los que el cliente no
+    # volvió, por ejemplo porque cerró la pestaña antes de la redirección. Todos los valores deben ser mayores que cero.
+    reconciliacion:
+      # Apagarlo (false) solo tiene sentido en las pruebas; en servicio real el pago no volvería a confirmarse solo.
+      habilitada: true
+      # Tiempo entre una pasada y la siguiente.
+      intervalo: ${PAGOS_RECONCILIACION_INTERVALO:60s}
+      # Un intento se revisa recién cuando tiene al menos esta edad: da tiempo a que el cliente vuelva por su cuenta.
+      edad-minima: 2m
+      # Y solo mientras tenga como máximo esta edad. Debe ser mayor que vigencia-intento, para poder cerrar los vencidos,
+      # y superar por al menos 1 h a vigencia-pago-en-curso, para ver los pagos en marcha hasta cerrarlos.
+      ventana: 48h
+      # Máximo de intentos que se revisan por pasada.
+      lote: 20
+    openpay:
+      # Llaves del sandbox de Openpay. SIN valor por defecto: solo se exigen con PAGOS_PASARELA=openpay (si faltan, el
+      # servicio no arranca). Se definen en .env (local) o en un Secret (Kubernetes); nunca se escriben aquí.
+      merchant-id: ${OPENPAY_MERCHANT_ID:}
+      private-key: ${OPENPAY_PRIVATE_KEY:}
+      # Llave pública (pk_...), OPCIONAL: con ella el cliente puede guardar tarjetas (el navegador la usa con Openpay.js
+      # para convertir la tarjeta en un token; el número nunca llega a CrediYa). Sin ella, guardar tarjetas responde 409.
+      # No es un secreto, pero el servicio no arranca si empieza por sk_, es igual a la llave privada o no empieza por pk_.
+      llave-publica: ${OPENPAY_PUBLIC_KEY:}
+      # API del sandbox; para producción sería https://api.openpay.co. Debe ser HTTPS.
+      url-base: ${OPENPAY_URL_BASE:https://sandbox-api.openpay.co}

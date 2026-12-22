@@ -9,9 +9,19 @@ import {
   Cuota,
   proximaCuotaPendiente,
   SITUACION_CUOTA,
+  Pasarela,
+  PASARELA,
   situacionDeCuota,
 } from '../models/credito.model';
 import { CuponCuotaComponent } from './cupon-cuota';
+
+/** Pista bajo "Pagar cuota" cuando la pasarela activa es la simulada. */
+export const AYUDA_PAGO_SIMULADO = 'El pago es simulado: no se piden datos de tarjeta ni de cuenta.';
+/**
+ * Pista bajo "Pagar cuota" cuando la pasarela activa es Openpay. No promete su página de pago, porque una tarjeta
+ * guardada se cobra sin salir de CrediYa. "Modo de prueba" aclara que no se mueve dinero real.
+ */
+export const AYUDA_PAGO_OPENPAY = 'Tarjeta, PSE o efectivo, con Openpay (modo de prueba).';
 
 /**
  * El talonario del crédito (presentacional): la pestaña "Cuotas".
@@ -22,6 +32,10 @@ import { CuponCuotaComponent } from './cupon-cuota';
  *  - Las demás cuotas siguen en orden como cupones compactos, en una cuadrícula que se acomoda al ancho: con
  *    60 cuotas sigue siendo legible porque cada cupón es pequeño y la lista crece hacia abajo, sin
  *    desplazamiento horizontal.
+ *
+ * La pista bajo "Pagar cuota" depende de la pasarela activa (`pasarela`): el pago simulado y el pago con Openpay
+ * se explican distinto. Mientras la pasarela no se conoce (`null`) no se muestra ninguna pista, para no afirmar
+ * algo que puede ser falso.
  *
  * "Hoy" llega por `input()` (lo calcula el contenedor con un reloj inyectable), así que este componente es una
  * función pura de sus entradas y se prueba con una fecha fija.
@@ -71,9 +85,11 @@ import { CuponCuotaComponent } from './cupon-cuota';
             >
               Pagar cuota
             </button>
-            <p class="text-center text-sm text-muted-foreground">
-              El pago es simulado: no se piden datos de tarjeta ni de cuenta.
-            </p>
+            @if (ayudaPago(); as ayuda) {
+              <p class="text-center text-sm text-muted-foreground" data-testid="ayuda-pago">
+                {{ ayuda }}
+              </p>
+            }
           </div>
         }
       </app-cupon>
@@ -108,6 +124,8 @@ export class TalonarioComponent {
   readonly pagoEnCurso = input(false);
   /** Número de la cuota que se acaba de pagar en esta sesión (su sello se anima), o `null`. */
   readonly recienPagada = input<number | null>(null);
+  /** Pasarela activa, o `null` mientras no se conoce: de ella depende la pista bajo el botón de pago. */
+  readonly pasarela = input<Pasarela | null>(null);
   /** El cliente pidió pagar la cuota con este número. */
   readonly pagar = output<number>();
 
@@ -119,6 +137,18 @@ export class TalonarioComponent {
     );
   });
   protected readonly vence = computed(() => fechaSolaLarga(this.proxima()?.fechaVencimiento ?? ''));
+
+  /** Pista bajo "Pagar cuota" según la pasarela activa; `null` (sin pista) mientras no se conoce. */
+  protected readonly ayudaPago = computed(() => {
+    switch (this.pasarela()) {
+      case PASARELA.SIMULADA:
+        return AYUDA_PAGO_SIMULADO;
+      case PASARELA.OPENPAY:
+        return AYUDA_PAGO_OPENPAY;
+      default:
+        return null;
+    }
+  });
 
   /** Todas las cuotas menos la próxima, en orden de número. */
   protected readonly otras = computed(() => {

@@ -16,7 +16,7 @@ import { ShellComponent } from './core/layout/containers/shell';
  *  - `data` son datos estáticos de la ruta; con `withComponentInputBinding()` llegan como `input()`;
  *  - `title` fija el título de la pestaña; `data.miga` alimenta las migas de pan.
  *
- * Roles: CLIENTE usa solicitudes, créditos y notificaciones; ANALISTA usa la bandeja (`/analista`).
+ * Roles: CLIENTE usa solicitudes, créditos, tarjetas y notificaciones; ANALISTA usa la bandeja (`/analista`).
  *
  * Una ruta padre sin componente (`solicitudes`, `creditos`) agrupa a sus hijas: aplica el guard una vez
  * y aporta la primera miga de pan; la hija con `path: ''` es la pantalla de la lista.
@@ -76,6 +76,17 @@ export const routes: Routes = [
               import('./features/creditos/containers/creditos-page').then((m) => m.CreditosPage),
           },
           {
+            // A donde Openpay devuelve al cliente después de pagar (carga completa de la página). Va antes de
+            // `:id` por claridad; los parámetros de consulta que Openpay agregue no se usan.
+            path: 'pagos/:intentoId',
+            title: 'Resultado del pago',
+            loadComponent: () =>
+              import('./features/creditos/containers/pago-retorno-page').then(
+                (m) => m.PagoRetornoPage,
+              ),
+            data: { miga: 'Resultado del pago' },
+          },
+          {
             path: ':id',
             title: 'Detalle del crédito',
             loadComponent: () =>
@@ -85,6 +96,14 @@ export const routes: Routes = [
             data: { miga: 'Detalle del crédito' },
           },
         ],
+      },
+      {
+        path: 'tarjetas',
+        title: 'Mis tarjetas',
+        canActivate: [rolGuard(ROL.CLIENTE)],
+        loadComponent: () =>
+          import('./features/tarjetas/containers/tarjetas-page').then((m) => m.TarjetasPage),
+        data: { miga: 'Mis tarjetas' },
       },
       {
         path: 'notificaciones',

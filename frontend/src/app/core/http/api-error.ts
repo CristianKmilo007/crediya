@@ -5,6 +5,11 @@ export const CODIGO_SIN_CONEXION = 'SIN_CONEXION';
 export const CODIGO_ERROR_INTERNO = 'ERROR_INTERNO';
 export const CODIGO_LIMITE_EXCEDIDO = 'LIMITE_EXCEDIDO';
 export const CODIGO_CREDENCIALES_INVALIDAS = 'CREDENCIALES_INVALIDAS';
+/**
+ * 503 que SÍ envía cartera cuando no alcanza a Openpay (pago en línea). A diferencia de un 503 de proxy, no es un
+ * problema de conexión del navegador: conserva su código y su mensaje, redactado para el cliente.
+ */
+export const CODIGO_PASARELA_NO_DISPONIBLE = 'PASARELA_NO_DISPONIBLE';
 
 export const MENSAJE_SIN_CONEXION = 'No fue posible conectar con el servidor. Intente de nuevo.';
 export const MENSAJE_ERROR_INESPERADO = 'Ocurrió un error inesperado. Intente de nuevo más tarde.';
@@ -77,11 +82,21 @@ function leerRetryAfter(error: HttpErrorResponse): number | null {
   return Number.isFinite(segundos) && segundos >= 0 ? Math.ceil(segundos) : null;
 }
 
+/** `true` si el cuerpo tiene el formato estándar de error y el `codigo` indicado (con un `mensaje` de texto). */
+function esCuerpoDeError(cuerpo: unknown, codigoEsperado: string): boolean {
+  if (typeof cuerpo !== 'object' || cuerpo === null) {
+    return false;
+  }
+  const { codigo, mensaje } = cuerpo as Record<string, unknown>;
+  return codigo === codigoEsperado && typeof mensaje === 'string';
+}
+
 /** Estados con los que un proxy o balanceador avisa que no alcanzó al servicio (siempre es un problema de conexión). */
 const ESTADOS_DE_PUERTA_DE_ENLACE: readonly number[] = [502, 503, 504];
 
 /**
  * Traduce un `HttpErrorResponse` a `ApiError`:
+ *  - 503 `PASARELA_NO_DISPONIBLE` con cuerpo estándar → se conserva (Openpay no respondió; el mensaje es del backend);
  *  - estado 0, 502, 503 o 504 → servidor inalcanzable: con el servicio caído, el proxy de desarrollo
  *    (o nginx) responde 5xx sin el cuerpo estándar, y para el usuario es lo mismo que no tener red;
  *  - cualquier otro 5xx sin cuerpo `{ codigo, mensaje }` → también `SIN_CONEXION`, por la misma razón;
@@ -90,6 +105,11 @@ const ESTADOS_DE_PUERTA_DE_ENLACE: readonly number[] = [502, 503, 504];
  *  - cualquier otra cosa → mensaje genérico según el estado.
  */
 export function aApiError(error: HttpErrorResponse): ApiError {
+  // Excepción a la regla de los 5xx: el 503 de la pasarela trae un mensaje propio que el cliente debe leer.
+  if (error.status === 503 && esCuerpoDeError(error.error, CODIGO_PASARELA_NO_DISPONIBLE)) {
+    const { codigo, mensaje } = error.error as { codigo: string; mensaje: string };
+    return new ApiError(error.status, codigo, mensaje);
+  }
   if (error.status === 0 || ESTADOS_DE_PUERTA_DE_ENLACE.includes(error.status)) {
     return new ApiError(error.status, CODIGO_SIN_CONEXION, MENSAJE_SIN_CONEXION);
   }

@@ -38,6 +38,86 @@ export const CODIGO_PAGO_DUPLICADO = 'PAGO_DUPLICADO';
 /** 409: la cuota ya estaba pagada (otra pestaña, otro intento); se trata como `PAGO_DUPLICADO`. */
 export const CODIGO_CUOTA_YA_PAGADA = 'CUOTA_YA_PAGADA';
 export const CODIGO_CUOTA_FUERA_DE_ORDEN = 'CUOTA_FUERA_DE_ORDEN';
+/** 409: el pago en línea está deshabilitado porque la pasarela activa es la simulada. */
+export const CODIGO_PAGO_EN_LINEA_DESHABILITADO = 'PAGO_EN_LINEA_DESHABILITADO';
+/** 409 al iniciar: ya se está preparando un pago para esa cuota. */
+export const CODIGO_PAGO_EN_CURSO = 'PAGO_EN_CURSO';
+
+/** Pasarela de pago activa en cartera (`GET /api/creditos/pagos/pasarela`). */
+export const PASARELA = {
+  SIMULADA: 'simulada',
+  OPENPAY: 'openpay',
+} as const;
+
+export type Pasarela = (typeof PASARELA)[keyof typeof PASARELA];
+
+/**
+ * Datos públicos de Openpay que el navegador necesita para leer una tarjeta con Openpay.js. Ninguno es un secreto:
+ * la llave pública solo sirve para crear tokens de tarjeta, nunca para cobrar.
+ */
+export interface ConfigTarjetas {
+  merchantId: string;
+  llavePublica: string;
+  /** `true` cuando Openpay.js debe hablar con el ambiente de pruebas. */
+  sandbox: boolean;
+}
+
+/**
+ * Respuesta de `GET /api/creditos/pagos/pasarela`. `tarjetas` es `null` cuando guardar tarjetas no está
+ * disponible: pasarela simulada, o Openpay sin llave pública configurada.
+ */
+export interface PasarelaActiva {
+  pasarela: Pasarela;
+  tarjetas: ConfigTarjetas | null;
+}
+
+/** Estados de un intento de pago en línea (`EstadoIntentoPago` en cartera). */
+export const ESTADO_PAGO_EN_LINEA = {
+  PENDIENTE: 'PENDIENTE',
+  APROBADO: 'APROBADO',
+  RECHAZADO: 'RECHAZADO',
+  FALLIDO: 'FALLIDO',
+} as const;
+
+export type EstadoPagoEnLinea = (typeof ESTADO_PAGO_EN_LINEA)[keyof typeof ESTADO_PAGO_EN_LINEA];
+
+/**
+ * Un intento de pago en línea, respuesta de iniciar y de confirmar (`PagoEnLineaResponse` en cartera).
+ *
+ *  - `urlPago`: la página de pago de Openpay, donde el cliente elige tarjeta, PSE o efectivo en tienda; solo viene
+ *    con un intento PENDIENTE. Es `null` cuando ya hay un pago en curso (por ejemplo, una referencia de efectivo):
+ *    entonces no se puede pagar de nuevo;
+ *  - `motivo`: la razón de un rechazo o un fallo, un aviso (por ejemplo, una cuota que ya estaba pagada), el último
+ *    error de Openpay si el cliente lo intentó en su página y esta sigue abierta, o el aviso de un pago en curso.
+ */
+export interface PagoEnLinea {
+  intentoId: string;
+  creditoId: string;
+  numeroCuota: number;
+  valor: number;
+  /** Un valor de `EstadoPagoEnLinea`; `string` por si cartera agrega estados nuevos. */
+  estado: string;
+  urlPago: string | null;
+  motivo: string | null;
+}
+
+/**
+ * Cuerpo de `POST .../cuotas/{numero}/pago-con-tarjeta`: solo referencias, nunca datos de la tarjeta. La respuesta
+ * es un `PagoEnLinea`.
+ */
+export interface PagoConTarjetaSolicitud {
+  tarjetaId: string;
+  deviceSessionId: string;
+}
+
+/**
+ * Valor que Openpay Colombia cobra por una cuota: solo acepta pesos enteros, así que los centavos se redondean
+ * hacia arriba y el cobro nunca queda por debajo de la deuda (a lo sumo 0,99 de más).
+ */
+export function valorACobrar(valor: number): number {
+  // Se redondea primero a centavos para que el ruido de la coma flotante (100000,0000000001) no agregue un peso.
+  return Math.ceil(Math.round(valor * 100) / 100);
+}
 
 /** La cuota que el cliente debe pagar a continuación (en la lista; `null` si el crédito está pagado). */
 export interface ProximaCuota {

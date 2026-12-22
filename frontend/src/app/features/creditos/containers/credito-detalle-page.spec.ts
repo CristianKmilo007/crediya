@@ -7,6 +7,7 @@ import {
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 
+import { NAVEGADOR } from '@/core/navegador';
 import { RELOJ } from '@/core/reloj';
 import { errorInterceptor } from '@/core/http/error.interceptor';
 import { ZardSonnerService } from '@/shared/components/sonner';
@@ -16,10 +17,13 @@ import { CreditoDetalle, PaginaMovimientos } from '../models/credito.model';
 import { CreditoDetallePage } from './credito-detalle-page';
 
 const ID = '5b0f3a52-4c0b-4c2f-8d57-2b1d7c1f0a01';
+const URL_PASARELA = '/api/creditos/pagos/pasarela';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 describe('CreditoDetallePage', () => {
   const sonner = { success: vi.fn(), info: vi.fn(), error: vi.fn() };
+  /** Navegador falso: comprueba a dónde se enviaría al cliente sin abandonar la página de la prueba. */
+  const navegador = { irA: vi.fn() };
   /** "Ahora" fijo: 20 de febrero de 2027, mediodía en Bogotá. La cuota 1 (18 ene) y la 2 (18 feb) ya pasaron. */
   let ahora = Date.parse('2027-02-20T12:00:00-05:00');
   let fixture: ComponentFixture<CreditoDetallePage>;
@@ -31,23 +35,29 @@ describe('CreditoDetallePage', () => {
   const texto = () => plano(raiz());
   const pedirDetalle = () => backend.expectOne(`/api/creditos/${ID}`);
   const esMovimientos = (r: { url: string }) => r.url === `/api/creditos/${ID}/movimientos`;
-  const esPago = (r: { method: string }) => r.method === 'POST';
+  const esPago = (r: { method: string; url: string }) =>
+    r.method === 'POST' && r.url.endsWith('/pago');
 
   beforeEach(() => {
     ahora = Date.parse('2027-02-20T12:00:00-05:00');
     Object.values(sonner).forEach((f) => f.mockClear());
+    navegador.irA.mockClear();
     TestBed.configureTestingModule({
       providers: [
         provideRouter([]),
         provideHttpClient(withInterceptors([errorInterceptor])),
         provideHttpClientTesting(),
         { provide: ZardSonnerService, useValue: sonner },
+        { provide: NAVEGADOR, useValue: navegador },
         { provide: RELOJ, useValue: () => ahora },
       ],
     });
     backend = TestBed.inject(HttpTestingController);
   });
   afterEach(() => {
+    // La página pregunta la pasarela al abrirse: la consulta que ninguna prueba respondió se contesta aquí para
+    // que `verify()` solo vea las peticiones inesperadas.
+    backend.match(URL_PASARELA).forEach((p) => p.flush({ pasarela: 'simulada' }));
     backend.verify();
   });
 
@@ -107,6 +117,42 @@ describe('CreditoDetallePage', () => {
       // La próxima cuota no se repite entre los cupones compactos.
       expect(raiz().querySelectorAll('app-cupon-cuota')).toHaveLength(5);
       expect(raiz().querySelectorAll('[data-testid=cupon-proxima] button')).toHaveLength(1);
+    });
+
+    it('al abrir la página pregunta la pasarela y el talonario muestra la pista de Openpay', () => {
+      abrirCon(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      // Mientras la pasarela no se conoce no hay pista.
+      expect(raiz().querySelector('[data-testid=ayuda-pago]')).toBeNull();
+
+      backend.expectOne(URL_PASARELA).flush({ pasarela: 'openpay' });
+      fixture.detectChanges();
+
+      const ayuda = plano(raiz().querySelector('[data-testid=ayuda-pago]'));
+      expect(ayuda).toContain('Tarjeta, PSE o efectivo');
+      expect(ayuda).toContain('Openpay');
+      expect(ayuda).toContain('modo de prueba');
+      expect(ayuda).not.toContain('simulado');
+    });
+
+    it('con la pasarela simulada el talonario conserva la pista del pago simulado', () => {
+      abrirCon(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      backend.expectOne(URL_PASARELA).flush({ pasarela: 'simulada' });
+      fixture.detectChanges();
+
+      expect(plano(raiz().querySelector('[data-testid=ayuda-pago]'))).toContain(
+        'El pago es simulado: no se piden datos de tarjeta ni de cuenta.',
+      );
+    });
+
+    it('si la consulta temprana de la pasarela falla no se ve ningún error ni pista', () => {
+      abrirCon(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      const { cuerpo, opciones } = error('ERROR_INTERNO', 'Falló la consulta.', 500);
+      backend.expectOne(URL_PASARELA).flush(cuerpo, opciones);
+      fixture.detectChanges();
+
+      expect(raiz().querySelector('[data-testid=ayuda-pago]')).toBeNull();
+      expect(raiz().querySelector('z-alert[role=alert]')).toBeNull();
+      expect(raiz().querySelector('[data-testid=cupon-proxima] button')).not.toBeNull();
     });
 
     it('las cuotas pagadas llevan el sello "Pagada" y la fecha del pago, y las demás no', () => {
@@ -372,9 +418,13 @@ describe('CreditoDetallePage', () => {
       fixture.detectChanges();
     }
 
-    /** Pulsa "Pagar cuota" en el cupón y espera a que el diálogo abra. */
-    async function abrirDialogo(): Promise<void> {
+    /**
+     * Pulsa "Pagar cuota" en el cupón, responde la pasarela activa y espera a que el diálogo abra. La pasarela se
+     * pregunta una sola vez por sesión (la API la guarda), así que en la segunda apertura no hay petición.
+     */
+    async function abrirDialogo(pasarela: 'simulada' | 'openpay' = 'simulada'): Promise<void> {
       raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!.click();
+      backend.match(URL_PASARELA).forEach((p) => p.flush({ pasarela }));
       await asentar();
     }
 
@@ -401,9 +451,10 @@ describe('CreditoDetallePage', () => {
 
       expect(dialogoAbierto()).toBe(true);
       const dialogo = plano(panel());
-      expect(dialogo).toContain('¿Pagar la cuota 2?');
-      expect(dialogo).toContain('$519.348,94');
-      expect(dialogo).toContain('pago simulado');
+      expect(dialogo).toContain('Pagar la cuota 2');
+      expect(plano(panel()!.querySelector('[data-testid=valor-a-cobrar]')).trim()).toBe('$519.348,94');
+      expect(dialogo).toContain('Pago simulado: no se piden datos de tarjeta ni de cuenta bancaria.');
+      expect(panel()!.querySelector('[data-testid=aviso-redondeo]')).toBeNull();
       expect(dialogo).toContain('Cancelar');
       expect(panel()!.querySelectorAll('input, select, textarea')).toHaveLength(0);
       backend.expectNone(esPago);
@@ -832,6 +883,298 @@ describe('CreditoDetallePage', () => {
       nueva.flush({ items: [movimientoDePrueba({ id: 'nuevo' })], siguienteCursor: null });
       fixture.detectChanges();
       expect(raiz().querySelectorAll('app-movimientos-lista ul > li')).toHaveLength(1);
+    });
+
+    describe('con Openpay como pasarela', () => {
+      const URL_OPENPAY = 'https://sandbox-dashboard.openpay.co/paynet-pdf/abc';
+      const esInicio = (r: { method: string; url: string }) =>
+        r.method === 'POST' && r.url.endsWith('/pago-en-linea');
+      const intento = (parcial: Record<string, unknown> = {}) => ({
+        intentoId: '9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f',
+        creditoId: ID,
+        numeroCuota: 2,
+        valor: 519_348.94,
+        estado: 'PENDIENTE',
+        urlPago: URL_OPENPAY,
+        motivo: null,
+        ...parcial,
+      });
+
+      /** Confirma en el diálogo de Openpay y devuelve la petición de inicio. */
+      async function iniciar(): Promise<TestRequest> {
+        botonDelDialogo('Continuar a Openpay').click();
+        await asentar();
+        return backend.expectOne(esInicio);
+      }
+
+      it('el diálogo muestra el valor que se cobrará y una frase corta sobre la página de Openpay', async () => {
+        await abrirDialogo('openpay');
+
+        const dialogo = plano(panel());
+        expect(dialogo).toContain('Pagar la cuota 2');
+        expect(dialogo).toContain('Tarjeta, PSE o efectivo, en la página segura de Openpay.');
+        expect(dialogo).not.toContain('pago simulado');
+        expect(dialogo).not.toContain('ambiente de pruebas');
+        expect(dialogo).not.toContain('nunca CrediYa');
+        expect(panel()!.querySelector('[data-testid=desglose-openpay]')).toBeNull();
+        expect(plano(panel()!.querySelector('[data-testid=valor-a-cobrar]')).trim()).toBe('$519.349,00');
+        expect(plano(panel()!.querySelector('[data-testid=aviso-redondeo]')).trim()).toBe(
+          'Cuota de $519.348,94, redondeada al peso.',
+        );
+        // Un solo botón principal y ningún separador ni selector.
+        expect(panel()!.querySelector('[role=separator]')).toBeNull();
+        expect(panel()!.querySelector('input')).toBeNull();
+        expect([...panel()!.querySelectorAll('button')].map((b) => plano(b).trim())).toEqual([
+          'Cancelar',
+          'Continuar a Openpay',
+        ]);
+        backend.expectNone(esInicio);
+      });
+
+      it('sin centavos no hay aviso de redondeo', async () => {
+        // Se abre otra página (la del `beforeEach` queda sin usar) con una cuota de valor entero.
+        abrirCon(
+          creditoDetalleDePrueba({
+            cuotas: cuotasDePrueba(6, 1).map((c) => ({ ...c, valor: 500_000 })),
+          }),
+        );
+        await abrirDialogo('openpay');
+
+        expect(plano(panel()!.querySelector('[data-testid=valor-a-cobrar]')).trim()).toBe('$500.000,00');
+        expect(panel()!.querySelector('[data-testid=aviso-redondeo]')).toBeNull();
+      });
+
+      it('en modo simulado el diálogo no menciona a Openpay y pagar sigue siendo el pago simulado', async () => {
+        await abrirDialogo('simulada');
+
+        expect(plano(panel())).not.toContain('Openpay');
+        const peticion = await confirmar();
+        expect(peticion.request.url).toBe(`/api/creditos/${ID}/cuotas/2/pago`);
+        backend.expectNone(esInicio);
+        peticion.flush(respuestaPago);
+        pedirDetalle().flush(creditoDetalleDePrueba());
+      });
+
+      it('la pasarela se pregunta una sola vez por sesión', async () => {
+        await abrirDialogo('openpay');
+        botonDelDialogo('Cancelar').click();
+        await asentar();
+
+        raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!.click();
+        await asentar();
+        backend.expectNone(URL_PASARELA);
+        expect(dialogoAbierto()).toBe(true);
+      });
+
+      it('si no se puede saber la pasarela se abre el pago simulado y confirmar llama al endpoint simulado', async () => {
+        raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!.click();
+        const { cuerpo, opciones } = error('ERROR_INTERNO', 'Falló la consulta.', 500);
+        backend.expectOne(URL_PASARELA).flush(cuerpo, opciones);
+        await asentar();
+
+        expect(dialogoAbierto()).toBe(true);
+        expect(plano(panel())).toContain('Pago simulado');
+        expect(plano(panel())).not.toContain('Openpay');
+
+        const peticion = await confirmar();
+        expect(peticion.request.url).toBe(`/api/creditos/${ID}/cuotas/2/pago`);
+        expect(peticion.request.headers.get('Idempotency-Key')).toMatch(/^[0-9a-f-]{36}$/);
+        backend.expectNone(esInicio);
+        peticion.flush(respuestaPago);
+        pedirDetalle().flush(creditoDetalleDePrueba());
+      });
+
+      it('el error de la consulta no se guarda: el siguiente clic vuelve a preguntar la pasarela', async () => {
+        raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!.click();
+        const { cuerpo, opciones } = error('ERROR_INTERNO', 'Falló la consulta.', 500);
+        backend.expectOne(URL_PASARELA).flush(cuerpo, opciones);
+        await asentar();
+        botonDelDialogo('Cancelar').click();
+        await asentar();
+
+        await abrirDialogo('openpay');
+        expect(plano(panel())).toContain('en la página segura de Openpay');
+      });
+
+      it('si la consulta temprana falló, el clic vuelve a preguntar y abre el diálogo de Openpay', async () => {
+        // La consulta de la carga falla: no se guarda y la pista queda oculta.
+        const falla = error('ERROR_INTERNO', 'Falló la consulta.', 500);
+        backend.expectOne(URL_PASARELA).flush(falla.cuerpo, falla.opciones);
+        await asentar();
+        expect(raiz().querySelector('[data-testid=ayuda-pago]')).toBeNull();
+
+        // El clic pregunta otra vez y, con la respuesta, el flujo sigue como siempre.
+        await abrirDialogo('openpay');
+        expect(dialogoAbierto()).toBe(true);
+        expect(plano(panel())).toContain('en la página segura de Openpay');
+        expect(plano(raiz().querySelector('[data-testid=ayuda-pago]'))).toContain('Openpay');
+      });
+
+      it('si Openpay estaba activo, el 409 PAGO_SIMULADO_DESHABILITADO del pago simulado muestra su mensaje', async () => {
+        raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!.click();
+        const falla = error('ERROR_INTERNO', 'Falló la consulta.', 500);
+        backend.expectOne(URL_PASARELA).flush(falla.cuerpo, falla.opciones);
+        await asentar();
+
+        const peticion = await confirmar();
+        const rechazo = error(
+          'PAGO_SIMULADO_DESHABILITADO',
+          'El pago simulado está deshabilitado: pague con Openpay.',
+          409,
+        );
+        peticion.flush(rechazo.cuerpo, rechazo.opciones);
+        pedirDetalle().flush(creditoDetalleDePrueba());
+        await asentar();
+
+        expect(plano(raiz().querySelector('z-alert[role=alert]'))).toContain(
+          'El pago simulado está deshabilitado: pague con Openpay.',
+        );
+      });
+
+      it('mientras el inicio viaja el botón queda ocupado y no se envía otro', async () => {
+        await abrirDialogo('openpay');
+        const peticion = await iniciar();
+        expect(peticion.request.body).toBeNull();
+        expect(peticion.request.url).toBe(`/api/creditos/${ID}/cuotas/2/pago-en-linea`);
+
+        const boton = botonDelDialogo('Continuar a Openpay') as HTMLButtonElement;
+        expect(boton.getAttribute('aria-busy')).toBe('true');
+        boton.click();
+        await asentar();
+        backend.expectNone(esInicio);
+
+        peticion.flush(intento());
+        await asentar();
+      });
+
+      it('un intento PENDIENTE con URL https envía el navegador a la página de pago de Openpay', async () => {
+        await abrirDialogo('openpay');
+        (await iniciar()).flush(intento());
+        await asentar();
+
+        expect(navegador.irA).toHaveBeenCalledTimes(1);
+        expect(navegador.irA).toHaveBeenCalledWith(URL_OPENPAY);
+        // Si el cliente vuelve con "atrás", el botón no queda ocupado para siempre.
+        expect(botonDelDialogo('Continuar a Openpay').getAttribute('aria-busy')).toBe('false');
+        backend.expectNone(esPago);
+      });
+
+      it.each([
+        ['una dirección http', 'http://sandbox-dashboard.openpay.co/pago'],
+        ['una dirección javascript', 'javascript:alert(1)'],
+        ['una ruta relativa', '/creditos/pagos/falso'],
+        ['una dirección sin protocolo', 'sandbox-dashboard.openpay.co/pago'],
+        ['una dirección vacía', ''],
+        ['una dirección nula', null],
+      ])('rechaza %s: no navega y muestra un error', async (_nombre, urlPago) => {
+        await abrirDialogo('openpay');
+        (await iniciar()).flush(intento({ urlPago }));
+        await asentar();
+
+        expect(navegador.irA).not.toHaveBeenCalled();
+        expect(plano(panel())).toContain('No recibimos una dirección segura para continuar');
+        expect(botonDelDialogo('Reintentar')).toBeDefined();
+        expect(dialogoAbierto()).toBe(true);
+      });
+
+      describe('con un pago ya en curso (PENDIENTE sin URL y con motivo)', () => {
+        const MOTIVO =
+          'Tiene un pago en efectivo en curso. Puede pagarlo en una tienda hasta el 21 de diciembre a las 6:58 p. m.';
+
+        it('muestra el motivo como aviso informativo, sin navegar, sin error y sin reintento', async () => {
+          await abrirDialogo('openpay');
+          (await iniciar()).flush(intento({ urlPago: null, motivo: MOTIVO }));
+          await asentar();
+
+          expect(navegador.irA).not.toHaveBeenCalled();
+          const aviso = panel()!.querySelector('[data-testid=aviso-en-curso]');
+          expect(plano(aviso)).toContain('Ya tiene un pago en curso');
+          expect(plano(aviso)).toContain(MOTIVO);
+          expect(panel()!.querySelector('z-alert[zType=destructive]')).toBeNull();
+          expect(plano(panel())).not.toContain('No recibimos una dirección segura');
+          expect(plano(panel())).not.toContain('No se pudo iniciar el pago');
+          // Solo queda cerrar: no hay botón para pagar ni para reintentar.
+          expect(botonDelDialogo('Continuar a Openpay')).toBeUndefined();
+          expect(botonDelDialogo('Reintentar')).toBeUndefined();
+          expect(botonDelDialogo('Cerrar')).toBeDefined();
+          expect(dialogoAbierto()).toBe(true);
+          backend.expectNone(esInicio);
+        });
+
+        it('al cerrar y volver a abrir, el aviso anterior no queda', async () => {
+          await abrirDialogo('openpay');
+          (await iniciar()).flush(intento({ urlPago: null, motivo: MOTIVO }));
+          await asentar();
+          botonDelDialogo('Cerrar')!.click();
+          await asentar();
+
+          await abrirDialogo('openpay');
+          expect(panel()!.querySelector('[data-testid=aviso-en-curso]')).toBeNull();
+          expect(botonDelDialogo('Continuar a Openpay')).toBeDefined();
+        });
+      });
+
+      it('un intento APROBADO avisa que la cuota ya quedó pagada, cierra el diálogo y recarga', async () => {
+        await abrirDialogo('openpay');
+        (await iniciar()).flush(intento({ estado: 'APROBADO', urlPago: null }));
+        await asentar();
+
+        expect(sonner.success).toHaveBeenCalledWith('La cuota ya quedó pagada.');
+        expect(navegador.irA).not.toHaveBeenCalled();
+        expect(dialogoAbierto()).toBe(false);
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      });
+
+      it('un intento APROBADO con motivo lo muestra junto al aviso', async () => {
+        await abrirDialogo('openpay');
+        const motivo = 'La cuota ya estaba pagada; el cobro requiere un reembolso manual.';
+        (await iniciar()).flush(intento({ estado: 'APROBADO', urlPago: null, motivo }));
+        await asentar();
+
+        expect(sonner.success).toHaveBeenCalledWith('La cuota ya quedó pagada.', {
+          description: motivo,
+        });
+        pedirDetalle().flush(creditoDetalleDePrueba({ cuotas: cuotasDePrueba(6, 2) }));
+      });
+
+      it.each([
+        [409, 'PAGO_EN_CURSO', 'Ya se está preparando un pago para esta cuota. Intente de nuevo en unos segundos.'],
+        [503, 'PASARELA_NO_DISPONIBLE', 'No pudimos comunicarnos con Openpay. Intente de nuevo.'],
+        [422, 'CUOTA_FUERA_DE_ORDEN', 'Debe pagar primero la cuota anterior.'],
+      ])('un %s %s muestra el mensaje de la API en el diálogo y permite reintentar', async (status, codigo, mensaje) => {
+        await abrirDialogo('openpay');
+        const { cuerpo, opciones } = error(codigo, mensaje, status);
+        (await iniciar()).flush(cuerpo, opciones);
+        await asentar();
+
+        expect(plano(panel())).toContain('No se pudo iniciar el pago');
+        expect(plano(panel())).toContain(mensaje);
+        expect(dialogoAbierto()).toBe(true);
+        expect(navegador.irA).not.toHaveBeenCalled();
+        const boton = botonDelDialogo('Reintentar') as HTMLButtonElement;
+        expect(boton.disabled).toBe(false);
+
+        // Reintentar vuelve a pedir el inicio y, ahora sí, lleva a Openpay.
+        boton.click();
+        await asentar();
+        backend.expectOne(esInicio).flush(intento());
+        await asentar();
+        expect(navegador.irA).toHaveBeenCalledWith(URL_OPENPAY);
+      });
+
+      it('el error del inicio se borra al cerrar el diálogo', async () => {
+        await abrirDialogo('openpay');
+        const { cuerpo, opciones } = error('PAGO_EN_CURSO', 'Ya se está preparando un pago.', 409);
+        (await iniciar()).flush(cuerpo, opciones);
+        await asentar();
+        botonDelDialogo('Cancelar').click();
+        await asentar();
+
+        raiz().querySelector<HTMLButtonElement>('[data-testid=cupon-proxima] button')!.click();
+        await asentar();
+        expect(plano(panel())).not.toContain('Ya se está preparando un pago.');
+        expect(botonDelDialogo('Continuar a Openpay')).toBeDefined();
+      });
     });
 
     /** Abre el diálogo, confirma y devuelve la petición. */

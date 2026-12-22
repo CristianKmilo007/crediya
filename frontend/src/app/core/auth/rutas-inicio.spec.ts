@@ -21,6 +21,14 @@ describe('rutas de inicio', () => {
     expect(returnUrlSeguro('//sitio-malo.com')).toBeNull();
     expect(returnUrlSeguro('/\\sitio-malo.com')).toBeNull();
     expect(returnUrlSeguro('')).toBeNull();
+    expect(returnUrlSeguro('javascript:alert(1)')).toBeNull();
+    expect(returnUrlSeguro('creditos/pagos/1')).toBeNull();
     expect(returnUrlSeguro(undefined)).toBeNull();
+  });
+
+  it('acepta la dirección de retorno de Openpay, con o sin parámetros de consulta', () => {
+    const ruta = '/creditos/pagos/9f1c2d3e-4a5b-4c6d-8e7f-0a1b2c3d4e5f';
+    expect(returnUrlSeguro(ruta)).toBe(ruta);
+    expect(returnUrlSeguro(`${ruta}?id=abc123`)).toBe(`${ruta}?id=abc123`);
   });
 });
