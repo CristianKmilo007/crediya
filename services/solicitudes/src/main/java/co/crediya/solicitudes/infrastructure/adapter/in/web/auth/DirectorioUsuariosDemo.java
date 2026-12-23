@@ -6,7 +6,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 
 /**
- * Directorio en memoria de los cuatro usuarios de la demostración.
+ * Directorio en memoria de los cinco usuarios de la demostración.
  *
  * <p>El login es un subdominio "genérico": no es el negocio del banco, así que vive solo en
  * infraestructura, sin dominio ni casos de uso. En producción se reemplaza por un proveedor de
@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
  * <p>Las claves se guardan como hashes BCrypt precalculados (BCrypt incluye una sal aleatoria y es
  * deliberadamente lento, para que un hash filtrado sea costoso de romper). Credenciales de la demo,
  * documentadas en el README: cliente1 / cliente123, cliente2 / cliente123, iassoftware / iassoftware123,
- * analista1 / analista123.
+ * keppri / keppri123, analista1 / analista123.
  */
 @Component
 class DirectorioUsuariosDemo {
@@ -25,6 +25,8 @@ class DirectorioUsuariosDemo {
             "$2a$10$S.FjOYR6730VSQ6J2zf9Zuk/rqHAiP/xiUwVLoi9W4yYo.cdS7MWK";
     private static final String HASH_IAS_SOFTWARE =
             "$2a$10$1fZVTO7VmJBG2Fb4pj7VFOSwBsRv5psCwFupkylUCJEOdcwoi6bM2";
+    private static final String HASH_KEPPRI =
+            "$2a$10$gFd3eT3qlpVmgTnIXEe6LeEravrIE1J7sjiZQuCcmNFKZ36ADA79e";
     private static final String HASH_ANALISTA =
             "$2a$10$s8XslSXPhYkzs3XHL1/BA.HPHdjPkaIx/A5APXm/fvoSLMHJXoEqW";
 
@@ -33,6 +35,7 @@ class DirectorioUsuariosDemo {
             "cliente2", new UsuarioDemo("cliente2", HASH_CLIENTE, "Luis Pérez", "CLIENTE", "CLI-002"),
             "iassoftware",
             new UsuarioDemo("iassoftware", HASH_IAS_SOFTWARE, "IAS Software", "CLIENTE", "CLI-003"),
+            "keppri", new UsuarioDemo("keppri", HASH_KEPPRI, "Keppri", "CLIENTE", "CLI-004"),
             "analista1", new UsuarioDemo("analista1", HASH_ANALISTA, "Marta Ríos", "ANALISTA", null));
 
     private final PasswordEncoder codificador;

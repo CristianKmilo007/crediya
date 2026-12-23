@@ -46,6 +46,7 @@ problema de conexión. Un 500 real del servicio (con su `ERROR_INTERNO`) sí mue
 | `cliente1` | `cliente123` | CLIENTE (Ana Gómez, `CLI-001`) | `/solicitudes` |
 | `cliente2` | `cliente123` | CLIENTE (Luis Pérez, `CLI-002`) | `/solicitudes` |
 | `iassoftware` | `iassoftware123` | CLIENTE (IAS Software, `CLI-003`) | `/solicitudes` |
+| `keppri` | `keppri123` | CLIENTE (Keppri, `CLI-004`) | `/solicitudes` |
 | `analista1` | `analista123` | ANALISTA (Marta Ríos) | `/analista` |
 
 Son los usuarios del servicio de solicitudes (en memoria, con clave BCrypt). No se muestran en la pantalla de
