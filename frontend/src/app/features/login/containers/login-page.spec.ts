@@ -21,6 +21,8 @@ describe('LoginPage', () => {
 
   const raiz = () => fixture.nativeElement as HTMLElement;
   const campo = (id: string) => raiz().querySelector<HTMLInputElement>(`#${id}`)!;
+  const botonVerClave = () =>
+    raiz().querySelector<HTMLButtonElement>('button[aria-label$="clave"]')!;
 
   function escribir(usuario: string, clave: string): void {
     for (const [id, valor] of [
@@ -61,6 +63,35 @@ describe('LoginPage', () => {
     expect(raiz().textContent).toContain('Ingrese su usuario.');
     expect(raiz().textContent).toContain('Ingrese su clave.');
     backend.expectNone('/api/auth/login');
+  });
+
+  it('el botón del ojo muestra y oculta la clave sin enviar el formulario', () => {
+    escribir('usuario-prueba', 'clave-prueba');
+    expect(campo('login-clave').type).toBe('password');
+    expect(botonVerClave().getAttribute('aria-label')).toBe('Mostrar clave');
+
+    botonVerClave().click();
+    fixture.detectChanges();
+    expect(campo('login-clave').type).toBe('text');
+    expect(campo('login-clave').value).toBe('clave-prueba');
+    expect(botonVerClave().getAttribute('aria-label')).toBe('Ocultar clave');
+
+    botonVerClave().click();
+    fixture.detectChanges();
+    expect(campo('login-clave').type).toBe('password');
+    backend.expectNone('/api/auth/login');
+  });
+
+  it('vuelve a ocultar la clave al enviar', () => {
+    escribir('usuario-prueba', 'clave-prueba');
+    botonVerClave().click();
+    fixture.detectChanges();
+    enviar();
+
+    expect(campo('login-clave').type).toBe('password');
+    const peticion = backend.expectOne('/api/auth/login');
+    expect(peticion.request.body).toEqual({ usuario: 'usuario-prueba', clave: 'clave-prueba' });
+    peticion.flush(respuestaLogin('CLIENTE'));
   });
 
   it('un CLIENTE aterriza en /solicitudes', () => {
