@@ -14,9 +14,14 @@ import org.springframework.stereotype.Component;
  * tokens desaparecen: el servicio solo valida los tokens que otro emite.
  *
  * <p>Las claves se guardan como hashes BCrypt precalculados (BCrypt incluye una sal aleatoria y es
- * deliberadamente lento, para que un hash filtrado sea costoso de romper). Credenciales de la demo,
- * documentadas en el README: cliente1 / cliente123, cliente2 / cliente123, iassoftware / iassoftware123,
- * keppri / keppri123, tataconsultancy / tataconsultancy123, analista1 / analista123.
+ * deliberadamente lento, para que un hash filtrado sea costoso de romper). Credenciales de la demo:
+ *
+ * <ul>
+ *   <li>de uso general, documentadas en el README: cliente1 / cliente123, cliente2 / cliente123 y
+ *       analista1 / analista123;
+ *   <li>de empresas invitadas: iassoftware / iassoftware123, keppri / keppri123 y
+ *       tataconsultancy / tataconsultancy123.
+ * </ul>
  */
 @Component
 class DirectorioUsuariosDemo {
